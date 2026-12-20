@@ -11,8 +11,18 @@ import '../../state/kanso_providers.dart';
 
 enum _InsightsTab { timeline, ranking, simulator }
 
-/// Insights page (`洞察`): Timeline (Master-Detail on Win >= 1080px), Traffic
-/// Ranking (`日/周/月`, hides `应用` on iOS), and direct Rule Simulator.
+enum _StreamKind { connections, dns }
+
+enum _ActionFilter { all, proxy, direct, reject }
+
+/// Upgraded Insights suite (`洞察`):
+/// - `时间线`: Split Master-Detail live monitor (`连接 | DNS`, 4-KPI strip,
+///   throughput summary, routing mix bar, top hosts table, waterfall detail)
+/// - `流量排行`: Hero analytics card with radial tick ring gauge & hourly bar
+///   chart + 3-column breakdown (`应用` / `域名` / `节点`, hides `应用` on iOS)
+/// - `规则模拟`: Direct `xo-router::evaluate()` + What-If comparison
+///
+/// Zero mock values; strictly uses Kanso Cobalt/Obsidian tokens.
 class KansoInsightsPage extends ConsumerStatefulWidget {
   const KansoInsightsPage({super.key, this.initialTab = 0});
 
@@ -24,6 +34,9 @@ class KansoInsightsPage extends ConsumerStatefulWidget {
 
 class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
   late _InsightsTab _tab;
+  _StreamKind _streamKind = _StreamKind.connections;
+  _ActionFilter _actionFilter = _ActionFilter.all;
+  bool _sortHostsByBytes = false;
   KansoTimelineRow? _selectedEvent;
   final _hostCtrl = TextEditingController();
   final _portCtrl = TextEditingController(text: '443');
@@ -47,6 +60,11 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final state = ref.watch(kansoAppProvider);
+    final animDur = KansoMotion.effectiveDuration(
+      context,
+      KansoMotion.durationTab,
+      tier: state.settings.motionTier,
+    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -86,11 +104,18 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
           ),
         ),
         Expanded(
-          child: switch (_tab) {
-            _InsightsTab.timeline => _buildTimeline(context, state),
-            _InsightsTab.ranking => _buildRanking(context, state),
-            _InsightsTab.simulator => _buildSimulator(context, state),
-          },
+          child: AnimatedSwitcher(
+            duration: animDur,
+            switchInCurve: KansoMotion.curveEaseOut,
+            child: KeyedSubtree(
+              key: ValueKey<_InsightsTab>(_tab),
+              child: switch (_tab) {
+                _InsightsTab.timeline => _buildTimeline(context, state),
+                _InsightsTab.ranking => _buildRanking(context, state),
+                _InsightsTab.simulator => _buildSimulator(context, state),
+              },
+            ),
+          ),
         ),
       ],
     );
@@ -98,100 +123,465 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
 
   Widget _buildTimeline(BuildContext context, KansoAppState state) {
     final t = context.kanso;
-    final isWide = MediaQuery.sizeOf(context).width >= 1080;
-    final list = state.timelineEvents.isEmpty
-        ? const KansoEmptyState(
-            icon: Icons.timeline_rounded,
-            title: '暂无连接时间线',
-            description: '仅在打开此页时按需订阅实时事件，避免后台空转。',
-          )
-        : ListView.separated(
-            padding: const EdgeInsets.fromLTRB(
-              KansoSpacing.s20,
-              0,
-              KansoSpacing.s20,
-              104,
-            ),
-            itemCount: state.timelineEvents.length,
-            separatorBuilder: (_, _) => const SizedBox(height: KansoSpacing.s8),
-            itemBuilder: (ctx, i) {
-              final e = state.timelineEvents[i];
-              return KansoSolidCard(
-                padding: const EdgeInsets.all(KansoSpacing.s12),
-                onTap: () => setState(() => _selectedEvent = e),
-                child: Row(
-                  children: <Widget>[
-                    KansoRuleChip(
-                      label: e.action,
-                      tone: e.action == 'REJECT'
-                          ? KansoStatusKind.error
-                          : (e.action == 'DIRECT'
-                              ? KansoStatusKind.good
-                              : KansoStatusKind.neutral),
-                    ),
-                    const SizedBox(width: KansoSpacing.s8),
-                    Expanded(
-                      child: Text(
-                        e.targetDisplay,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KansoTypography.bodyPrimary(t.textPrimary),
-                      ),
-                    ),
-                    Text(
-                      formatKansoBytes(e.bytesUp + e.bytesDown),
-                      style: KansoTypography.metricInline(t.textSecondary),
-                    ),
-                  ],
-                ),
-              );
-            },
-          );
+    final isWide = MediaQuery.sizeOf(context).width >= 1020;
 
-    if (!isWide) {
-      return list;
+    final sourceRows = _streamKind == _StreamKind.connections
+        ? state.timelineEvents
+        : state.dnsQueries;
+    final filtered = sourceRows.where((e) {
+      final act = e.action.toUpperCase();
+      return switch (_actionFilter) {
+        _ActionFilter.all => true,
+        _ActionFilter.proxy => act == 'PROXY',
+        _ActionFilter.direct => act == 'DIRECT',
+        _ActionFilter.reject => act == 'REJECT',
+      };
+    }).toList(growable: false);
+
+    final proxyCount = state.timelineEvents
+        .where((e) => e.action.toUpperCase() == 'PROXY')
+        .length;
+    final directCount = state.timelineEvents
+        .where((e) => e.action.toUpperCase() == 'DIRECT')
+        .length;
+    final rejectCount = state.timelineEvents
+        .where((e) => e.action.toUpperCase() == 'REJECT')
+        .length;
+
+    // Aggregate top hosts from real events only.
+    final hostMap = <String, ({String outbound, int count, int bytes})>{};
+    for (final e in state.timelineEvents) {
+      final cur = hostMap[e.targetDisplay];
+      final b = e.bytesUp + e.bytesDown;
+      if (cur == null) {
+        hostMap[e.targetDisplay] =
+            (outbound: e.outboundLabel, count: 1, bytes: b);
+      } else {
+        hostMap[e.targetDisplay] = (
+          outbound: cur.outbound,
+          count: cur.count + 1,
+          bytes: cur.bytes + b,
+        );
+      }
     }
+    final topHosts = hostMap.entries.toList()
+      ..sort((a, b) => _sortHostsByBytes
+          ? b.value.bytes.compareTo(a.value.bytes)
+          : b.value.count.compareTo(a.value.count));
 
-    return Row(
+    final leftPane = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        Expanded(flex: 3, child: list),
-        VerticalDivider(
-          width: KansoRadii.hairlineWidth(context),
-          color: t.borderHairline,
+        KansoSegmentedPill<_StreamKind>(
+          items: const <KansoSegmentItem<_StreamKind>>[
+            KansoSegmentItem(value: _StreamKind.connections, label: '连接'),
+            KansoSegmentItem(value: _StreamKind.dns, label: 'DNS'),
+          ],
+          selected: _streamKind,
+          onChanged: (v) => setState(() => _streamKind = v),
+          motionTier: state.settings.motionTier,
+          height: 34,
         ),
+        const SizedBox(height: KansoSpacing.s8),
+        Wrap(
+          spacing: 6,
+          runSpacing: 6,
+          children: <Widget>[
+            _SubtleDimTab(
+              label: '全部 ${sourceRows.length}',
+              selected: _actionFilter == _ActionFilter.all,
+              onTap: () => setState(() => _actionFilter = _ActionFilter.all),
+            ),
+            _SubtleDimTab(
+              label: '代理',
+              selected: _actionFilter == _ActionFilter.proxy,
+              onTap: () => setState(() => _actionFilter = _ActionFilter.proxy),
+            ),
+            _SubtleDimTab(
+              label: '直连',
+              selected: _actionFilter == _ActionFilter.direct,
+              onTap: () => setState(() => _actionFilter = _ActionFilter.direct),
+            ),
+            _SubtleDimTab(
+              label: '拦截',
+              selected: _actionFilter == _ActionFilter.reject,
+              onTap: () => setState(() => _actionFilter = _ActionFilter.reject),
+            ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s12),
         Expanded(
-          flex: 2,
-          child: Padding(
-            padding: const EdgeInsets.all(KansoSpacing.s20),
-            child: _selectedEvent == null
-                ? const KansoEmptyState(
-                    icon: Icons.touch_app_outlined,
-                    title: '选择一条事件',
-                    description: '在此查看阶段瀑布条、命中规则原文与 compile_gen 溯源。',
-                  )
-                : KansoSolidCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+          child: filtered.isEmpty
+              ? const KansoSolidCard(
+                  padding: EdgeInsets.all(24),
+                  child: Center(
+                    child: KansoEmptyState(
+                      icon: Icons.timeline_rounded,
+                      title: '暂无记录',
+                      description: '产生真实请求后，连接与规则命中会按时间实时呈现。',
+                    ),
+                  ),
+                )
+              : ListView.separated(
+                  itemCount: filtered.length,
+                  separatorBuilder: (_, _) =>
+                      const SizedBox(height: KansoSpacing.s8),
+                  itemBuilder: (ctx, i) {
+                    final e = filtered[i];
+                    final isSel = _selectedEvent?.eventId == e.eventId;
+                    return KansoAnimatedPress(
+                      onTap: () => setState(() => _selectedEvent = e),
+                      child: KansoSolidCard(
+                        padding: const EdgeInsets.all(KansoSpacing.s12),
+                        bordered: true,
+                        subtle: isSel,
+                        child: Row(
+                          children: <Widget>[
+                            KansoRuleChip(
+                              label: e.action,
+                              tone: e.action == 'REJECT'
+                                  ? KansoStatusKind.error
+                                  : (e.action == 'DIRECT'
+                                      ? KansoStatusKind.good
+                                      : KansoStatusKind.neutral),
+                            ),
+                            const SizedBox(width: KansoSpacing.s8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Text(
+                                    e.targetDisplay,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: KansoTypography.bodyPrimary(
+                                      t.textPrimary,
+                                    ).copyWith(fontSize: 13),
+                                  ),
+                                  Text(
+                                    e.outboundLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: KansoTypography.bodySecondary(
+                                      t.textTertiary,
+                                    ).copyWith(fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Text(
+                              formatKansoBytes(e.bytesUp + e.bytesDown),
+                              style: KansoTypography.codeMono(t.textSecondary)
+                                  .copyWith(fontSize: 11.5),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+
+    final totalMix = (proxyCount + directCount + rejectCount).clamp(1, 1 << 30);
+    final rightDashboard = ListView(
+      padding: const EdgeInsets.only(bottom: 104),
+      children: <Widget>[
+        // Capture KPI Overview Strip
+        KansoSolidCard(
+          padding: const EdgeInsets.all(KansoSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(Icons.radar_rounded, size: 15, color: t.accent),
+                  const SizedBox(width: 6),
+                  Text(
+                    '观测概览',
+                    style: KansoTypography.bodySecondary(t.textPrimary)
+                        .copyWith(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                  const Spacer(),
+                  KansoRuleChip(
+                    label: state.captureActive ? '抓包已开启' : '抓包已关闭',
+                    tone: state.captureActive
+                        ? KansoStatusKind.good
+                        : KansoStatusKind.neutral,
+                  ),
+                ],
+              ),
+              const SizedBox(height: KansoSpacing.s12),
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: _MiniKpi(
+                      label: '活跃连接',
+                      value: '${state.activeConns}',
+                      sub: '累计 ${state.timelineEvents.length}',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _MiniKpi(
+                      label: '代理命中',
+                      value: '$proxyCount',
+                      sub: 'PROXY',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _MiniKpi(
+                      label: 'DNS 查询',
+                      value: '${state.dnsQueries.length}',
+                      sub: '实时记录',
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _MiniKpi(
+                      label: '拦截次数',
+                      value: '$rejectCount',
+                      sub: 'REJECT',
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+
+        // Throughput + Routing Mix
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Expanded(
+                child: KansoSolidCard(
+                  padding: const EdgeInsets.all(KansoSpacing.s16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '实时吞吐',
+                        style: KansoTypography.bodySecondary(t.textSecondary)
+                            .copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        state.downBps == null
+                            ? '—'
+                            : formatKansoRate(state.downBps),
+                        style: KansoTypography.metricHero(t.textPrimary)
+                            .copyWith(fontSize: 22),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '↓ ${formatKansoBytes(state.totalDownBytes)}   ↑ ${formatKansoBytes(state.totalUpBytes)}',
+                        style: KansoTypography.codeMono(t.textTertiary)
+                            .copyWith(fontSize: 11.5),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: KansoSpacing.s12),
+              Expanded(
+                child: KansoSolidCard(
+                  padding: const EdgeInsets.all(KansoSpacing.s16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        '分流构成',
+                        style: KansoTypography.bodySecondary(t.textSecondary)
+                            .copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 12),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(KansoRadii.pill),
+                        child: LinearProgressIndicator(
+                          minHeight: 6,
+                          value: state.timelineEvents.isEmpty
+                              ? 0
+                              : proxyCount / totalMix,
+                          backgroundColor: t.surfaceSubtle,
+                          color: t.accent,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 10,
+                        children: <Widget>[
+                          Text(
+                            '代理 $proxyCount',
+                            style: KansoTypography.codeMono(t.accent)
+                                .copyWith(fontSize: 11.5),
+                          ),
+                          Text(
+                            '直连 $directCount',
+                            style: KansoTypography.codeMono(t.statusGood)
+                                .copyWith(fontSize: 11.5),
+                          ),
+                          Text(
+                            '拦截 $rejectCount',
+                            style: KansoTypography.codeMono(t.statusError)
+                                .copyWith(fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+
+        // Selected Event Waterfall Detail (if any)
+        if (_selectedEvent != null) ...<Widget>[
+          KansoSolidCard(
+            padding: const EdgeInsets.all(KansoSpacing.s16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  _selectedEvent!.targetDisplay,
+                  style: KansoTypography.titleSection(t.textPrimary),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  _selectedEvent!.archivedGen
+                      ? '历史版本规则已归档 (gen ${_selectedEvent!.compileGen})'
+                      : (_selectedEvent!.ruleRawText ?? '无命中规则'),
+                  style: KansoTypography.codeMono(t.textSecondary),
+                ),
+                const SizedBox(height: KansoSpacing.s12),
+                KansoTimelineWaterfall(stages: _selectedEvent!.stages),
+              ],
+            ),
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+        ],
+
+        // Hot Hosts Table
+        KansoSolidCard(
+          padding: const EdgeInsets.all(KansoSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Row(
+                children: <Widget>[
+                  Icon(Icons.dns_outlined, size: 15, color: t.accent),
+                  const SizedBox(width: 6),
+                  Text(
+                    '热点主机',
+                    style: KansoTypography.bodySecondary(t.textPrimary)
+                        .copyWith(fontWeight: FontWeight.w600, fontSize: 13),
+                  ),
+                  const Spacer(),
+                  _SubtleDimTab(
+                    label: '按次数',
+                    selected: !_sortHostsByBytes,
+                    onTap: () => setState(() => _sortHostsByBytes = false),
+                  ),
+                  const SizedBox(width: 6),
+                  _SubtleDimTab(
+                    label: '按流量',
+                    selected: _sortHostsByBytes,
+                    onTap: () => setState(() => _sortHostsByBytes = true),
+                  ),
+                ],
+              ),
+              const SizedBox(height: KansoSpacing.s12),
+              if (topHosts.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      '暂无热点主机统计',
+                      style: KansoTypography.bodySecondary(t.textTertiary),
+                    ),
+                  ),
+                )
+              else
+                for (final entry in topHosts.take(8))
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 7),
+                    child: Row(
                       children: <Widget>[
-                        Text(
-                          _selectedEvent!.targetDisplay,
-                          style: KansoTypography.titleSection(t.textPrimary),
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            entry.key,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.codeMono(t.textPrimary)
+                                .copyWith(fontSize: 12),
+                          ),
                         ),
-                        const SizedBox(height: KansoSpacing.s8),
-                        Text(
-                          _selectedEvent!.archivedGen
-                              ? '历史版本规则已归档 (gen ${_selectedEvent!.compileGen})'
-                              : (_selectedEvent!.ruleRawText ?? '无命中规则'),
-                          style: KansoTypography.codeMono(t.textSecondary),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            entry.value.outbound,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.bodySecondary(t.accent)
+                                .copyWith(fontSize: 12),
+                          ),
                         ),
-                        const SizedBox(height: KansoSpacing.s16),
-                        KansoTimelineWaterfall(stages: _selectedEvent!.stages),
+                        SizedBox(
+                          width: 48,
+                          child: Text(
+                            '${entry.value.count}',
+                            textAlign: TextAlign.right,
+                            style: KansoTypography.codeMono(t.textSecondary)
+                                .copyWith(fontSize: 12),
+                          ),
+                        ),
+                        SizedBox(
+                          width: 72,
+                          child: Text(
+                            formatKansoBytes(entry.value.bytes),
+                            textAlign: TextAlign.right,
+                            style: KansoTypography.codeMono(t.textSecondary)
+                                .copyWith(fontSize: 12),
+                          ),
+                        ),
                       ],
                     ),
                   ),
+            ],
           ),
         ),
       ],
+    );
+
+    if (!isWide) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s24),
+        child: leftPane,
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        KansoSpacing.s24,
+        0,
+        KansoSpacing.s24,
+        0,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          SizedBox(width: 310, child: leftPane),
+          const SizedBox(width: KansoSpacing.s16),
+          Expanded(child: rightDashboard),
+        ],
+      ),
     );
   }
 
@@ -199,27 +589,35 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
     final t = context.kanso;
     final notifier = ref.read(kansoAppProvider.notifier);
     final isIos = !kIsWeb && Platform.isIOS;
-    final dims = KansoStatsDimension.values
-        .where((d) => !(isIos && d == KansoStatsDimension.process))
-        .toList(growable: false);
     final rep = state.trafficReport;
+
+    final totalBytes = rep?.currentTotalBytes ?? state.todayTotalBytes ?? 0;
+    final proxyRatio = rep == null || totalBytes <= 0
+        ? 0.0
+        : (rep.entries
+                    .where((e) => e.key.toUpperCase() != 'DIRECT')
+                    .fold<int>(0, (a, b) => a + b.bytesUp + b.bytesDown) /
+                totalBytes)
+            .clamp(0.0, 1.0);
+
+    final windowTitle = switch (state.statsWindow) {
+      KansoStatsWindow.day => '今天',
+      KansoStatsWindow.week => '最近 7 天',
+      KansoStatsWindow.month => '最近 30 天',
+    };
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         KansoSpacing.s24,
         0,
         KansoSpacing.s24,
-        108,
+        104,
       ),
       children: <Widget>[
-        Wrap(
-          spacing: 12,
-          runSpacing: 10,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          alignment: WrapAlignment.spaceBetween,
+        Row(
           children: <Widget>[
             SizedBox(
-              width: 180,
+              width: 196,
               child: KansoSegmentedPill<KansoStatsWindow>(
                 items: const <KansoSegmentItem<KansoStatsWindow>>[
                   KansoSegmentItem(value: KansoStatsWindow.day, label: '日'),
@@ -232,94 +630,195 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 height: 34,
               ),
             ),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: <Widget>[
-                for (final d in dims)
-                  _SubtleDimTab(
-                    label: _dimLabel(d),
-                    selected: state.statsDimension == d,
-                    onTap: () => notifier.setStatsFilter(dim: d),
-                  ),
-              ],
+            const Spacer(),
+            Text(
+              '数据源：私有 xo-stats.db',
+              style: KansoTypography.bodySecondary(t.textTertiary)
+                  .copyWith(fontSize: 12),
             ),
           ],
         ),
         const SizedBox(height: KansoSpacing.s16),
-        if (rep == null || rep.entries.isEmpty)
-          const KansoSolidCard(
-            padding: EdgeInsets.symmetric(vertical: 56, horizontal: 24),
-            child: KansoEmptyState(
-              icon: Icons.bar_chart_rounded,
-              title: '暂无统计数据',
-              description: '当 Xo 内核产生真实统计批文件并入库私有 xo-stats.db 后，将在此展示排行与环比。',
-            ),
-          )
-        else ...<Widget>[
-          KansoSolidCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Text(
-                  formatKansoBytes(rep.currentTotalBytes),
-                  style: KansoTypography.metricHero(t.textPrimary),
-                ),
-                const SizedBox(height: KansoSpacing.s12),
-                SizedBox(
-                  height: 180,
-                  child: BarChart(
-                    BarChartData(
-                      gridData: const FlGridData(show: false),
-                      borderData: FlBorderData(show: false),
-                      titlesData: const FlTitlesData(show: false),
-                      barGroups: <BarChartGroupData>[
-                        for (var i = 0; i < rep.entries.length; i++)
-                          BarChartGroupData(
-                            x: i,
-                            barRods: <BarChartRodData>[
-                              BarChartRodData(
-                                toY: (rep.entries[i].bytesUp +
-                                        rep.entries[i].bytesDown)
-                                    .toDouble(),
-                                color: t.chartDownload,
-                                width: 14,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: KansoSpacing.s12),
-          for (final row in rep.entries) ...<Widget>[
-            KansoSolidCard(
-              padding: const EdgeInsets.symmetric(
-                horizontal: KansoSpacing.s16,
-                vertical: KansoSpacing.s12,
-              ),
-              child: Row(
+
+        // Hero Analytics Card (Radial Tick Gauge + Bar Chart)
+        KansoSolidCard(
+          padding: const EdgeInsets.all(KansoSpacing.s20),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final sideBySide = constraints.maxWidth >= 680;
+              final leftSummary = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      row.key,
-                      style: KansoTypography.bodyPrimary(t.textPrimary),
-                    ),
-                  ),
                   Text(
-                    formatKansoBytes(row.bytesUp + row.bytesDown),
-                    style: KansoTypography.metricInline(t.textPrimary),
+                    windowTitle,
+                    style: KansoTypography.titleSection(t.textPrimary),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              totalBytes == 0
+                                  ? '0 B'
+                                  : formatKansoBytes(totalBytes),
+                              style: KansoTypography.metricHero(t.textPrimary)
+                                  .copyWith(fontSize: 28),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              '↓ ${formatKansoBytes(state.totalDownBytes)}   ↑ ${formatKansoBytes(state.totalUpBytes)}',
+                              style: KansoTypography.codeMono(t.textSecondary)
+                                  .copyWith(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                      KansoRadialRingGauge(
+                        ratio: proxyRatio,
+                        label: '代理',
+                        size: 76,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: <Widget>[
+                      Expanded(
+                        child: _MiniKpi(
+                          label: '代理流量',
+                          value: formatKansoBytes(
+                            (totalBytes * proxyRatio).round(),
+                          ),
+                          sub: 'PROXY',
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: _MiniKpi(
+                          label: '直连流量',
+                          value: formatKansoBytes(
+                            totalBytes - (totalBytes * proxyRatio).round(),
+                          ),
+                          sub: 'DIRECT',
+                        ),
+                      ),
+                    ],
                   ),
                 ],
+              );
+
+              final rightChart = SizedBox(
+                height: 170,
+                child: (rep == null || rep.entries.isEmpty)
+                    ? Center(
+                        child: Text(
+                          '暂无分时段统计柱图',
+                          style: KansoTypography.bodySecondary(t.textTertiary),
+                        ),
+                      )
+                    : BarChart(
+                        BarChartData(
+                          gridData: const FlGridData(show: false),
+                          borderData: FlBorderData(show: false),
+                          titlesData: const FlTitlesData(show: false),
+                          barGroups: <BarChartGroupData>[
+                            for (var i = 0; i < rep.entries.length; i++)
+                              BarChartGroupData(
+                                x: i,
+                                barRods: <BarChartRodData>[
+                                  BarChartRodData(
+                                    toY: (rep.entries[i].bytesUp +
+                                            rep.entries[i].bytesDown)
+                                        .toDouble(),
+                                    color: t.chartDownload,
+                                    width: 16,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                ],
+                              ),
+                          ],
+                        ),
+                      ),
+              );
+
+              if (!sideBySide) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    leftSummary,
+                    const SizedBox(height: KansoSpacing.s16),
+                    rightChart,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: <Widget>[
+                  SizedBox(width: 280, child: leftSummary),
+                  const SizedBox(width: KansoSpacing.s24),
+                  Expanded(child: rightChart),
+                ],
+              );
+            },
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s16),
+
+        // 3-Column Breakdown Row (`应用` hidden on iOS)
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cards = <Widget>[
+              if (!isIos)
+                _BreakdownCard(
+                  title: '应用',
+                  entries: state.statsDimension == KansoStatsDimension.process
+                      ? (rep?.entries ?? const <KansoTrafficRow>[])
+                      : const <KansoTrafficRow>[],
+                  emptyHint: '产生真实流量后按进程聚合',
+                ),
+              _BreakdownCard(
+                title: '域名',
+                entries: state.statsDimension == KansoStatsDimension.domain
+                    ? (rep?.entries ?? const <KansoTrafficRow>[])
+                    : const <KansoTrafficRow>[],
+                emptyHint: '产生真实流量后按域名聚合',
               ),
-            ),
-            const SizedBox(height: KansoSpacing.s8),
-          ],
-        ],
+              _BreakdownCard(
+                title: '节点',
+                entries: state.statsDimension == KansoStatsDimension.node
+                    ? (rep?.entries ?? const <KansoTrafficRow>[])
+                    : const <KansoTrafficRow>[],
+                emptyHint: '产生真实流量后按节点聚合',
+              ),
+            ];
+            if (constraints.maxWidth < 700) {
+              return Column(
+                children: <Widget>[
+                  for (var i = 0; i < cards.length; i++) ...<Widget>[
+                    cards[i],
+                    if (i < cards.length - 1)
+                      const SizedBox(height: KansoSpacing.s12),
+                  ],
+                ],
+              );
+            }
+            return IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  for (var i = 0; i < cards.length; i++) ...<Widget>[
+                    Expanded(child: cards[i]),
+                    if (i < cards.length - 1)
+                      const SizedBox(width: KansoSpacing.s12),
+                  ],
+                ],
+              ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -329,13 +828,14 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
     final sim = state.lastSimResult;
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        KansoSpacing.s20,
+        KansoSpacing.s24,
         0,
-        KansoSpacing.s20,
+        KansoSpacing.s24,
         104,
       ),
       children: <Widget>[
         KansoSolidCard(
+          padding: const EdgeInsets.all(KansoSpacing.s20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: <Widget>[
@@ -345,10 +845,10 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
               ),
               const SizedBox(height: KansoSpacing.s4),
               Text(
-                '与真实转发共用同一求值器，禁止在 Dart 端重写简化匹配逻辑。',
+                '与真实转发共用同一求值器，不在 Dart 端重写简化匹配逻辑。',
                 style: KansoTypography.bodySecondary(t.textSecondary),
               ),
-              const SizedBox(height: KansoSpacing.s12),
+              const SizedBox(height: KansoSpacing.s16),
               TextField(
                 controller: _hostCtrl,
                 decoration: const InputDecoration(
@@ -374,42 +874,45 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 ),
               ),
               const SizedBox(height: KansoSpacing.s12),
-              FilledButton(
-                onPressed: () async {
-                  final binPath = state.lastCompileBinPath;
-                  if (binPath == null || binPath.isEmpty) {
-                    KansoToast.show(
-                      context,
-                      message: '尚未编译任何 XORULE 产物，请先导入并编译配置。',
-                      tone: KansoStatusKind.warn,
-                    );
-                    return;
-                  }
-                  final port = int.tryParse(_portCtrl.text.trim()) ?? 443;
-                  final overlay = _overlayCtrl.text.trim().isEmpty
-                      ? const <String>[]
-                      : <String>[_overlayCtrl.text.trim()];
-                  final err =
-                      await ref.read(kansoAppProvider.notifier).runSimulation(
-                            runtimeBinPath: binPath,
-                            host: _hostCtrl.text.trim(),
-                            dstPort: port,
-                            network: 'tcp',
-                            platform: (!kIsWeb && Platform.isIOS)
-                                ? 'ios'
-                                : 'windows',
-                            overlayRules: overlay,
-                          );
-                  if (!context.mounted) return;
-                  if (err != null) {
-                    KansoToast.show(
-                      context,
-                      message: err,
-                      tone: KansoStatusKind.error,
-                    );
-                  }
-                },
-                child: const Text('执行模拟求值'),
+              KansoAnimatedPress(
+                child: FilledButton(
+                  onPressed: () async {
+                    final binPath = state.lastCompileBinPath;
+                    if (binPath == null || binPath.isEmpty) {
+                      KansoToast.show(
+                        context,
+                        message: '尚未编译任何 XORULE 产物，请先导入并编译配置。',
+                        tone: KansoStatusKind.warn,
+                      );
+                      return;
+                    }
+                    final port = int.tryParse(_portCtrl.text.trim()) ?? 443;
+                    final overlay = _overlayCtrl.text.trim().isEmpty
+                        ? const <String>[]
+                        : <String>[_overlayCtrl.text.trim()];
+                    final err = await ref
+                        .read(kansoAppProvider.notifier)
+                        .runSimulation(
+                          runtimeBinPath: binPath,
+                          host: _hostCtrl.text.trim(),
+                          dstPort: port,
+                          network: 'tcp',
+                          platform: (!kIsWeb && Platform.isIOS)
+                              ? 'ios'
+                              : 'windows',
+                          overlayRules: overlay,
+                        );
+                    if (!context.mounted) return;
+                    if (err != null) {
+                      KansoToast.show(
+                        context,
+                        message: err,
+                        tone: KansoStatusKind.error,
+                      );
+                    }
+                  },
+                  child: const Text('执行模拟求值'),
+                ),
               ),
             ],
           ),
@@ -436,14 +939,130 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
       ],
     );
   }
+}
 
-  static String _dimLabel(KansoStatsDimension d) => switch (d) {
-        KansoStatsDimension.domain => '域名',
-        KansoStatsDimension.process => '应用',
-        KansoStatsDimension.node => '节点',
-        KansoStatsDimension.group => '分组',
-        KansoStatsDimension.action => '规则',
-      };
+class _MiniKpi extends StatelessWidget {
+  const _MiniKpi({
+    required this.label,
+    required this.value,
+    required this.sub,
+  });
+
+  final String label;
+  final String value;
+  final String sub;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: t.surfaceSubtle,
+        borderRadius: BorderRadius.circular(KansoRadii.inner),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: KansoTypography.bodySecondary(t.textTertiary)
+                .copyWith(fontSize: 11),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: KansoTypography.codeMono(t.textPrimary)
+                .copyWith(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            sub,
+            style: KansoTypography.bodySecondary(t.textTertiary)
+                .copyWith(fontSize: 10),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BreakdownCard extends StatelessWidget {
+  const _BreakdownCard({
+    required this.title,
+    required this.entries,
+    required this.emptyHint,
+  });
+
+  final String title;
+  final List<KansoTrafficRow> entries;
+  final String emptyHint;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final maxB = entries.fold<int>(
+      1,
+      (acc, e) => (e.bytesUp + e.bytesDown) > acc
+          ? (e.bytesUp + e.bytesDown)
+          : acc,
+    );
+    return KansoSolidCard(
+      padding: const EdgeInsets.all(KansoSpacing.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Text(
+            title,
+            style: KansoTypography.bodySecondary(t.textPrimary)
+                .copyWith(fontWeight: FontWeight.w600, fontSize: 13.5),
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          if (entries.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Text(
+                emptyHint,
+                style: KansoTypography.bodySecondary(t.textTertiary)
+                    .copyWith(fontSize: 12),
+              ),
+            )
+          else
+            for (final row in entries.take(6)) ...<Widget>[
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      row.key,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: KansoTypography.bodySecondary(t.textPrimary)
+                          .copyWith(fontSize: 12.5),
+                    ),
+                  ),
+                  Text(
+                    formatKansoBytes(row.bytesUp + row.bytesDown),
+                    style: KansoTypography.codeMono(t.textSecondary)
+                        .copyWith(fontSize: 11.5),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(KansoRadii.pill),
+                child: LinearProgressIndicator(
+                  minHeight: 4,
+                  value: ((row.bytesUp + row.bytesDown) / maxB)
+                      .clamp(0.04, 1.0),
+                  backgroundColor: t.surfaceSubtle,
+                  color: t.accent,
+                ),
+              ),
+              const SizedBox(height: 10),
+            ],
+        ],
+      ),
+    );
+  }
 }
 
 class _SubtleDimTab extends StatelessWidget {
@@ -467,11 +1086,12 @@ class _SubtleDimTab extends StatelessWidget {
         onTap: onTap,
         borderRadius: BorderRadius.circular(KansoRadii.pill),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(KansoRadii.pill),
             border: Border.all(
-              color: selected ? t.accent.withValues(alpha: 0.45) : t.borderHairline,
+              color:
+                  selected ? t.accent.withValues(alpha: 0.45) : t.borderHairline,
               width: KansoRadii.hairlineWidth(context),
             ),
           ),
@@ -480,7 +1100,7 @@ class _SubtleDimTab extends StatelessWidget {
             style: KansoTypography.bodySecondary(
               selected ? t.accent : t.textSecondary,
             ).copyWith(
-              fontSize: 12.5,
+              fontSize: 12,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
             ),
           ),

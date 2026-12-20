@@ -173,18 +173,17 @@ class KansoInsetSheet {
     required String title,
     required Widget child,
   }) {
-    return showModalBottomSheet<T>(
+    final isWide = MediaQuery.sizeOf(context).width >= 760;
+    return showGeneralDialog<T>(
       context: context,
-      isScrollControlled: true,
-      backgroundColor: KansoColors.transparent,
-      builder: (ctx) {
+      barrierDismissible: true,
+      barrierLabel: '关闭弹窗',
+      barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.48),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (ctx, _, _) {
         final t = ctx.kanso;
-        return Padding(
-          padding: EdgeInsets.only(
-            left: KansoSpacing.s12,
-            right: KansoSpacing.s12,
-            bottom: MediaQuery.viewInsetsOf(ctx).bottom + KansoSpacing.s12,
-          ),
+        final sheet = Material(
+          type: MaterialType.transparency,
           child: ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: 560,
@@ -195,9 +194,16 @@ class KansoInsetSheet {
                 color: t.surfaceElevated,
                 borderRadius: BorderRadius.circular(KansoRadii.outer),
                 border: Border.all(
-                  color: t.borderHairline,
+                  color: t.glassRim,
                   width: KansoRadii.hairlineWidth(ctx),
                 ),
+                boxShadow: <BoxShadow>[
+                  BoxShadow(
+                    color: KansoColors.clearGlassScrim.withValues(alpha: 0.42),
+                    blurRadius: 34,
+                    offset: const Offset(0, 14),
+                  ),
+                ],
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -238,6 +244,39 @@ class KansoInsetSheet {
                   ),
                 ],
               ),
+            ),
+          ),
+        );
+        return Padding(
+          padding: EdgeInsets.only(
+            left: KansoSpacing.s16,
+            right: KansoSpacing.s16,
+            bottom: MediaQuery.viewInsetsOf(ctx).bottom + KansoSpacing.s16,
+          ),
+          child: Align(
+            alignment: isWide ? Alignment.center : Alignment.bottomCenter,
+            child: sheet,
+          ),
+        );
+      },
+      transitionBuilder: (ctx, animation, _, child) {
+        if (MediaQuery.disableAnimationsOf(ctx)) return child;
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: const Cubic(0.18, 1.0, 0.28, 1.0),
+          reverseCurve: Curves.easeIn,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: isWide ? 0.93 : 0.98, end: 1.0)
+                .animate(curved),
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: Offset(0, isWide ? 0.04 : 0.14),
+                end: Offset.zero,
+              ).animate(curved),
+              child: child,
             ),
           ),
         );

@@ -20,31 +20,108 @@ class KansoNodesPage extends ConsumerStatefulWidget {
 class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   String _query = '';
   KansoProxyNode? _selectedNode;
+  final GlobalKey _topAddKey = GlobalKey();
+  final GlobalKey _emptyAddKey = GlobalKey();
 
-  void _openImportSheet() {
+  void _showImportMenu(GlobalKey anchorKey) {
+    showKansoPopupMenu(
+      context: context,
+      anchorKey: anchorKey,
+      actions: <KansoPopupAction>[
+        KansoPopupAction(
+          icon: Icons.cloud_download_outlined,
+          label: '订阅链接',
+          subtitle: '拉取 http / https 订阅',
+          onTap: () => _openImportSheet(mode: 'url'),
+        ),
+        KansoPopupAction(
+          icon: Icons.upload_file_outlined,
+          label: '本地文件',
+          subtitle: 'YAML / YML / TXT',
+          onTap: _pickFileDirectly,
+        ),
+        KansoPopupAction(
+          icon: Icons.content_paste_outlined,
+          label: '粘贴配置',
+          subtitle: 'YAML / Base64 文本',
+          onTap: () => _openImportSheet(mode: 'yaml'),
+        ),
+        KansoPopupAction(
+          icon: Icons.link_rounded,
+          label: '单条节点',
+          subtitle: 'VLESS / SS / Trojan / Hy2',
+          dividerBefore: true,
+          onTap: () => _openImportSheet(mode: 'uri'),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pickFileDirectly() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>['yaml', 'yml', 'txt', 'conf'],
+      );
+      if (result.isEmpty) return;
+      final path = result.first.path;
+      if (path == null || path.isEmpty) return;
+      final content = await File(path).readAsString();
+      final res = await ref
+          .read(kansoAppProvider.notifier)
+          .importSubscriptionText(content);
+      if (!mounted) return;
+      _showImportToast(res);
+    } catch (e) {
+      if (!mounted) return;
+      KansoToast.show(
+        context,
+        message: '读取本地文件失败：$e',
+        tone: KansoStatusKind.error,
+      );
+    }
+  }
+
+  void _showImportToast(
+    ({
+      String? error,
+      int nodeCount,
+      int groupCount,
+      String format,
+      List<String> warnings,
+    }) result,
+  ) {
+    if (result.error != null) {
+      KansoToast.show(
+        context,
+        message: result.error!,
+        tone: KansoStatusKind.error,
+        duration: const Duration(seconds: 4),
+      );
+    } else {
+      final grpSuffix =
+          result.groupCount > 0 ? ' · ${result.groupCount} 个分组' : '';
+      KansoToast.show(
+        context,
+        message: '已导入 ${result.nodeCount} 个节点$grpSuffix（${result.format}）',
+        tone: KansoStatusKind.good,
+      );
+    }
+  }
+
+  void _openImportSheet({String mode = 'url'}) {
+    final title = switch (mode) {
+      'url' => '从订阅链接导入',
+      'uri' => '导入单条节点 URI',
+      _ => '粘贴配置或 Base64 文本',
+    };
     KansoInsetSheet.show<void>(
       context,
-      title: '导入订阅或节点',
+      title: title,
       child: _ImportSubscriptionSheet(
         onImported: (result) {
           if (!mounted) return;
-          if (result.error != null) {
-            KansoToast.show(
-              context,
-              message: result.error!,
-              tone: KansoStatusKind.error,
-              duration: const Duration(seconds: 4),
-            );
-          } else {
-            final grpSuffix =
-                result.groupCount > 0 ? ' · ${result.groupCount} 个分组' : '';
-            KansoToast.show(
-              context,
-              message:
-                  '已导入 ${result.nodeCount} 个节点$grpSuffix（${result.format}）',
-              tone: KansoStatusKind.good,
-            );
-          }
+          _showImportToast(result);
         },
       ),
     );
@@ -160,7 +237,8 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
               ],
               const Spacer(),
               FilledButton.icon(
-                onPressed: _openImportSheet,
+                key: _topAddKey,
+                onPressed: () => _showImportMenu(_topAddKey),
                 icon: const Icon(Icons.add_rounded, size: 18),
                 label: const Text('导入'),
               ),
@@ -187,12 +265,50 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
         const SizedBox(height: KansoSpacing.s12),
         Expanded(
           child: filtered.isEmpty
-              ? KansoEmptyState(
-                  icon: Icons.dns_outlined,
-                  title: '暂无可用节点',
-                  description: '导入 Clash/Mihomo YAML、URI 列表或 Base64 订阅后即可在此管理。',
-                  actionLabel: '导入订阅',
-                  onAction: _openImportSheet,
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(KansoSpacing.s24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        const KansoEmptyHaloIcon(
+                          icon: Icons.layers_outlined,
+                          size: 96,
+                        ),
+                        const SizedBox(height: KansoSpacing.s20),
+                        Text(
+                          '尚未载入订阅',
+                          style: KansoTypography.titleSection(t.textPrimary)
+                              .copyWith(fontSize: 19),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '引入订阅链接、本地配置文件或节点 URI 后即可在此管理。',
+                          textAlign: TextAlign.center,
+                          style: KansoTypography.bodySecondary(t.textSecondary),
+                        ),
+                        const SizedBox(height: KansoSpacing.s20),
+                        KansoAnimatedPress(
+                          child: FilledButton.icon(
+                            key: _emptyAddKey,
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 22,
+                                vertical: 13,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
+                              ),
+                            ),
+                            onPressed: () => _showImportMenu(_emptyAddKey),
+                            icon: const Icon(Icons.add_rounded, size: 18),
+                            label: const Text('添加订阅'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(

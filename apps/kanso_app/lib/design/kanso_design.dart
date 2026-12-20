@@ -9,6 +9,7 @@ export 'widgets/kanso_feedback.dart';
 export 'widgets/kanso_flows.dart';
 export 'widgets/kanso_glass_bar.dart';
 export 'widgets/kanso_indicators.dart';
+export 'widgets/kanso_popup.dart';
 export 'widgets/kanso_power_switch.dart';
 export 'widgets/kanso_segmented_pill.dart';
 export 'widgets/kanso_settings_widgets.dart';
