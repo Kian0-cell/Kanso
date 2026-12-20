@@ -1,4 +1,4 @@
-name: Release iOS (IPA)
+name: Release iOS (Unsigned IPA for TrollStore & Sideload)
 
 on:
   workflow_dispatch:
@@ -19,9 +19,27 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.3"
+      - name: Install cbindgen (0.29.4)
+        shell: bash
+        run: |
+          if ! command -v cbindgen >/dev/null 2>&1; then
+            cargo install cbindgen --version 0.29.4 --locked
+          fi
+          cbindgen --version
       - name: Build XoCore.xcframework
-        run: ./scripts/build_ios_xcframework.sh
-      - name: Build Flutter iOS release app (unsigned)
+        shell: bash
+        run: bash ./scripts/build_ios_xcframework.sh
+      - name: Bootstrap missing iOS Runner scaffold (preserves KansoTunnel / KansoWidgets)
+        shell: bash
+        run: |
+          if [ ! -d "apps/kanso_app/ios/Runner.xcodeproj" ]; then
+            echo "Runner.xcodeproj missing; generating base iOS scaffold in temp dir..."
+            TMP_APP="$(mktemp -d)"
+            trap 'rm -rf "$TMP_APP"' EXIT
+            flutter create --platforms=ios --project-name kanso_app --org com.kanso.app "$TMP_APP/kanso_app"
+            rsync -a --ignore-existing "$TMP_APP/kanso_app/ios/" "apps/kanso_app/ios/"
+          fi
+      - name: Build Flutter iOS release app (unsigned, for TrollStore / self-signing)
         working-directory: apps/kanso_app
         run: |
           flutter pub get
@@ -29,6 +47,7 @@ jobs:
       - name: Package Payload into Kanso-iOS-unsigned.ipa
         shell: bash
         run: |
+          rm -rf dist/Payload dist/Kanso-iOS-unsigned.ipa
           mkdir -p dist/Payload
           cp -R apps/kanso_app/build/ios/iphoneos/Runner.app dist/Payload/
           cd dist
@@ -45,6 +64,3 @@ jobs:
         with:
           files: dist/Kanso-iOS-unsigned.ipa
           generate_release_notes: true
-      - name: Cleanup temporary credentials
-        if: always()
-        run: rm -f /tmp/AuthKey_*.p8 /tmp/kanso-signing.p12
