@@ -590,6 +590,17 @@ class _CustomWindowBar extends StatefulWidget {
 
 class _CustomWindowBarState extends State<_CustomWindowBar> {
   bool _pinned = false;
+  bool _isMaximized = false;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _isMaximized = WindowManager.instance.getCurrent()?.isMaximized ?? false;
+    } catch (_) {
+      // Ignore on unsupported hosts.
+    }
+  }
 
   void _togglePin() {
     final next = !_pinned;
@@ -602,6 +613,32 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
       // Ignore on unsupported hosts.
     }
     setState(() => _pinned = next);
+  }
+
+  void _minimize() {
+    try {
+      WindowManager.instance.getCurrent()?.minimize();
+    } catch (_) {}
+  }
+
+  void _toggleMaximize() {
+    try {
+      final w = WindowManager.instance.getCurrent();
+      if (w == null) return;
+      if (w.isMaximized) {
+        w.unmaximize();
+        setState(() => _isMaximized = false);
+      } else {
+        w.maximize();
+        setState(() => _isMaximized = true);
+      }
+    } catch (_) {}
+  }
+
+  void _close() {
+    try {
+      WindowManager.instance.getCurrent()?.close();
+    } catch (_) {}
   }
 
   @override
@@ -623,32 +660,36 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
         children: <Widget>[
           Expanded(
             child: DragToMoveArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Row(
-                  children: <Widget>[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(5),
-                      child: Image.asset(
-                        'assets/icons/kanso_logo_dark.png',
-                        width: 16,
-                        height: 16,
-                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: _toggleMaximize,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: <Widget>[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(5),
+                        child: Image.asset(
+                          'assets/icons/kanso_logo_dark.png',
+                          width: 16,
+                          height: 16,
+                          errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Kanso',
-                      style: KansoTypography.bodySecondary(t.textSecondary)
-                          .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '· powered by Xo',
-                      style: KansoTypography.bodySecondary(t.textTertiary)
-                          .copyWith(fontSize: 11),
-                    ),
-                  ],
+                      const SizedBox(width: 8),
+                      Text(
+                        'Kanso',
+                        style: KansoTypography.bodySecondary(t.textSecondary)
+                            .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        '· powered by Xo',
+                        style: KansoTypography.bodySecondary(t.textTertiary)
+                            .copyWith(fontSize: 11),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -675,19 +716,33 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
               ),
             ),
           SizedBox(
-            width: 44,
+            width: 46,
             height: 36,
-            child: WindowCaptionButton.minimize(brightness: brightness),
+            child: WindowCaptionButton.minimize(
+              brightness: brightness,
+              onPressed: _minimize,
+            ),
           ),
           SizedBox(
-            width: 44,
+            width: 46,
             height: 36,
-            child: WindowCaptionButton.maximize(brightness: brightness),
+            child: _isMaximized
+                ? WindowCaptionButton.unmaximize(
+                    brightness: brightness,
+                    onPressed: _toggleMaximize,
+                  )
+                : WindowCaptionButton.maximize(
+                    brightness: brightness,
+                    onPressed: _toggleMaximize,
+                  ),
           ),
           SizedBox(
-            width: 44,
+            width: 46,
             height: 36,
-            child: WindowCaptionButton.close(brightness: brightness),
+            child: WindowCaptionButton.close(
+              brightness: brightness,
+              onPressed: _close,
+            ),
           ),
         ],
       ),
