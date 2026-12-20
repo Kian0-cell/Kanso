@@ -235,6 +235,12 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
       activeConns: t.activeConns.toInt(),
       dnsTotalQueries: t.dnsTotalQueries.toInt(),
       dnsCacheHits: t.dnsCacheHits.toInt(),
+      droppedEvents: t.droppedEvents.toInt(),
+      workerThreads: t.workerThreads,
+      maxActiveConns: t.maxActiveConns,
+      relayBufBytes: t.relayBufBytes,
+      dnsCacheCap: t.dnsCacheCap,
+      xrayRingCap: t.xrayRingCap,
       activeConnList: t.activeConnList
           .map(
             (c) => KansoActiveConn(

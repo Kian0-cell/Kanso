@@ -1063,6 +1063,12 @@ class XoFrbProxyTelemetryDto {
   final BigInt activeConns;
   final BigInt dnsTotalQueries;
   final BigInt dnsCacheHits;
+  final BigInt droppedEvents;
+  final int workerThreads;
+  final int maxActiveConns;
+  final int relayBufBytes;
+  final int dnsCacheCap;
+  final int xrayRingCap;
   final List<XoFrbActiveConnDto> activeConnList;
   final List<XoFrbLiveEventDto> recentEvents;
   final List<XoFrbDnsEventDto> recentDns;
@@ -1082,6 +1088,12 @@ class XoFrbProxyTelemetryDto {
     required this.activeConns,
     required this.dnsTotalQueries,
     required this.dnsCacheHits,
+    required this.droppedEvents,
+    required this.workerThreads,
+    required this.maxActiveConns,
+    required this.relayBufBytes,
+    required this.dnsCacheCap,
+    required this.xrayRingCap,
     required this.activeConnList,
     required this.recentEvents,
     required this.recentDns,
@@ -1103,6 +1115,12 @@ class XoFrbProxyTelemetryDto {
       activeConns.hashCode ^
       dnsTotalQueries.hashCode ^
       dnsCacheHits.hashCode ^
+      droppedEvents.hashCode ^
+      workerThreads.hashCode ^
+      maxActiveConns.hashCode ^
+      relayBufBytes.hashCode ^
+      dnsCacheCap.hashCode ^
+      xrayRingCap.hashCode ^
       activeConnList.hashCode ^
       recentEvents.hashCode ^
       recentDns.hashCode ^
@@ -1126,6 +1144,12 @@ class XoFrbProxyTelemetryDto {
           activeConns == other.activeConns &&
           dnsTotalQueries == other.dnsTotalQueries &&
           dnsCacheHits == other.dnsCacheHits &&
+          droppedEvents == other.droppedEvents &&
+          workerThreads == other.workerThreads &&
+          maxActiveConns == other.maxActiveConns &&
+          relayBufBytes == other.relayBufBytes &&
+          dnsCacheCap == other.dnsCacheCap &&
+          xrayRingCap == other.xrayRingCap &&
           activeConnList == other.activeConnList &&
           recentEvents == other.recentEvents &&
           recentDns == other.recentDns &&

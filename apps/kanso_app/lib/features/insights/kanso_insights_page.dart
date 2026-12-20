@@ -83,22 +83,81 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text('洞察', style: KansoTypography.titlePage(t.textPrimary)),
-              SizedBox(
-                width: 300,
-                child: KansoSegmentedPill<_InsightsTab>(
-                  items: const <KansoSegmentItem<_InsightsTab>>[
-                    KansoSegmentItem(
-                        value: _InsightsTab.timeline, label: '时间线'),
-                    KansoSegmentItem(
-                        value: _InsightsTab.ranking, label: '流量排行'),
-                    KansoSegmentItem(
-                        value: _InsightsTab.simulator, label: '规则模拟'),
-                  ],
-                  selected: _tab,
-                  onChanged: (v) => setState(() => _tab = v),
-                  motionTier: state.settings.motionTier,
-                  height: 34,
-                ),
+              Wrap(
+                spacing: 10,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: <Widget>[
+                  SizedBox(
+                    width: 300,
+                    child: KansoSegmentedPill<_InsightsTab>(
+                      items: const <KansoSegmentItem<_InsightsTab>>[
+                        KansoSegmentItem(
+                            value: _InsightsTab.timeline, label: '时间线'),
+                        KansoSegmentItem(
+                            value: _InsightsTab.ranking, label: '流量排行'),
+                        KansoSegmentItem(
+                            value: _InsightsTab.simulator, label: '规则模拟'),
+                      ],
+                      selected: _tab,
+                      onChanged: (v) => setState(() => _tab = v),
+                      motionTier: state.settings.motionTier,
+                      height: 34,
+                    ),
+                  ),
+                  if (state.timelineEvents.isNotEmpty ||
+                      state.dnsQueries.isNotEmpty ||
+                      state.totalUpBytes > 0 ||
+                      state.totalDownBytes > 0)
+                    KansoAnimatedPress(
+                      onTap: () async {
+                        final ok = await KansoConfirmDialog.show(
+                          context,
+                          title: '清空历史流量与请求记录？',
+                          message: '将清空累计流量、峰值速率、最近请求、DNS 查询记录和分时段柱图，不会影响已保存的节点与设置。',
+                          confirmLabel: '确认清空',
+                          cancelLabel: '取消',
+                        );
+                        if (!ok || !context.mounted) return;
+                        ref.read(kansoAppProvider.notifier).clearHistory();
+                        setState(() => _selectedEvent = null);
+                        KansoToast.show(
+                          context,
+                          message: '已清空历史统计与记录',
+                          tone: KansoStatusKind.good,
+                        );
+                      },
+                      child: Container(
+                        height: 34,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        decoration: BoxDecoration(
+                          color: t.surface,
+                          borderRadius: BorderRadius.circular(KansoRadii.pill),
+                          border: Border.all(
+                            color: t.borderHairline,
+                            width: KansoRadii.hairlineWidth(context),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Icon(
+                              Icons.delete_outline_rounded,
+                              size: 14,
+                              color: t.textSecondary,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '清空历史',
+                              style: KansoTypography.bodySecondary(
+                                t.textSecondary,
+                              ).copyWith(fontSize: 12),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),
@@ -675,14 +734,78 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
     final isIos = !kIsWeb && Platform.isIOS;
     final rep = state.trafficReport;
 
-    final totalBytes = rep?.currentTotalBytes ?? state.todayTotalBytes ?? 0;
-    final proxyRatio = rep == null || totalBytes <= 0
-        ? 0.0
-        : (rep.entries
-                    .where((e) => e.key.toUpperCase() != 'DIRECT')
-                    .fold<int>(0, (a, b) => a + b.bytesUp + b.bytesDown) /
-                totalBytes)
-            .clamp(0.0, 1.0);
+    final hasReport = rep != null && rep.entries.isNotEmpty;
+    final persistedTotalBytes = state.totalUpBytes + state.totalDownBytes;
+    final totalBytes = (rep?.currentTotalBytes ?? 0) > 0
+        ? rep!.currentTotalBytes
+        : ((state.todayTotalBytes ?? 0) > persistedTotalBytes
+            ? state.todayTotalBytes!
+            : persistedTotalBytes);
+
+    // Build real fallback aggregates from persisted timeline events.
+    List<KansoTrafficRow> aggregateBy(String? Function(KansoTimelineRow e) keyOf) {
+      final map = <String, ({int up, int down, int conns, int blocked})>{};
+      for (final e in state.timelineEvents) {
+        final rawKey = keyOf(e)?.trim();
+        if (rawKey == null || rawKey.isEmpty) continue;
+        final cur = map[rawKey];
+        final isBlocked = e.action.toUpperCase() == 'REJECT' ? 1 : 0;
+        if (cur == null) {
+          map[rawKey] = (
+            up: e.bytesUp,
+            down: e.bytesDown,
+            conns: 1,
+            blocked: isBlocked,
+          );
+        } else {
+          map[rawKey] = (
+            up: cur.up + e.bytesUp,
+            down: cur.down + e.bytesDown,
+            conns: cur.conns + 1,
+            blocked: cur.blocked + isBlocked,
+          );
+        }
+      }
+      final rows = <KansoTrafficRow>[
+        for (final entry in map.entries)
+          KansoTrafficRow(
+            key: entry.key,
+            bytesUp: entry.value.up,
+            bytesDown: entry.value.down,
+            connCount: entry.value.conns,
+            blockedCount: entry.value.blocked,
+          ),
+      ]..sort(
+          (a, b) => (b.bytesUp + b.bytesDown).compareTo(a.bytesUp + a.bytesDown),
+        );
+      return rows;
+    }
+
+    final fallbackDomains = aggregateBy((e) => e.targetDisplay);
+    final fallbackNodes = aggregateBy((e) => e.outboundLabel);
+    final fallbackProcesses = aggregateBy((e) => e.processName);
+
+    final double proxyRatio;
+    if (hasReport && rep.currentTotalBytes > 0) {
+      proxyRatio = (rep.entries
+                  .where((e) => e.key.toUpperCase() != 'DIRECT')
+                  .fold<int>(0, (a, b) => a + b.bytesUp + b.bytesDown) /
+              rep.currentTotalBytes)
+          .clamp(0.0, 1.0);
+    } else {
+      final eventTotal = state.timelineEvents.fold<int>(
+        0,
+        (a, e) => a + e.bytesUp + e.bytesDown,
+      );
+      if (eventTotal > 0) {
+        final proxyEventBytes = state.timelineEvents
+            .where((e) => e.action.toUpperCase() == 'PROXY')
+            .fold<int>(0, (a, e) => a + e.bytesUp + e.bytesDown);
+        proxyRatio = (proxyEventBytes / eventTotal).clamp(0.0, 1.0);
+      } else {
+        proxyRatio = 0.0;
+      }
+    }
 
     final windowTitle = switch (state.statsWindow) {
       KansoStatsWindow.day => '今天',
@@ -716,7 +839,9 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
             ),
             const Spacer(),
             Text(
-              '数据源：私有 xo-stats.db',
+              hasReport
+                  ? '数据源：私有 xo-stats.db'
+                  : '数据源：本地持久化历史（${state.timelineEvents.length} 条请求）',
               style: KansoTypography.bodySecondary(t.textTertiary)
                   .copyWith(fontSize: 12),
             ),
@@ -881,23 +1006,26 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
               if (!isIos)
                 _BreakdownCard(
                   title: '应用',
-                  entries: state.statsDimension == KansoStatsDimension.process
-                      ? (rep?.entries ?? const <KansoTrafficRow>[])
-                      : const <KansoTrafficRow>[],
+                  entries: (hasReport &&
+                          state.statsDimension == KansoStatsDimension.process)
+                      ? rep.entries
+                      : fallbackProcesses,
                   emptyHint: '产生真实流量后按进程聚合',
                 ),
               _BreakdownCard(
                 title: '域名',
-                entries: state.statsDimension == KansoStatsDimension.domain
-                    ? (rep?.entries ?? const <KansoTrafficRow>[])
-                    : const <KansoTrafficRow>[],
+                entries: (hasReport &&
+                        state.statsDimension == KansoStatsDimension.domain)
+                    ? rep.entries
+                    : fallbackDomains,
                 emptyHint: '产生真实流量后按域名聚合',
               ),
               _BreakdownCard(
                 title: '节点',
-                entries: state.statsDimension == KansoStatsDimension.node
-                    ? (rep?.entries ?? const <KansoTrafficRow>[])
-                    : const <KansoTrafficRow>[],
+                entries: (hasReport &&
+                        state.statsDimension == KansoStatsDimension.node)
+                    ? rep.entries
+                    : fallbackNodes,
                 emptyHint: '产生真实流量后按节点聚合',
               ),
             ];

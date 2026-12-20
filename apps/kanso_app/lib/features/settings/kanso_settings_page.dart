@@ -418,6 +418,30 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                 ? '— / —（尚未初始化私有目录）'
                 : '${formatKansoBytes(storage.metaDbBytes)} / ${formatKansoBytes(storage.statsDbBytes)}',
           ),
+          KansoSettingsRow(
+            title: '本地持久化状态 (kanso_state.json)',
+            subtitle:
+                '${state.localStoreBytes == null ? '尚未落盘' : formatKansoBytes(state.localStoreBytes!)} · 请求 ${state.timelineEvents.length} · DNS ${state.dnsQueries.length} · 时段 ${state.hourlyBuckets.length}',
+            trailing: TextButton(
+              onPressed: () async {
+                final ok = await KansoConfirmDialog.show(
+                  context,
+                  title: '清空历史流量与请求记录？',
+                  message: '将清空累计流量、峰值速率、最近请求、DNS 查询记录和分时段柱图，不会影响已保存的节点与设置。',
+                  confirmLabel: '确认清空',
+                  cancelLabel: '取消',
+                );
+                if (!ok || !context.mounted) return;
+                notifier.clearHistory();
+                KansoToast.show(
+                  context,
+                  message: '已清空历史统计与记录',
+                  tone: KansoStatusKind.good,
+                );
+              },
+              child: const Text('清空历史'),
+            ),
+          ),
         ],
       ),
       // 7. 桌面集成与关于

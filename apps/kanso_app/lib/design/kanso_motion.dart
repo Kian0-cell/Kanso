@@ -70,3 +70,67 @@ class KansoMotion {
     return base;
   }
 }
+
+/// Smooth staggered entrance animation (`fade + subtle translateY`) for Bento
+/// cards and lists. Automatically collapses to instant render when reduced/no
+/// motion is active.
+class KansoEntranceTransition extends StatefulWidget {
+  const KansoEntranceTransition({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final Widget child;
+  final int index;
+  final KansoMotionTier motionTier;
+
+  @override
+  State<KansoEntranceTransition> createState() =>
+      _KansoEntranceTransitionState();
+}
+
+class _KansoEntranceTransitionState extends State<KansoEntranceTransition> {
+  bool _shown = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final delayMs = (widget.index.clamp(0, 8) * 36);
+    if (widget.motionTier == KansoMotionTier.none || delayMs == 0) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() => _shown = true);
+      });
+    } else {
+      Future<void>.delayed(Duration(milliseconds: delayMs), () {
+        if (mounted) setState(() => _shown = true);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disableAnim = widget.motionTier == KansoMotionTier.none ||
+        MediaQuery.disableAnimationsOf(context);
+    if (disableAnim) {
+      return widget.child;
+    }
+    final dur = KansoMotion.effectiveDuration(
+      context,
+      KansoMotion.durationWinDetail,
+      tier: widget.motionTier,
+    );
+    return AnimatedOpacity(
+      opacity: _shown ? 1.0 : 0.0,
+      duration: dur,
+      curve: KansoMotion.curveEaseOut,
+      child: AnimatedSlide(
+        offset: _shown ? Offset.zero : const Offset(0, 0.035),
+        duration: dur,
+        curve: KansoMotion.curveEaseOut,
+        child: widget.child,
+      ),
+    );
+  }
+}

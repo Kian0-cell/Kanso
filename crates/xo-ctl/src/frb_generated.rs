@@ -2132,6 +2132,12 @@ impl SseDecode for crate::frb_api::XoFrbProxyTelemetryDto {
         let mut var_activeConns = <u64>::sse_decode(deserializer);
         let mut var_dnsTotalQueries = <u64>::sse_decode(deserializer);
         let mut var_dnsCacheHits = <u64>::sse_decode(deserializer);
+        let mut var_droppedEvents = <u64>::sse_decode(deserializer);
+        let mut var_workerThreads = <u32>::sse_decode(deserializer);
+        let mut var_maxActiveConns = <u32>::sse_decode(deserializer);
+        let mut var_relayBufBytes = <u32>::sse_decode(deserializer);
+        let mut var_dnsCacheCap = <u32>::sse_decode(deserializer);
+        let mut var_xrayRingCap = <u32>::sse_decode(deserializer);
         let mut var_activeConnList =
             <Vec<crate::frb_api::XoFrbActiveConnDto>>::sse_decode(deserializer);
         let mut var_recentEvents =
@@ -2153,6 +2159,12 @@ impl SseDecode for crate::frb_api::XoFrbProxyTelemetryDto {
             active_conns: var_activeConns,
             dns_total_queries: var_dnsTotalQueries,
             dns_cache_hits: var_dnsCacheHits,
+            dropped_events: var_droppedEvents,
+            worker_threads: var_workerThreads,
+            max_active_conns: var_maxActiveConns,
+            relay_buf_bytes: var_relayBufBytes,
+            dns_cache_cap: var_dnsCacheCap,
+            xray_ring_cap: var_xrayRingCap,
             active_conn_list: var_activeConnList,
             recent_events: var_recentEvents,
             recent_dns: var_recentDns,
@@ -2971,6 +2983,12 @@ impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbProxyTelemetryDto {
             self.active_conns.into_into_dart().into_dart(),
             self.dns_total_queries.into_into_dart().into_dart(),
             self.dns_cache_hits.into_into_dart().into_dart(),
+            self.dropped_events.into_into_dart().into_dart(),
+            self.worker_threads.into_into_dart().into_dart(),
+            self.max_active_conns.into_into_dart().into_dart(),
+            self.relay_buf_bytes.into_into_dart().into_dart(),
+            self.dns_cache_cap.into_into_dart().into_dart(),
+            self.xray_ring_cap.into_into_dart().into_dart(),
             self.active_conn_list.into_into_dart().into_dart(),
             self.recent_events.into_into_dart().into_dart(),
             self.recent_dns.into_into_dart().into_dart(),
@@ -3726,6 +3744,12 @@ impl SseEncode for crate::frb_api::XoFrbProxyTelemetryDto {
         <u64>::sse_encode(self.active_conns, serializer);
         <u64>::sse_encode(self.dns_total_queries, serializer);
         <u64>::sse_encode(self.dns_cache_hits, serializer);
+        <u64>::sse_encode(self.dropped_events, serializer);
+        <u32>::sse_encode(self.worker_threads, serializer);
+        <u32>::sse_encode(self.max_active_conns, serializer);
+        <u32>::sse_encode(self.relay_buf_bytes, serializer);
+        <u32>::sse_encode(self.dns_cache_cap, serializer);
+        <u32>::sse_encode(self.xray_ring_cap, serializer);
         <Vec<crate::frb_api::XoFrbActiveConnDto>>::sse_encode(self.active_conn_list, serializer);
         <Vec<crate::frb_api::XoFrbLiveEventDto>>::sse_encode(self.recent_events, serializer);
         <Vec<crate::frb_api::XoFrbDnsEventDto>>::sse_encode(self.recent_dns, serializer);

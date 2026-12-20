@@ -1939,8 +1939,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   XoFrbProxyTelemetryDto dco_decode_xo_frb_proxy_telemetry_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 17)
-      throw Exception('unexpected arr length: expect 17 but see ${arr.length}');
+    if (arr.length != 23)
+      throw Exception('unexpected arr length: expect 23 but see ${arr.length}');
     return XoFrbProxyTelemetryDto(
       running: dco_decode_bool(arr[0]),
       httpPort: dco_decode_u_16(arr[1]),
@@ -1955,10 +1955,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       activeConns: dco_decode_u_64(arr[10]),
       dnsTotalQueries: dco_decode_u_64(arr[11]),
       dnsCacheHits: dco_decode_u_64(arr[12]),
-      activeConnList: dco_decode_list_xo_frb_active_conn_dto(arr[13]),
-      recentEvents: dco_decode_list_xo_frb_live_event_dto(arr[14]),
-      recentDns: dco_decode_list_xo_frb_dns_event_dto(arr[15]),
-      hourlyBuckets: dco_decode_list_xo_frb_hourly_bucket_dto(arr[16]),
+      droppedEvents: dco_decode_u_64(arr[13]),
+      workerThreads: dco_decode_u_32(arr[14]),
+      maxActiveConns: dco_decode_u_32(arr[15]),
+      relayBufBytes: dco_decode_u_32(arr[16]),
+      dnsCacheCap: dco_decode_u_32(arr[17]),
+      xrayRingCap: dco_decode_u_32(arr[18]),
+      activeConnList: dco_decode_list_xo_frb_active_conn_dto(arr[19]),
+      recentEvents: dco_decode_list_xo_frb_live_event_dto(arr[20]),
+      recentDns: dco_decode_list_xo_frb_dns_event_dto(arr[21]),
+      hourlyBuckets: dco_decode_list_xo_frb_hourly_bucket_dto(arr[22]),
     );
   }
 
@@ -2882,6 +2888,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_activeConns = sse_decode_u_64(deserializer);
     var var_dnsTotalQueries = sse_decode_u_64(deserializer);
     var var_dnsCacheHits = sse_decode_u_64(deserializer);
+    var var_droppedEvents = sse_decode_u_64(deserializer);
+    var var_workerThreads = sse_decode_u_32(deserializer);
+    var var_maxActiveConns = sse_decode_u_32(deserializer);
+    var var_relayBufBytes = sse_decode_u_32(deserializer);
+    var var_dnsCacheCap = sse_decode_u_32(deserializer);
+    var var_xrayRingCap = sse_decode_u_32(deserializer);
     var var_activeConnList = sse_decode_list_xo_frb_active_conn_dto(
       deserializer,
     );
@@ -2904,6 +2916,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       activeConns: var_activeConns,
       dnsTotalQueries: var_dnsTotalQueries,
       dnsCacheHits: var_dnsCacheHits,
+      droppedEvents: var_droppedEvents,
+      workerThreads: var_workerThreads,
+      maxActiveConns: var_maxActiveConns,
+      relayBufBytes: var_relayBufBytes,
+      dnsCacheCap: var_dnsCacheCap,
+      xrayRingCap: var_xrayRingCap,
       activeConnList: var_activeConnList,
       recentEvents: var_recentEvents,
       recentDns: var_recentDns,
@@ -3742,6 +3760,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.activeConns, serializer);
     sse_encode_u_64(self.dnsTotalQueries, serializer);
     sse_encode_u_64(self.dnsCacheHits, serializer);
+    sse_encode_u_64(self.droppedEvents, serializer);
+    sse_encode_u_32(self.workerThreads, serializer);
+    sse_encode_u_32(self.maxActiveConns, serializer);
+    sse_encode_u_32(self.relayBufBytes, serializer);
+    sse_encode_u_32(self.dnsCacheCap, serializer);
+    sse_encode_u_32(self.xrayRingCap, serializer);
     sse_encode_list_xo_frb_active_conn_dto(self.activeConnList, serializer);
     sse_encode_list_xo_frb_live_event_dto(self.recentEvents, serializer);
     sse_encode_list_xo_frb_dns_event_dto(self.recentDns, serializer);

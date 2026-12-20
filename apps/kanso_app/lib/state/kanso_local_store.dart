@@ -10,6 +10,10 @@ import '../design/kanso_design.dart';
 import 'kanso_models.dart';
 
 /// Snapshot of user-owned data persisted across app restarts.
+///
+/// Schema v2 additionally persists cumulative traffic counters, peak rates,
+/// recent X-Ray connection events, DNS query logs, hourly buckets, and per-node
+/// probe history / sparklines strictly inside the app's private directory.
 class KansoPersistedSnapshot {
   const KansoPersistedSnapshot({
     this.onboardingCompleted,
@@ -20,6 +24,15 @@ class KansoPersistedSnapshot {
     this.groups = const <KansoProxyGroup>[],
     this.overrideRules = const <KansoOverrideRuleItem>[],
     this.settings,
+    this.totalUpBytes = 0,
+    this.totalDownBytes = 0,
+    this.peakUpBps = 0,
+    this.peakDownBps = 0,
+    this.dnsTotalQueries = 0,
+    this.dnsCacheHits = 0,
+    this.timelineEvents = const <KansoTimelineRow>[],
+    this.dnsQueries = const <KansoDnsEvent>[],
+    this.hourlyBuckets = const <KansoHourlyBucket>[],
   });
 
   final bool? onboardingCompleted;
@@ -30,9 +43,18 @@ class KansoPersistedSnapshot {
   final List<KansoProxyGroup> groups;
   final List<KansoOverrideRuleItem> overrideRules;
   final KansoSettingsState? settings;
+  final int totalUpBytes;
+  final int totalDownBytes;
+  final int peakUpBps;
+  final int peakDownBps;
+  final int dnsTotalQueries;
+  final int dnsCacheHits;
+  final List<KansoTimelineRow> timelineEvents;
+  final List<KansoDnsEvent> dnsQueries;
+  final List<KansoHourlyBucket> hourlyBuckets;
 
   Map<String, Object?> toJson() => <String, Object?>{
-        'schemaVersion': 1,
+        'schemaVersion': 2,
         'onboardingCompleted': onboardingCompleted,
         'runMode': runMode?.name,
         'rulePreset': rulePreset?.name,
@@ -51,6 +73,15 @@ class KansoPersistedSnapshot {
                 'server': n.server,
                 'port': n.port,
                 'nodeJson': n.nodeJson,
+                if (n.rttMs != null) 'rttMs': n.rttMs,
+                if (n.handshakeMs != null) 'handshakeMs': n.handshakeMs,
+                if (n.httpStatus != null) 'httpStatus': n.httpStatus,
+                if (n.downBps != null) 'downBps': n.downBps,
+                if (n.speedBytes > 0) 'speedBytes': n.speedBytes,
+                if (n.isError) 'isError': n.isError,
+                if (n.lastTestedAt != null)
+                  'lastTestedAtMs': n.lastTestedAt!.millisecondsSinceEpoch,
+                if (n.sparkline.isNotEmpty) 'sparkline': n.sparkline,
               },
             )
             .toList(growable: false),
@@ -77,11 +108,78 @@ class KansoPersistedSnapshot {
             )
             .toList(growable: false),
         if (settings != null) 'settings': _settingsToJson(settings!),
+        'telemetry': <String, Object?>{
+          'totalUpBytes': totalUpBytes,
+          'totalDownBytes': totalDownBytes,
+          'peakUpBps': peakUpBps,
+          'peakDownBps': peakDownBps,
+          'dnsTotalQueries': dnsTotalQueries,
+          'dnsCacheHits': dnsCacheHits,
+          'timelineEvents': timelineEvents
+              .take(128)
+              .map(
+                (e) => <String, Object?>{
+                  'eventId': e.eventId,
+                  'compileGen': e.compileGen,
+                  if (e.ruleId != null) 'ruleId': e.ruleId,
+                  'tsUnixMs': e.tsUnixMs,
+                  'inboundProto': e.inboundProto,
+                  'targetDisplay': e.targetDisplay,
+                  if (e.processName != null) 'processName': e.processName,
+                  'outboundLabel': e.outboundLabel,
+                  'action': e.action,
+                  'bytesUp': e.bytesUp,
+                  'bytesDown': e.bytesDown,
+                  'endReason': e.endReason,
+                  if (e.ruleRawText != null) 'ruleRawText': e.ruleRawText,
+                  if (e.ruleLane != null) 'ruleLane': e.ruleLane,
+                  if (e.archivedGen) 'archivedGen': e.archivedGen,
+                  if (e.stages.isNotEmpty)
+                    'stages': e.stages
+                        .map(
+                          (s) => <String, Object?>{
+                            'label': s.label,
+                            'durationMicros': s.durationMicros,
+                            if (s.isMitm) 'isMitm': s.isMitm,
+                          },
+                        )
+                        .toList(growable: false),
+                },
+              )
+              .toList(growable: false),
+          'dnsQueries': dnsQueries
+              .take(128)
+              .map(
+                (d) => <String, Object?>{
+                  'eventId': d.eventId,
+                  'tsUnixMs': d.tsUnixMs,
+                  'domain': d.domain,
+                  'qtype': d.qtype,
+                  'cacheHit': d.cacheHit,
+                  'latencyUs': d.latencyUs,
+                  'resultSummary': d.resultSummary,
+                  'failed': d.failed,
+                },
+              )
+              .toList(growable: false),
+          'hourlyBuckets': hourlyBuckets
+              .take(48)
+              .map(
+                (h) => <String, Object?>{
+                  'hourBucket': h.hourBucket,
+                  'bytesUp': h.bytesUp,
+                  'bytesDown': h.bytesDown,
+                  'connCount': h.connCount,
+                  'blockedCount': h.blockedCount,
+                },
+              )
+              .toList(growable: false),
+        },
       };
 
   static KansoPersistedSnapshot? fromJson(Map<String, Object?> map) {
     final version = map['schemaVersion'];
-    if (version != 1) return null;
+    if (version != 1 && version != 2) return null;
 
     final rawNodes = map['nodes'];
     final nodes = <KansoProxyNode>[];
@@ -93,6 +191,14 @@ class KansoPersistedSnapshot {
         final port = item['port'];
         final hash = item['endpointHashHex'];
         if (name is! String || server is! String || port is! int) continue;
+        final rawSpark = item['sparkline'];
+        final spark = rawSpark is List
+            ? rawSpark
+                .whereType<num>()
+                .map((v) => v.toDouble())
+                .toList(growable: false)
+            : const <double>[];
+        final testedMs = item['lastTestedAtMs'];
         nodes.add(
           KansoProxyNode(
             endpointHashHex: hash is String ? hash : '',
@@ -108,6 +214,19 @@ class KansoPersistedSnapshot {
             server: server,
             port: port,
             nodeJson: item['nodeJson'] is String ? item['nodeJson'] as String : '',
+            rttMs: item['rttMs'] is int ? item['rttMs'] as int : null,
+            handshakeMs:
+                item['handshakeMs'] is int ? item['handshakeMs'] as int : null,
+            httpStatus:
+                item['httpStatus'] is int ? item['httpStatus'] as int : null,
+            downBps: item['downBps'] is int ? item['downBps'] as int : null,
+            speedBytes:
+                item['speedBytes'] is int ? item['speedBytes'] as int : 0,
+            isError: item['isError'] == true,
+            lastTestedAt: testedMs is int
+                ? DateTime.fromMillisecondsSinceEpoch(testedMs)
+                : null,
+            sparkline: spark,
           ),
         );
       }
@@ -166,6 +285,130 @@ class KansoPersistedSnapshot {
         ? _settingsFromJson(rawSettings.cast<String, Object?>())
         : null;
 
+    var totalUp = 0;
+    var totalDown = 0;
+    var peakUp = 0;
+    var peakDown = 0;
+    var dnsTotal = 0;
+    var dnsHits = 0;
+    final timeline = <KansoTimelineRow>[];
+    final dns = <KansoDnsEvent>[];
+    final hourly = <KansoHourlyBucket>[];
+
+    final rawTel = map['telemetry'];
+    if (rawTel is Map) {
+      final tm = rawTel.cast<String, Object?>();
+      totalUp = tm['totalUpBytes'] is int ? tm['totalUpBytes'] as int : 0;
+      totalDown = tm['totalDownBytes'] is int ? tm['totalDownBytes'] as int : 0;
+      peakUp = tm['peakUpBps'] is int ? tm['peakUpBps'] as int : 0;
+      peakDown = tm['peakDownBps'] is int ? tm['peakDownBps'] as int : 0;
+      dnsTotal = tm['dnsTotalQueries'] is int ? tm['dnsTotalQueries'] as int : 0;
+      dnsHits = tm['dnsCacheHits'] is int ? tm['dnsCacheHits'] as int : 0;
+
+      final rawEvs = tm['timelineEvents'];
+      if (rawEvs is List) {
+        for (final item in rawEvs) {
+          if (item is! Map) continue;
+          final target = item['targetDisplay'];
+          final outbound = item['outboundLabel'];
+          final action = item['action'];
+          if (target is! String || outbound is! String || action is! String) {
+            continue;
+          }
+          final rawStages = item['stages'];
+          final stages = <KansoWaterfallStage>[];
+          if (rawStages is List) {
+            for (final s in rawStages) {
+              if (s is! Map) continue;
+              final lbl = s['label'];
+              final dur = s['durationMicros'];
+              if (lbl is String && dur is int) {
+                stages.add(
+                  KansoWaterfallStage(
+                    label: lbl,
+                    durationMicros: dur,
+                    isMitm: s['isMitm'] == true,
+                  ),
+                );
+              }
+            }
+          }
+          timeline.add(
+            KansoTimelineRow(
+              eventId: item['eventId'] is int ? item['eventId'] as int : 0,
+              compileGen:
+                  item['compileGen'] is int ? item['compileGen'] as int : 1,
+              ruleId: item['ruleId'] is int ? item['ruleId'] as int : null,
+              tsUnixMs: item['tsUnixMs'] is int ? item['tsUnixMs'] as int : 0,
+              inboundProto: item['inboundProto'] is String
+                  ? item['inboundProto'] as String
+                  : 'http',
+              targetDisplay: target,
+              processName: item['processName'] is String
+                  ? item['processName'] as String
+                  : null,
+              outboundLabel: outbound,
+              action: action,
+              bytesUp: item['bytesUp'] is int ? item['bytesUp'] as int : 0,
+              bytesDown: item['bytesDown'] is int ? item['bytesDown'] as int : 0,
+              endReason: item['endReason'] is String
+                  ? item['endReason'] as String
+                  : 'normal',
+              ruleRawText: item['ruleRawText'] is String
+                  ? item['ruleRawText'] as String
+                  : null,
+              ruleLane:
+                  item['ruleLane'] is String ? item['ruleLane'] as String : null,
+              archivedGen: item['archivedGen'] == true,
+              stages: stages,
+            ),
+          );
+        }
+      }
+
+      final rawDns = tm['dnsQueries'];
+      if (rawDns is List) {
+        for (final item in rawDns) {
+          if (item is! Map) continue;
+          final domain = item['domain'];
+          if (domain is! String) continue;
+          dns.add(
+            KansoDnsEvent(
+              eventId: item['eventId'] is int ? item['eventId'] as int : 0,
+              tsUnixMs: item['tsUnixMs'] is int ? item['tsUnixMs'] as int : 0,
+              domain: domain,
+              qtype: item['qtype'] is String ? item['qtype'] as String : 'A/AAAA',
+              cacheHit: item['cacheHit'] == true,
+              latencyUs: item['latencyUs'] is int ? item['latencyUs'] as int : 0,
+              resultSummary: item['resultSummary'] is String
+                  ? item['resultSummary'] as String
+                  : '',
+              failed: item['failed'] == true,
+            ),
+          );
+        }
+      }
+
+      final rawHourly = tm['hourlyBuckets'];
+      if (rawHourly is List) {
+        for (final item in rawHourly) {
+          if (item is! Map) continue;
+          final hb = item['hourBucket'];
+          if (hb is! int) continue;
+          hourly.add(
+            KansoHourlyBucket(
+              hourBucket: hb,
+              bytesUp: item['bytesUp'] is int ? item['bytesUp'] as int : 0,
+              bytesDown: item['bytesDown'] is int ? item['bytesDown'] as int : 0,
+              connCount: item['connCount'] is int ? item['connCount'] as int : 0,
+              blockedCount:
+                  item['blockedCount'] is int ? item['blockedCount'] as int : 0,
+            ),
+          );
+        }
+      }
+    }
+
     return KansoPersistedSnapshot(
       onboardingCompleted: map['onboardingCompleted'] is bool
           ? map['onboardingCompleted'] as bool
@@ -179,6 +422,15 @@ class KansoPersistedSnapshot {
       groups: groups,
       overrideRules: rules,
       settings: settings,
+      totalUpBytes: totalUp,
+      totalDownBytes: totalDown,
+      peakUpBps: peakUp,
+      peakDownBps: peakDown,
+      dnsTotalQueries: dnsTotal,
+      dnsCacheHits: dnsHits,
+      timelineEvents: timeline,
+      dnsQueries: dns,
+      hourlyBuckets: hourly,
     );
   }
 
@@ -305,6 +557,7 @@ class KansoPersistedSnapshot {
 /// Abstract local storage interface (injectable for hermetic tests).
 abstract class KansoLocalStore {
   KansoPersistedSnapshot? get initialSnapshot;
+  int? get storedBytes;
   Future<void> save(KansoPersistedSnapshot snapshot);
 }
 
@@ -316,17 +569,24 @@ class KansoNoopLocalStore implements KansoLocalStore {
   KansoPersistedSnapshot? get initialSnapshot => null;
 
   @override
+  int? get storedBytes => null;
+
+  @override
   Future<void> save(KansoPersistedSnapshot snapshot) async {}
 }
 
 /// Atomic file-backed store living strictly inside the app's private directory
 /// (`<appSupportDir>/private_db/kanso_state.json`), never in shared App Group.
 class KansoFileLocalStore implements KansoLocalStore {
-  KansoFileLocalStore._(this._file, this.initialSnapshot);
+  KansoFileLocalStore._(this._file, this.initialSnapshot, this._lastBytes);
 
   final File _file;
   @override
   final KansoPersistedSnapshot? initialSnapshot;
+  int? _lastBytes;
+
+  @override
+  int? get storedBytes => _lastBytes;
 
   Future<void> _writeChain = Future<void>.value();
 
@@ -346,8 +606,10 @@ class KansoFileLocalStore implements KansoLocalStore {
   /// Open directly at a given [file] (used by unit tests and desktop host).
   static Future<KansoFileLocalStore> openAtFile(File file) async {
     KansoPersistedSnapshot? loaded;
+    int? size;
     try {
       if (await file.exists()) {
+        size = await file.length();
         final raw = await file.readAsString();
         final decoded = jsonDecode(raw);
         if (decoded is Map) {
@@ -359,12 +621,13 @@ class KansoFileLocalStore implements KansoLocalStore {
     } catch (_) {
       loaded = null;
     }
-    return KansoFileLocalStore._(file, loaded);
+    return KansoFileLocalStore._(file, loaded, size);
   }
 
   @override
   Future<void> save(KansoPersistedSnapshot snapshot) {
     final encoded = jsonEncode(snapshot.toJson());
+    _lastBytes = utf8.encode(encoded).length;
     _writeChain = _writeChain.then((_) async {
       try {
         await _file.parent.create(recursive: true);

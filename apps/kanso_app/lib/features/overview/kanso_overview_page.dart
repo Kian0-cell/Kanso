@@ -77,6 +77,69 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     unawaited(notifier.probeServices());
   }
 
+  void _openMemoryInspector() {
+    KansoInsetSheet.show<void>(
+      context,
+      title: '内存与内核详情',
+      child: _MemoryInspectorSheet(
+        onRefresh: () {
+          ref.read(kansoAppProvider.notifier).refreshMemory();
+        },
+        onHotReload: () async {
+          final err =
+              await ref.read(kansoAppProvider.notifier).triggerHotReload();
+          if (!mounted) return;
+          final st = ref.read(kansoAppProvider);
+          KansoToast.show(
+            context,
+            message: err ??
+                (st.connectionState == KansoConnectionVisualState.connected
+                    ? '已完成无感热重载（gen ${st.activeGen} · ${st.ruleCount} 规则）'
+                    : '核心未启动，暂无活跃快照'),
+            tone: err != null ? KansoStatusKind.error : KansoStatusKind.good,
+          );
+        },
+        onClearHistory: () async {
+          final ok = await KansoConfirmDialog.show(
+            context,
+            title: '清空历史流量与请求记录？',
+            message: '将清空累计流量、峰值速率、最近请求、DNS 查询记录和分时段柱图，不会影响已保存的节点与设置。',
+            confirmLabel: '确认清空',
+            cancelLabel: '取消',
+          );
+          if (!ok || !mounted) return;
+          ref.read(kansoAppProvider.notifier).clearHistory();
+          Navigator.of(context).pop();
+          KansoToast.show(
+            context,
+            message: '已清空历史统计与记录',
+            tone: KansoStatusKind.good,
+          );
+        },
+      ),
+    );
+  }
+
+  void _openLanEnvSheet() {
+    final state = ref.read(kansoAppProvider);
+    final httpPort = state.settings.localMixedPort;
+    final socksPort = httpPort + 1;
+    final lanIp = state.ipInfo?.localIp;
+    KansoInsetSheet.show<void>(
+      context,
+      title: '局域网与终端代理',
+      child: _LanEnvSheet(
+        httpPort: httpPort,
+        socksPort: socksPort,
+        lanIp: lanIp,
+        allowLan: state.settings.allowLan,
+        onToggleLan: (v) {
+          ref.read(kansoAppProvider.notifier).toggleLanProxy(v);
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
@@ -163,6 +226,7 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       masked: state.ipMasked,
       allowLan: state.settings.allowLan,
       onToggleLan: notifier.toggleLanProxy,
+      onTap: _openLanEnvSheet,
     );
     final profileCard = _ProfileCard(
       nodeCount: state.nodes.length,
@@ -176,6 +240,9 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     final memoryCard = _MemoryCard(
       appRssBytes: state.appRssBytes,
       kernelMemBytes: state.memBytes,
+      activeConns: state.activeConns,
+      savedEventCount: state.timelineEvents.length,
+      onTap: _openMemoryInspector,
     );
 
     final tableCard = _LiveConnectionTableCard(
@@ -190,6 +257,43 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     final groupCard = _StrategyGroupsCard(
       groups: state.groups,
       onOpenNodes: widget.onOpenNodes,
+    );
+    final quickActionsCard = _QuickActionsCard(
+      testing: state.testingNodeHashes.isNotEmpty,
+      reloading: state.isHotReloading,
+      onProbeAll: () async {
+        if (state.nodes.isEmpty) {
+          widget.onOpenNodes();
+          return;
+        }
+        await notifier.probeAllNodes(measureSpeed: false);
+        if (!context.mounted) return;
+        final okCnt = ref
+            .read(kansoAppProvider)
+            .nodes
+            .where((n) => n.rttMs != null && !n.isError)
+            .length;
+        KansoToast.show(
+          context,
+          message: '并发测延迟完成：$okCnt / ${state.nodes.length} 可用',
+          tone: okCnt > 0 ? KansoStatusKind.good : KansoStatusKind.warn,
+        );
+      },
+      onHotReload: () async {
+        final err = await notifier.triggerHotReload();
+        if (!context.mounted) return;
+        final latest = ref.read(kansoAppProvider);
+        KansoToast.show(
+          context,
+          message: err ??
+              (latest.connectionState == KansoConnectionVisualState.connected
+                  ? '已热重载（gen ${latest.activeGen} · ${latest.ruleCount} 规则）'
+                  : '核心未启动，启动后将自动应用配置'),
+          tone: err != null ? KansoStatusKind.error : KansoStatusKind.good,
+        );
+      },
+      onOpenEnv: _openLanEnvSheet,
+      onOpenRanking: widget.onOpenTrafficRanking,
     );
 
     return ListView(
@@ -286,60 +390,85 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
 
         if (isWide) ...<Widget>[
           // Row 1: Hero IP + Upload + Download
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(flex: 2, child: heroCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: uploadCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: downloadCard),
-              ],
+          KansoEntranceTransition(
+            index: 0,
+            motionTier: state.settings.motionTier,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(flex: 2, child: heroCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: uploadCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: downloadCard),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: KansoSpacing.s12),
 
           // Row 2: Outbound & Mode + System Proxy + TUN
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(flex: 2, child: outboundStrip),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: sysProxyCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: tunCard),
-              ],
+          KansoEntranceTransition(
+            index: 1,
+            motionTier: state.settings.motionTier,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(flex: 2, child: outboundStrip),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: sysProxyCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: tunCard),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: KansoSpacing.s12),
 
           // Row 3: 4 Equal Utility Bento Cards
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                Expanded(child: lanCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: profileCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: serviceCard),
-                const SizedBox(width: KansoSpacing.s12),
-                Expanded(child: memoryCard),
-              ],
+          KansoEntranceTransition(
+            index: 2,
+            motionTier: state.settings.motionTier,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(child: lanCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: profileCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: serviceCard),
+                  const SizedBox(width: KansoSpacing.s12),
+                  Expanded(child: memoryCard),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: KansoSpacing.s12),
 
-          // Row 4: Live Connections Table + Strategy Groups
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Expanded(flex: 2, child: tableCard),
-              const SizedBox(width: KansoSpacing.s12),
-              Expanded(child: groupCard),
-            ],
+          // Row 4: Live Connections Table + Strategy Groups / Quick Actions
+          KansoEntranceTransition(
+            index: 3,
+            motionTier: state.settings.motionTier,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Expanded(flex: 2, child: tableCard),
+                const SizedBox(width: KansoSpacing.s12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: <Widget>[
+                      groupCard,
+                      const SizedBox(height: KansoSpacing.s12),
+                      quickActionsCard,
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ] else ...<Widget>[
           heroCard,
@@ -373,6 +502,8 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
           tableCard,
           const SizedBox(height: KansoSpacing.s12),
           groupCard,
+          const SizedBox(height: KansoSpacing.s12),
+          quickActionsCard,
         ],
       ],
     );
@@ -868,12 +999,14 @@ class _LanIpCard extends StatelessWidget {
     required this.masked,
     required this.allowLan,
     required this.onToggleLan,
+    required this.onTap,
   });
 
   final KansoIpSnapshot? ipInfo;
   final bool masked;
   final bool allowLan;
   final ValueChanged<bool> onToggleLan;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -882,6 +1015,7 @@ class _LanIpCard extends StatelessWidget {
     final shown = masked ? KansoIpSnapshot.maskIp(raw) : (raw ?? '—');
     return KansoSolidCard(
       padding: const EdgeInsets.all(KansoSpacing.s16),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1123,10 +1257,16 @@ class _MemoryCard extends StatelessWidget {
   const _MemoryCard({
     required this.appRssBytes,
     required this.kernelMemBytes,
+    required this.activeConns,
+    required this.savedEventCount,
+    required this.onTap,
   });
 
   final int? appRssBytes;
   final int? kernelMemBytes;
+  final int activeConns;
+  final int savedEventCount;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -1139,6 +1279,7 @@ class _MemoryCard extends StatelessWidget {
 
     return KansoSolidCard(
       padding: const EdgeInsets.all(KansoSpacing.s16),
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -1178,14 +1319,19 @@ class _MemoryCard extends StatelessWidget {
             children: <Widget>[
               const KansoStatusDot(kind: KansoStatusKind.neutral),
               const SizedBox(width: 5),
-              Text(
-                '应用 ${formatKansoBytes(appRssBytes)}',
-                style: KansoTypography.codeMono(t.textSecondary)
-                    .copyWith(fontSize: 10.5),
+              Expanded(
+                child: Text(
+                  '应用 ${formatKansoBytes(appRssBytes)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: KansoTypography.codeMono(t.textSecondary)
+                      .copyWith(fontSize: 10.5),
+                ),
               ),
-              const Spacer(),
               Text(
-                '内核 ${formatKansoBytes(kernelMemBytes)}',
+                kernelMemBytes != null
+                    ? '内核 ${formatKansoBytes(kernelMemBytes)}'
+                    : '活跃 $activeConns · 已存 $savedEventCount',
                 style: KansoTypography.codeMono(t.textTertiary)
                     .copyWith(fontSize: 10.5),
               ),
@@ -1674,6 +1820,384 @@ class _StrategyGroupsCard extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _QuickActionsCard extends StatelessWidget {
+  const _QuickActionsCard({
+    required this.testing,
+    required this.reloading,
+    required this.onProbeAll,
+    required this.onHotReload,
+    required this.onOpenEnv,
+    required this.onOpenRanking,
+  });
+
+  final bool testing;
+  final bool reloading;
+  final VoidCallback onProbeAll;
+  final VoidCallback onHotReload;
+  final VoidCallback onOpenEnv;
+  final VoidCallback onOpenRanking;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return KansoSolidCard(
+      padding: const EdgeInsets.all(KansoSpacing.s16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Icon(Icons.bolt_rounded, size: 15, color: t.accent),
+              const SizedBox(width: 6),
+              Text(
+                '快捷操作',
+                style: KansoTypography.bodySecondary(t.textSecondary)
+                    .copyWith(fontSize: 12.5),
+              ),
+            ],
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _QuickActionTile(
+                  icon: Icons.network_ping_rounded,
+                  label: testing ? '测速中…' : '并发测延迟',
+                  onTap: testing ? null : onProbeAll,
+                ),
+              ),
+              const SizedBox(width: KansoSpacing.s8),
+              Expanded(
+                child: _QuickActionTile(
+                  icon: Icons.sync_rounded,
+                  label: reloading ? '重载中…' : '无感热重载',
+                  onTap: reloading ? null : onHotReload,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: KansoSpacing.s8),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: _QuickActionTile(
+                  icon: Icons.terminal_rounded,
+                  label: '终端变量',
+                  onTap: onOpenEnv,
+                ),
+              ),
+              const SizedBox(width: KansoSpacing.s8),
+              Expanded(
+                child: _QuickActionTile(
+                  icon: Icons.bar_chart_rounded,
+                  label: '流量排行',
+                  onTap: onOpenRanking,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _QuickActionTile extends StatelessWidget {
+  const _QuickActionTile({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return Material(
+      color: t.surfaceSubtle,
+      borderRadius: BorderRadius.circular(KansoRadii.inner),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(KansoRadii.inner),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          child: Row(
+            children: <Widget>[
+              Icon(icon, size: 15, color: t.accent),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: KansoTypography.bodySecondary(t.textPrimary)
+                      .copyWith(fontSize: 12, fontWeight: FontWeight.w500),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _MemoryInspectorSheet extends ConsumerWidget {
+  const _MemoryInspectorSheet({
+    required this.onRefresh,
+    required this.onHotReload,
+    required this.onClearHistory,
+  });
+
+  final VoidCallback onRefresh;
+  final VoidCallback onHotReload;
+  final VoidCallback onClearHistory;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final t = context.kanso;
+    final st = ref.watch(kansoAppProvider);
+    final running = st.connectionState == KansoConnectionVisualState.connected;
+
+    Widget kv(String k, String v, {Color? valueColor}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 5),
+          child: Row(
+            children: <Widget>[
+              Text(
+                k,
+                style: KansoTypography.bodySecondary(t.textSecondary)
+                    .copyWith(fontSize: 12.5),
+              ),
+              const Spacer(),
+              Text(
+                v,
+                style: KansoTypography.codeMono(valueColor ?? t.textPrimary)
+                    .copyWith(fontSize: 12),
+              ),
+            ],
+          ),
+        );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        KansoSolidCard(
+          subtle: true,
+          padding: const EdgeInsets.all(KansoSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '进程与内核状态',
+                style: KansoTypography.bodySecondary(t.textPrimary)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              kv('应用内存 (RSS)', formatKansoBytes(st.appRssBytes)),
+              kv('内核上报内存', formatKansoBytes(st.memBytes)),
+              kv(
+                '运行状态',
+                running ? '运行中 (gen ${st.activeGen})' : '未启动',
+                valueColor: running ? t.statusGood : t.textTertiary,
+              ),
+              kv('活跃连接 / 规则数', '${st.activeConns} / ${st.ruleCount}'),
+              kv(
+                'Tokio 工作线程',
+                st.kernelWorkers > 0 ? '${st.kernelWorkers}' : '—',
+              ),
+              kv(
+                'X-Ray 溢出丢弃',
+                '${st.droppedEvents}',
+                valueColor: st.droppedEvents > 0 ? t.statusWarn : t.statusGood,
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        KansoSolidCard(
+          subtle: true,
+          padding: const EdgeInsets.all(KansoSpacing.s16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              Text(
+                '内核配额与本地存储',
+                style: KansoTypography.bodySecondary(t.textPrimary)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              kv(
+                '最大并发连接',
+                st.kernelMaxActiveConns > 0
+                    ? '${st.kernelMaxActiveConns}'
+                    : '启动后读取',
+              ),
+              kv(
+                '单向转发缓冲',
+                st.kernelRelayBufBytes > 0
+                    ? formatKansoBytes(st.kernelRelayBufBytes)
+                    : '启动后读取',
+              ),
+              kv(
+                'DNS 缓存 / X-Ray 环',
+                (st.kernelDnsCacheCap > 0 && st.kernelXrayRingCap > 0)
+                    ? '${st.kernelDnsCacheCap} / ${st.kernelXrayRingCap}'
+                    : '启动后读取',
+              ),
+              kv('本地状态文件', formatKansoBytes(st.localStoreBytes)),
+              kv(
+                '已持久化记录',
+                '${st.timelineEvents.length} 请求 · ${st.dnsQueries.length} DNS · ${st.hourlyBuckets.length} 时段',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            FilledButton.icon(
+              onPressed: onRefresh,
+              icon: const Icon(Icons.refresh_rounded, size: 16),
+              label: const Text('刷新快照'),
+            ),
+            OutlinedButton.icon(
+              onPressed: running ? onHotReload : null,
+              icon: const Icon(Icons.sync_rounded, size: 16),
+              label: const Text('无感热重载'),
+            ),
+            OutlinedButton.icon(
+              onPressed: onClearHistory,
+              icon: const Icon(Icons.delete_outline_rounded, size: 16),
+              label: const Text('清空历史'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _LanEnvSheet extends StatelessWidget {
+  const _LanEnvSheet({
+    required this.httpPort,
+    required this.socksPort,
+    required this.lanIp,
+    required this.allowLan,
+    required this.onToggleLan,
+  });
+
+  final int httpPort;
+  final int socksPort;
+  final String? lanIp;
+  final bool allowLan;
+  final ValueChanged<bool> onToggleLan;
+
+  Widget _cmdBox(
+    BuildContext context,
+    String title,
+    String cmd,
+  ) {
+    final t = context.kanso;
+    return KansoSolidCard(
+      subtle: true,
+      padding: const EdgeInsets.all(KansoSpacing.s12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                title,
+                style: KansoTypography.bodySecondary(t.textPrimary)
+                    .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
+              ),
+              const Spacer(),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: cmd));
+                  KansoToast.show(
+                    context,
+                    message: '已复制 $title 代理变量',
+                    tone: KansoStatusKind.good,
+                  );
+                },
+                icon: const Icon(Icons.copy_rounded, size: 14),
+                label: const Text('复制'),
+              ),
+            ],
+          ),
+          SelectableText(
+            cmd,
+            style: KansoTypography.codeMono(t.textSecondary)
+                .copyWith(fontSize: 11.5),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final host = allowLan && lanIp != null ? lanIp! : '127.0.0.1';
+    final psCmd =
+        '\$env:HTTP_PROXY="http://$host:$httpPort"; \$env:HTTPS_PROXY="http://$host:$httpPort"; \$env:ALL_PROXY="socks5://$host:$socksPort"';
+    final cmdCmd =
+        'set HTTP_PROXY=http://$host:$httpPort && set HTTPS_PROXY=http://$host:$httpPort';
+    final shCmd =
+        'export http_proxy=http://$host:$httpPort https_proxy=http://$host:$httpPort all_proxy=socks5://$host:$socksPort';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        KansoSolidCard(
+          subtle: true,
+          padding: const EdgeInsets.symmetric(
+            horizontal: KansoSpacing.s16,
+            vertical: KansoSpacing.s12,
+          ),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      '允许局域网接入',
+                      style: KansoTypography.bodyPrimary(t.textPrimary)
+                          .copyWith(fontWeight: FontWeight.w600, fontSize: 13.5),
+                    ),
+                    Text(
+                      'HTTP $host:$httpPort · SOCKS5 $host:$socksPort',
+                      style: KansoTypography.codeMono(t.textTertiary)
+                          .copyWith(fontSize: 11.5),
+                    ),
+                  ],
+                ),
+              ),
+              Switch(value: allowLan, onChanged: onToggleLan),
+            ],
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        _cmdBox(context, 'PowerShell', psCmd),
+        const SizedBox(height: KansoSpacing.s8),
+        _cmdBox(context, 'CMD', cmdCmd),
+        const SizedBox(height: KansoSpacing.s8),
+        _cmdBox(context, 'bash / zsh', shCmd),
+      ],
     );
   }
 }

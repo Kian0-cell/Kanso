@@ -271,6 +271,12 @@ pub struct XoFrbProxyTelemetryDto {
     pub active_conns: u64,
     pub dns_total_queries: u64,
     pub dns_cache_hits: u64,
+    pub dropped_events: u64,
+    pub worker_threads: u32,
+    pub max_active_conns: u32,
+    pub relay_buf_bytes: u32,
+    pub dns_cache_cap: u32,
+    pub xray_ring_cap: u32,
     pub active_conn_list: Vec<XoFrbActiveConnDto>,
     pub recent_events: Vec<XoFrbLiveEventDto>,
     pub recent_dns: Vec<XoFrbDnsEventDto>,
@@ -1150,6 +1156,12 @@ pub fn frb_get_proxy_telemetry() -> XoFrbProxyTelemetryDto {
         active_conns: t.active_conns,
         dns_total_queries: t.dns_total_queries,
         dns_cache_hits: t.dns_cache_hits,
+        dropped_events: t.dropped_events,
+        worker_threads: t.worker_threads,
+        max_active_conns: t.max_active_conns,
+        relay_buf_bytes: t.relay_buf_bytes,
+        dns_cache_cap: t.dns_cache_cap,
+        xray_ring_cap: t.xray_ring_cap,
         active_conn_list: t
             .active_conn_list
             .into_iter()

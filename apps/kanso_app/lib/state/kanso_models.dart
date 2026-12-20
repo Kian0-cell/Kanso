@@ -574,6 +574,13 @@ class KansoAppState {
     this.dnsQueries = const <KansoDnsEvent>[],
     this.dnsTotalQueries = 0,
     this.dnsCacheHits = 0,
+    this.droppedEvents = 0,
+    this.kernelWorkers = 0,
+    this.kernelMaxActiveConns = 0,
+    this.kernelRelayBufBytes = 0,
+    this.kernelDnsCacheCap = 0,
+    this.kernelXrayRingCap = 0,
+    this.localStoreBytes,
     this.hourlyBuckets = const <KansoHourlyBucket>[],
     this.isHotReloading = false,
     this.activeNodeName,
@@ -656,6 +663,13 @@ class KansoAppState {
   final List<KansoDnsEvent> dnsQueries;
   final int dnsTotalQueries;
   final int dnsCacheHits;
+  final int droppedEvents;
+  final int kernelWorkers;
+  final int kernelMaxActiveConns;
+  final int kernelRelayBufBytes;
+  final int kernelDnsCacheCap;
+  final int kernelXrayRingCap;
+  final int? localStoreBytes;
   final List<KansoHourlyBucket> hourlyBuckets;
   final bool isHotReloading;
   final String? activeNodeName;
@@ -723,6 +737,13 @@ class KansoAppState {
     List<KansoDnsEvent>? dnsQueries,
     int? dnsTotalQueries,
     int? dnsCacheHits,
+    int? droppedEvents,
+    int? kernelWorkers,
+    int? kernelMaxActiveConns,
+    int? kernelRelayBufBytes,
+    int? kernelDnsCacheCap,
+    int? kernelXrayRingCap,
+    int? localStoreBytes,
     List<KansoHourlyBucket>? hourlyBuckets,
     bool? isHotReloading,
     String? activeNodeName,
@@ -778,6 +799,13 @@ class KansoAppState {
       dnsQueries: dnsQueries ?? this.dnsQueries,
       dnsTotalQueries: dnsTotalQueries ?? this.dnsTotalQueries,
       dnsCacheHits: dnsCacheHits ?? this.dnsCacheHits,
+      droppedEvents: droppedEvents ?? this.droppedEvents,
+      kernelWorkers: kernelWorkers ?? this.kernelWorkers,
+      kernelMaxActiveConns: kernelMaxActiveConns ?? this.kernelMaxActiveConns,
+      kernelRelayBufBytes: kernelRelayBufBytes ?? this.kernelRelayBufBytes,
+      kernelDnsCacheCap: kernelDnsCacheCap ?? this.kernelDnsCacheCap,
+      kernelXrayRingCap: kernelXrayRingCap ?? this.kernelXrayRingCap,
+      localStoreBytes: localStoreBytes ?? this.localStoreBytes,
       hourlyBuckets: hourlyBuckets ?? this.hourlyBuckets,
       isHotReloading: isHotReloading ?? this.isHotReloading,
       activeNodeName: activeNodeName ?? this.activeNodeName,

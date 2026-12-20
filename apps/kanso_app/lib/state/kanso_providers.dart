@@ -26,6 +26,12 @@ class KansoLiveTelemetrySnapshot {
     this.activeConns = 0,
     this.dnsTotalQueries = 0,
     this.dnsCacheHits = 0,
+    this.droppedEvents = 0,
+    this.workerThreads = 0,
+    this.maxActiveConns = 0,
+    this.relayBufBytes = 0,
+    this.dnsCacheCap = 0,
+    this.xrayRingCap = 0,
     this.activeConnList = const <KansoActiveConn>[],
     this.recentEvents = const <KansoTimelineRow>[],
     this.recentDns = const <KansoDnsEvent>[],
@@ -44,6 +50,12 @@ class KansoLiveTelemetrySnapshot {
   final int activeConns;
   final int dnsTotalQueries;
   final int dnsCacheHits;
+  final int droppedEvents;
+  final int workerThreads;
+  final int maxActiveConns;
+  final int relayBufBytes;
+  final int dnsCacheCap;
+  final int xrayRingCap;
   final List<KansoActiveConn> activeConnList;
   final List<KansoTimelineRow> recentEvents;
   final List<KansoDnsEvent> recentDns;
@@ -237,18 +249,29 @@ final kansoLocalStoreProvider = Provider<KansoLocalStore>(
 
 class KansoAppNotifier extends Notifier<KansoAppState> {
   Timer? _telemetryTimer;
-  int _lastTotalUp = 0;
-  int _lastTotalDown = 0;
+  int _lastSessionUp = 0;
+  int _lastSessionDown = 0;
+  int _baseUpBytes = 0;
+  int _baseDownBytes = 0;
+  int _baseDnsTotal = 0;
+  int _baseDnsHits = 0;
+  List<KansoTimelineRow> _baseEvents = const <KansoTimelineRow>[];
+  List<KansoDnsEvent> _baseDnsEvents = const <KansoDnsEvent>[];
+  List<KansoHourlyBucket> _baseHourly = const <KansoHourlyBucket>[];
+  int _tickSincePersist = 0;
+  bool _dirtyTelemetry = false;
 
   @override
   KansoAppState build() {
     ref.onDispose(() {
       _telemetryTimer?.cancel();
     });
-    final snap = ref.read(kansoLocalStoreProvider).initialSnapshot;
+    final store = ref.read(kansoLocalStoreProvider);
+    final snap = store.initialSnapshot;
     if (snap == null) return const KansoAppState();
     final settings = snap.settings ?? const KansoSettingsState();
     KansoHaptics.enabled = settings.hapticsEnabled;
+    final totalAll = snap.totalUpBytes + snap.totalDownBytes;
     return KansoAppState(
       onboardingCompleted: snap.onboardingCompleted ?? true,
       runMode: snap.runMode ?? settings.defaultRunMode,
@@ -259,11 +282,24 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       groups: snap.groups,
       overrideRules: snap.overrideRules,
       settings: settings,
+      totalUpBytes: snap.totalUpBytes,
+      totalDownBytes: snap.totalDownBytes,
+      todayTotalBytes: totalAll > 0 ? totalAll : null,
+      peakUpBps: snap.peakUpBps,
+      peakDownBps: snap.peakDownBps,
+      dnsTotalQueries: snap.dnsTotalQueries,
+      dnsCacheHits: snap.dnsCacheHits,
+      timelineEvents: snap.timelineEvents,
+      dnsQueries: snap.dnsQueries,
+      hourlyBuckets: snap.hourlyBuckets,
+      localStoreBytes: store.storedBytes,
     );
   }
 
   void _persist() {
     final store = ref.read(kansoLocalStoreProvider);
+    _dirtyTelemetry = false;
+    _tickSincePersist = 0;
     unawaited(
       store.save(
         KansoPersistedSnapshot(
@@ -275,9 +311,60 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           groups: state.groups,
           overrideRules: state.overrideRules,
           settings: state.settings,
+          totalUpBytes: state.totalUpBytes,
+          totalDownBytes: state.totalDownBytes,
+          peakUpBps: state.peakUpBps,
+          peakDownBps: state.peakDownBps,
+          dnsTotalQueries: state.dnsTotalQueries,
+          dnsCacheHits: state.dnsCacheHits,
+          timelineEvents: state.timelineEvents,
+          dnsQueries: state.dnsQueries,
+          hourlyBuckets: state.hourlyBuckets,
         ),
       ),
     );
+    final bytes = store.storedBytes;
+    if (bytes != null && bytes != state.localStoreBytes) {
+      state = state.copyWith(localStoreBytes: bytes);
+    }
+  }
+
+  /// Clear persisted traffic totals, peaks, recent requests, DNS history, and hourly buckets.
+  void clearHistory() {
+    final bridge = ref.read(kansoBridgeProvider);
+    if (state.connectionState == KansoConnectionVisualState.connected &&
+        bridge.isReady) {
+      final t = bridge.getProxyTelemetry();
+      _baseUpBytes = -t.bytesUp;
+      _baseDownBytes = -t.bytesDown;
+      _baseDnsTotal = -t.dnsTotalQueries;
+      _baseDnsHits = -t.dnsCacheHits;
+      _lastSessionUp = t.bytesUp;
+      _lastSessionDown = t.bytesDown;
+    } else {
+      _baseUpBytes = 0;
+      _baseDownBytes = 0;
+      _baseDnsTotal = 0;
+      _baseDnsHits = 0;
+      _lastSessionUp = 0;
+      _lastSessionDown = 0;
+    }
+    _baseEvents = const <KansoTimelineRow>[];
+    _baseDnsEvents = const <KansoDnsEvent>[];
+    _baseHourly = const <KansoHourlyBucket>[];
+    state = state.copyWith(
+      totalUpBytes: 0,
+      totalDownBytes: 0,
+      todayTotalBytes: 0,
+      peakUpBps: 0,
+      peakDownBps: 0,
+      dnsTotalQueries: 0,
+      dnsCacheHits: 0,
+      timelineEvents: const <KansoTimelineRow>[],
+      dnsQueries: const <KansoDnsEvent>[],
+      hourlyBuckets: const <KansoHourlyBucket>[],
+    );
+    _persist();
   }
 
   KansoProxyNode? get activeNode {
@@ -378,8 +465,15 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         sysProxyOn = true;
       }
 
-      _lastTotalUp = 0;
-      _lastTotalDown = 0;
+      _baseUpBytes = state.totalUpBytes;
+      _baseDownBytes = state.totalDownBytes;
+      _baseDnsTotal = state.dnsTotalQueries;
+      _baseDnsHits = state.dnsCacheHits;
+      _baseEvents = state.timelineEvents;
+      _baseDnsEvents = state.dnsQueries;
+      _baseHourly = state.hourlyBuckets;
+      _lastSessionUp = 0;
+      _lastSessionDown = 0;
       _startTelemetryPolling();
       state = state.copyWith(
         connectionState: KansoConnectionVisualState.connected,
@@ -508,10 +602,38 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       isHotReloading: false,
       clearConnectedSince: true,
     );
+    _persist();
     if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
       unawaited(refreshIpInfo(proxyPortOverride: 0));
       unawaited(probeServices(proxyPortOverride: 0));
     }
+  }
+
+  List<KansoHourlyBucket> _mergeHourlyBuckets(
+    List<KansoHourlyBucket> base,
+    List<KansoHourlyBucket> session,
+  ) {
+    final map = <int, KansoHourlyBucket>{};
+    for (final h in base) {
+      map[h.hourBucket] = h;
+    }
+    for (final s in session) {
+      final prev = map[s.hourBucket];
+      if (prev == null) {
+        map[s.hourBucket] = s;
+      } else {
+        map[s.hourBucket] = KansoHourlyBucket(
+          hourBucket: s.hourBucket,
+          bytesUp: prev.bytesUp + s.bytesUp,
+          bytesDown: prev.bytesDown + s.bytesDown,
+          connCount: prev.connCount + s.connCount,
+          blockedCount: prev.blockedCount + s.blockedCount,
+        );
+      }
+    }
+    final sorted = map.values.toList()
+      ..sort((a, b) => a.hourBucket.compareTo(b.hourBucket));
+    return sorted.length > 48 ? sorted.sublist(sorted.length - 48) : sorted;
   }
 
   void _startTelemetryPolling() {
@@ -520,10 +642,39 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final bridge = ref.read(kansoBridgeProvider);
       if (!bridge.isReady) return;
       final t = bridge.getProxyTelemetry();
-      final deltaUp = (t.bytesUp - _lastTotalUp).clamp(0, 1 << 40);
-      final deltaDown = (t.bytesDown - _lastTotalDown).clamp(0, 1 << 40);
-      _lastTotalUp = t.bytesUp;
-      _lastTotalDown = t.bytesDown;
+      final deltaUp = (t.bytesUp - _lastSessionUp).clamp(0, 1 << 40);
+      final deltaDown = (t.bytesDown - _lastSessionDown).clamp(0, 1 << 40);
+      _lastSessionUp = t.bytesUp;
+      _lastSessionDown = t.bytesDown;
+
+      final cumUp = (_baseUpBytes + t.bytesUp).clamp(0, 1 << 60);
+      final cumDown = (_baseDownBytes + t.bytesDown).clamp(0, 1 << 60);
+      final cumDnsTotal = (_baseDnsTotal + t.dnsTotalQueries).clamp(0, 1 << 60);
+      final cumDnsHits = (_baseDnsHits + t.dnsCacheHits).clamp(0, 1 << 60);
+
+      final mergedEvents = <KansoTimelineRow>[
+        ...t.recentEvents,
+        ..._baseEvents,
+      ];
+      final cappedEvents = mergedEvents.length > 128
+          ? mergedEvents.sublist(0, 128)
+          : mergedEvents;
+
+      final mergedDns = <KansoDnsEvent>[
+        ...t.recentDns,
+        ..._baseDnsEvents,
+      ];
+      final cappedDns =
+          mergedDns.length > 128 ? mergedDns.sublist(0, 128) : mergedDns;
+
+      final mergedHourly = _mergeHourlyBuckets(_baseHourly, t.hourlyBuckets);
+
+      if (deltaUp > 0 ||
+          deltaDown > 0 ||
+          t.recentEvents.length + _baseEvents.length !=
+              state.timelineEvents.length) {
+        _dirtyTelemetry = true;
+      }
 
       const maxSamples = 60;
       final nextUp = <double>[...state.speedHistoryUp, deltaUp.toDouble()];
@@ -536,16 +687,22 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         peakUpBps: deltaUp > state.peakUpBps ? deltaUp : state.peakUpBps,
         peakDownBps:
             deltaDown > state.peakDownBps ? deltaDown : state.peakDownBps,
-        totalUpBytes: t.bytesUp,
-        totalDownBytes: t.bytesDown,
-        todayTotalBytes: t.bytesUp + t.bytesDown,
+        totalUpBytes: cumUp,
+        totalDownBytes: cumDown,
+        todayTotalBytes: cumUp + cumDown,
         activeConns: t.activeConns,
         activeConnList: t.activeConnList,
-        timelineEvents: t.recentEvents,
-        dnsQueries: t.recentDns,
-        dnsTotalQueries: t.dnsTotalQueries,
-        dnsCacheHits: t.dnsCacheHits,
-        hourlyBuckets: t.hourlyBuckets,
+        timelineEvents: cappedEvents,
+        dnsQueries: cappedDns,
+        dnsTotalQueries: cumDnsTotal,
+        dnsCacheHits: cumDnsHits,
+        droppedEvents: t.droppedEvents,
+        kernelWorkers: t.workerThreads,
+        kernelMaxActiveConns: t.maxActiveConns,
+        kernelRelayBufBytes: t.relayBufBytes,
+        kernelDnsCacheCap: t.dnsCacheCap,
+        kernelXrayRingCap: t.xrayRingCap,
+        hourlyBuckets: mergedHourly,
         speedHistoryUp: nextUp.length > maxSamples
             ? nextUp.sublist(nextUp.length - maxSamples)
             : nextUp,
@@ -553,6 +710,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
             ? nextDown.sublist(nextDown.length - maxSamples)
             : nextDown,
       );
+
+      _tickSincePersist++;
+      if (_dirtyTelemetry && _tickSincePersist >= 8) {
+        _persist();
+      }
     });
   }
 
@@ -998,6 +1160,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       nodes: nextNodes,
       activeNodeRttMs: activeRtt,
     );
+    _persist();
   }
 
   Future<void> probeAllNodes({
