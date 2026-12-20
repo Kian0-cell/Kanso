@@ -2,6 +2,20 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.3] — Post-Quantum VLESS Encryption & Local Persistence
+
+### Highlights
+- **Generic Post-Quantum VLESS Encryption (`xo-proto`)**: Pure-Rust `mlkem768x25519plus` client aligned with `XTLS/Xray-core` `proxy/vless/encryption` using `aws-lc-rs 1.20.0` (`ML_KEM_768`, `X25519`, `AES-256-CTR`, `AES-256-GCM`, `ChaCha20-Poly1305`) and zero new dependencies:
+  - Supports all obfuscation modes (`native`, `xorpub`, `random`) and RTT modes (`0rtt`, `1rtt`).
+  - Supports single and multi-hop X25519 / ML-KEM-768 relay key chains, custom padding schedules, bounded 0-RTT ticket cache, and automatic 1-RTT fallback on rejected/expired tickets.
+  - Built-in pure-Rust BLAKE3 raw-byte context `derive_key` verified against official vectors (matching Go `lukechampine.com/blake3.DeriveKey`).
+  - Global TLS stack continues to prefer post-quantum `X25519MLKEM768` via `rustls` + `aws-lc-rs`.
+- **Key Redaction (`xo-proto` / `xo-ctl`)**: Redacts VLESS `encryption` key material in errors and UI summary badges (`mlkem768x25519plus.<mode>.<rtt>.<redacted>`).
+- **Local State Persistence (`kanso_app`)**: Added atomic `KansoFileLocalStore` (`private_db/kanso_state.json`) preserving imported/edited nodes, active selection, proxy groups, run mode, rule preset, override rules, onboarding state, and settings across restarts with graceful corrupt-file recovery.
+
+### Notes
+- `XoSecuritySpec::Reality` handshake, `Hysteria2` outbound wiring, and `VLESS` `ws`/`grpc`/`httpupgrade` runtime wiring remain explicitly gated with `XoError::FeatureDeferred`.
+
 ## [0.1.2] — Live XoEngine Proxy, XHTTP & Editable Node Sheet
 
 ### Highlights
