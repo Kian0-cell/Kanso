@@ -9,6 +9,8 @@
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
+  <div class="ambient" aria-hidden="true"></div>
+
   <header class="topbar">
     <div class="container topbar-inner">
       <a class="brand" href="#">
@@ -16,17 +18,19 @@
         <span class="brand-name">Kanso</span>
       </a>
       <nav class="nav">
+        <a href="#preview">界面预览</a>
         <a href="#features">特性</a>
-        <a href="#download">下载</a>
         <a href="#architecture">架构</a>
-        <a href="#license">许可</a>
+        <a href="#download">下载</a>
+        <a href="#guide">教程</a>
         <a href="https://github.com/Kian0-cell/Kanso" target="_blank" rel="noreferrer">GitHub</a>
-        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换浅色/深色主题">◐</button>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换浅色/深色主题" title="切换主题">◐</button>
       </nav>
     </div>
   </header>
 
   <main>
+    <!-- Hero -->
     <section class="hero container">
       <div class="hero-icon-wrap">
         <img src="assets/kanso_logo_dark.png" alt="Kanso 主图标" class="hero-logo" />
@@ -34,15 +38,16 @@
       <div class="pill-badge">
         <img src="assets/xo_core_badge_dark.png" alt="Xo 内核" class="pill-badge-icon" />
         <span>powered by Xo · 纯 Rust 内核</span>
-        <span id="release-tag" class="mono muted">latest</span>
+        <span id="release-tag" class="mono muted">preview</span>
       </div>
       <h1>简素，克制，<br />且彻底可控。</h1>
       <p class="hero-lead">
         面向 Windows 与 iOS 的新一代代理客户端。零 Go 运行时、只读 <code>mmap</code> 规则引擎、
-        全协议三层正交架构与端到端加密同步。
+        全协议三层正交架构、免签直供巨魔 / 自签与端到端加密同步。
       </p>
       <div class="hero-actions">
-        <a class="btn btn-primary" href="#download">下载客户端</a>
+        <a class="btn btn-primary" href="#download">立即下载</a>
+        <a class="btn btn-ghost" href="#preview">体验交互演示</a>
         <a class="btn btn-ghost" href="https://github.com/Kian0-cell/Kanso" target="_blank" rel="noreferrer">查看源码</a>
       </div>
       <div class="metric-strip">
@@ -65,46 +70,329 @@
       </div>
     </section>
 
-    <section id="features" class="section container">
+    <!-- Interactive UI Mockup -->
+    <section id="preview" class="section container reveal">
+      <div class="section-head center">
+        <div class="eyebrow">UI INTERACTIVE PREVIEW</div>
+        <h2>客户端界面预览</h2>
+        <p>遵循 90 / 8 / 2 克制配色与同心圆角设计，支持切换设备形态、运行模式与视图标签。<br /><span class="muted">（以下为交互式界面示意，使用示例数据，非实时连接）</span></p>
+      </div>
+
+      <div class="preview-toolbar">
+        <div class="segmented" role="group" aria-label="设备形态切换">
+          <button type="button" class="seg-btn active" data-device="desktop">Windows 桌面端</button>
+          <button type="button" class="seg-btn" data-device="mobile">iOS 移动端</button>
+        </div>
+        <div class="segmented" role="group" aria-label="运行模式切换">
+          <button type="button" class="seg-btn mode-btn active" data-mode="分流">分流</button>
+          <button type="button" class="seg-btn mode-btn" data-mode="全局">全局</button>
+          <button type="button" class="seg-btn mode-btn" data-mode="直连">直连</button>
+        </div>
+      </div>
+
+      <div id="mockup-frame" class="mockup-frame device-desktop">
+        <!-- Desktop Sidebar -->
+        <aside class="mk-sidebar">
+          <div class="mk-brand">
+            <img src="assets/kanso_logo_dark.png" alt="" />
+            <span>Kanso</span>
+          </div>
+          <div class="mk-nav">
+            <button type="button" class="mk-nav-item active" data-tab="overview">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+              总览
+            </button>
+            <button type="button" class="mk-nav-item" data-tab="nodes">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.5 6h7M7.3 8.2l3.4 7.6M16.7 8.2l-3.4 7.6"/></svg>
+              节点
+            </button>
+            <button type="button" class="mk-nav-item" data-tab="insights">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 19h16M7 16v-5M12 16V8M17 16v-7"/></svg>
+              洞察
+            </button>
+            <button type="button" class="mk-nav-item" data-tab="extensions">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 4v10l-7 4-7-4V7l7-4z"/><path d="M12 12l7-4M12 12v9M12 12L5 8"/></svg>
+              扩展
+            </button>
+          </div>
+          <div class="mk-sidebar-foot">
+            <img src="assets/xo_core_badge_dark.png" alt="" />
+            <div>
+              <div class="mk-foot-title">Xo Kernel</div>
+              <div class="mk-foot-sub mono">mmap · 0 ring</div>
+            </div>
+          </div>
+        </aside>
+
+        <!-- Main Mockup Viewport -->
+        <div class="mk-main">
+          <div class="mk-topbar">
+            <div class="mk-win-dots" aria-hidden="true"><span></span><span></span><span></span></div>
+            <div class="mk-status-pill">
+              <span class="dot good"></span>
+              <span id="mk-mode-label">分流 · 绕过大陆</span>
+            </div>
+            <div class="mk-pill-meta mono">gen #42 · 示例</div>
+          </div>
+
+          <!-- Tab: Overview -->
+          <div class="mk-panel active" data-panel="overview">
+            <div class="mk-hero-row">
+              <div class="mk-card mk-connect-card">
+                <div class="mk-card-label">运行状态（演示）</div>
+                <div class="mk-big-status">
+                  <span class="mk-pulse-dot"></span>
+                  <span id="mk-status-text">规则分流中</span>
+                </div>
+                <div class="mk-sub-row">
+                  <span>当前出口：<strong id="mk-active-node-name">HK-01 · VLESS REALITY</strong></span>
+                  <span class="mono good-text">均衡预设</span>
+                </div>
+              </div>
+              <div class="mk-card mk-kpi-grid">
+                <div>
+                  <div class="mk-kpi-val mono">X25519</div>
+                  <div class="mk-kpi-lbl">MLKEM768 协商</div>
+                </div>
+                <div>
+                  <div class="mk-kpi-val mono">只读 mmap</div>
+                  <div class="mk-kpi-lbl">无 SQLite 共享</div>
+                </div>
+                <div>
+                  <div class="mk-kpi-val mono">Full-Cone</div>
+                  <div class="mk-kpi-lbl">直通 UDP NAT</div>
+                </div>
+                <div>
+                  <div class="mk-kpi-val mono">JA4 自检</div>
+                  <div class="mk-kpi-lbl">离线基准校验</div>
+                </div>
+              </div>
+            </div>
+            <div class="mk-card mk-chart-card">
+              <div class="mk-chart-head">
+                <span>吞吐趋势示意</span>
+                <span class="mono muted">示意曲线 · 非真实测速</span>
+              </div>
+              <svg class="mk-sparkline" viewBox="0 0 600 120" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="currentColor" stop-opacity="0.28"/>
+                    <stop offset="100%" stop-color="currentColor" stop-opacity="0.0"/>
+                  </linearGradient>
+                </defs>
+                <path class="spark-area" d="M0,96 C50,82 85,54 130,60 C175,66 205,28 260,38 C315,48 345,22 400,32 C455,42 490,16 540,28 L600,20 L600,120 L0,120 Z" fill="url(#areaGrad)"/>
+                <path class="spark-line" d="M0,96 C50,82 85,54 130,60 C175,66 205,28 260,38 C315,48 345,22 400,32 C455,42 490,16 540,28 L600,20" fill="none" stroke="currentColor" stroke-width="2.2"/>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Tab: Nodes -->
+          <div class="mk-panel" data-panel="nodes">
+            <div class="mk-node-list">
+              <button type="button" class="mk-node active" data-node="HK-01 · VLESS REALITY">
+                <div>
+                  <div class="mk-node-title">HK-01 · 香港主线</div>
+                  <div class="mk-node-tags"><span class="chip">VLESS</span><span class="chip">REALITY</span><span class="chip">Vision</span></div>
+                </div>
+                <span class="mono good-text">已选中</span>
+              </button>
+              <button type="button" class="mk-node" data-node="JP-02 · Hysteria2">
+                <div>
+                  <div class="mk-node-title">JP-02 · 东京低抖动</div>
+                  <div class="mk-node-tags"><span class="chip">Hysteria2</span><span class="chip">QUIC</span><span class="chip">TLS 1.3</span></div>
+                </div>
+                <span class="mono muted">切换</span>
+              </button>
+              <button type="button" class="mk-node" data-node="SG-03 · AnyTLS">
+                <div>
+                  <div class="mk-node-title">SG-03 · 新加坡备用</div>
+                  <div class="mk-node-tags"><span class="chip">AnyTLS</span><span class="chip">UoT</span><span class="chip">Fail-Closed</span></div>
+                </div>
+                <span class="mono muted">切换</span>
+              </button>
+              <button type="button" class="mk-node" data-node="US-04 · WireGuard">
+                <div>
+                  <div class="mk-node-title">US-04 · 隧道节点</div>
+                  <div class="mk-node-tags"><span class="chip">WireGuard</span><span class="chip">gotatun</span><span class="chip">aws-lc-rs</span></div>
+                </div>
+                <span class="mono muted">切换</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Tab: Insights -->
+          <div class="mk-panel" data-panel="insights">
+            <div class="mk-card mk-trace-card">
+              <div class="mk-chart-head">
+                <span>唯一规则求值器 · 模拟轨迹</span>
+                <span class="mono muted">xo-router::evaluate()</span>
+              </div>
+              <div class="mk-trace-row"><span class="mono muted">01</span><span>域名归一化</span><span class="mono">api.example.com</span></div>
+              <div class="mk-trace-row"><span class="mono muted">02</span><span>FST 域名桶命中</span><span class="chip">MATCH</span></div>
+              <div class="mk-trace-row"><span class="mono muted">03</span><span>策略动作决策</span><span class="chip accent-chip" id="mk-eval-action">PROXY → HK-01</span></div>
+              <div class="mk-trace-row"><span class="mono muted">04</span><span>热重载世代反查</span><span class="mono muted">compile_gen #42 → xo-meta.db</span></div>
+            </div>
+          </div>
+
+          <!-- Tab: Extensions -->
+          <div class="mk-panel" data-panel="extensions">
+            <div class="mk-ext-grid">
+              <div class="mk-card">
+                <div class="mk-card-label">MITM 模块归一化</div>
+                <div class="mk-node-title">Surge · Loon · QX</div>
+                <p class="mk-card-desc">自动识别高危 <code>*</code> 通配域名与 <code>ca-p12</code> 注入，离线预编译为 <code>XOMOD1</code> 字节码。</p>
+              </div>
+              <div class="mk-card">
+                <div class="mk-card-label">六泳道覆写</div>
+                <div class="mk-node-title">四层 Override 合并</div>
+                <p class="mk-card-desc">锚点对齐追踪 Orphaned / Ambiguous 项，支持一键回滚与 What-If 草稿试算。</p>
+              </div>
+              <div class="mk-card">
+                <div class="mk-card-label">脱敏诊断包</div>
+                <div class="mk-node-title">.zip + .pcapng</div>
+                <p class="mk-card-desc">默认隐藏密码 / UUID / Cookie / 订阅地址，安全导出排障快照。</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Mobile Bottom Floating Glass Capsule -->
+          <div class="mk-mobile-tabbar" aria-hidden="true">
+            <button type="button" class="mk-tab-pill active" data-tab="overview">总览</button>
+            <button type="button" class="mk-tab-pill" data-tab="nodes">节点</button>
+            <button type="button" class="mk-tab-pill" data-tab="insights">洞察</button>
+            <button type="button" class="mk-tab-pill" data-tab="extensions">扩展</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section id="features" class="section container reveal">
       <div class="section-head">
+        <div class="eyebrow">ENGINEERED FOR CLARITY</div>
         <h2>工程化特性</h2>
         <p>每一个抽象都服务于低内存、强安全边界与真实可观测性。</p>
       </div>
       <div class="grid">
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l8 4.5-8 4.5-8-4.5L12 3z"/><path d="M4 12l8 4.5 8-4.5M4 16.5L12 21l8-4.5"/></svg></div>
           <h3>三层正交协议栈</h3>
-          <p><code>Protocol × Security × Transport</code> 解耦，完整覆盖 Shadowsocks / SS-2022、Trojan、VLESS（REALITY / Vision / XHTTP）、Hysteria2、VMess AEAD、TUIC v5、AnyTLS 与 WireGuard（<code>gotatun</code>）。</p>
+          <p><code>Protocol × Security × Transport</code> 解耦，完整覆盖 SS / SS-2022、Trojan、VLESS（REALITY / Vision / XHTTP）、Hysteria2、VMess AEAD、TUIC v5、AnyTLS 与 WireGuard（<code>gotatun</code>）。</p>
         </article>
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 9h6v6H9zM9 2v2M15 2v2M9 20v2M15 20v2M2 9h2M2 15h2M20 9h2M20 15h2"/></svg></div>
           <h3>编译与运行彻底分离</h3>
-          <p>YAML/URI 解析、规则解压与 QuickJS 字节码预编译全部在主进程完成；扩展端仅做只读 <code>mmap</code> 与低开销转发，杜绝 <code>0xdead10cc</code>。</p>
+          <p>YAML/URI 解析、规则解压与 QuickJS 字节码预编译全部在主进程完成；扩展端仅做只读 <code>mmap</code> 与低开销转发，杜绝 iOS <code>0xdead10cc</code>。</p>
         </article>
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l7 3v6c0 4.5-3 8-7 9-4-1-7-4.5-7-9V6l7-3z"/><path d="M9 12l2 2 4-4"/></svg></div>
           <h3>TLS 指纹与抗审查</h3>
           <p>默认优先 <code>X25519MLKEM768</code> 后量子密钥交换，集成 <code>JA4</code> / <code>JA4_r</code> 离线自检与 REALITY 静默回落检测，提供均衡 / 高速 / 隐蔽三档预设。</p>
         </article>
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93"/><path d="M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07"/></svg></div>
           <h3>选择性 MITM 与沙盒</h3>
           <p>归一化 Surge / Loon / Quantumult X 模块，<code>rcgen</code> 生成本地 <code>Xo Root CA</code>，内置 Pinning 绕过、<code>jaq</code> 递归熔断与禁用 <code>rust-alloc</code> 的 QuickJS-NG 沙盒。</p>
         </article>
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="11" width="16" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></div>
           <h3>自托管 E2EE 同步</h3>
           <p><code>Argon2id + AES-256-GCM</code> 与 AAD 绑定，支持 WebDAV / S3 / R2 与局域网单次扫码；编译期强制排除 <code>DeviceLocalPolicy</code>。</p>
         </article>
-        <article class="card">
+        <article class="card feature-card">
+          <div class="feat-icon"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35M8 11h6M11 8v6"/></svg></div>
           <h3>强脱敏诊断与可观测</h3>
           <p>唯一规则求值器 <code>xo-router::evaluate()</code> 支撑 What-If 模拟；一键导出 <code>zip 9.10</code> 脱敏诊断包与零依赖 Wireshark 兼容 <code>.pcapng</code>。</p>
         </article>
       </div>
     </section>
 
-    <section id="download" class="section container">
+    <!-- Interactive Architecture Demo -->
+    <section id="architecture" class="section container reveal">
       <div class="section-head">
+        <div class="eyebrow">ARCHITECTURE PIPELINE</div>
+        <h2>交互式架构演示</h2>
+        <p>点击任意阶段，查看 Kanso × Xo 如何把重型解析与低内存运行期彻底隔离。</p>
+      </div>
+
+      <div class="arch-lanes">
+        <div class="arch-lane-label"><span>主进程编译期（离线重活）</span><span class="mono muted">Host App / CLI</span></div>
+        <div class="arch-lane-label"><span>隔离边界</span><span class="mono muted">只读 mmap · 零 SQLite</span></div>
+        <div class="arch-lane-label"><span>运行期数据面（热路径）</span><span class="mono muted">iOS ~50 MiB / Win</span></div>
+      </div>
+
+      <div class="arch-pipeline" role="tablist" aria-label="架构数据流阶段">
+        <button type="button" class="arch-node active" data-stage="0">
+          <span class="arch-step mono">01</span>
+          <strong>订阅与模块编译</strong>
+          <span class="mono muted">xo-sub · xo-module</span>
+        </button>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <button type="button" class="arch-node" data-stage="1">
+          <span class="arch-step mono">02</span>
+          <strong>原子产物落盘</strong>
+          <span class="mono muted">XORULE · XOMOD1</span>
+        </button>
+        <div class="arch-arrow wall-arrow" aria-hidden="true">┃</div>
+        <button type="button" class="arch-node" data-stage="2">
+          <span class="arch-step mono">03</span>
+          <strong>只读 mmap 装载</strong>
+          <span class="mono muted">xo-router · xo-ffi</span>
+        </button>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <button type="button" class="arch-node" data-stage="3">
+          <span class="arch-step mono">04</span>
+          <strong>唯一求值器</strong>
+          <span class="mono muted">FST · Trie · AC</span>
+        </button>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <button type="button" class="arch-node" data-stage="4">
+          <span class="arch-step mono">05</span>
+          <strong>TLS / REALITY</strong>
+          <span class="mono muted">xo-tls · ja4</span>
+        </button>
+        <div class="arch-arrow" aria-hidden="true">→</div>
+        <button type="button" class="arch-node" data-stage="5">
+          <span class="arch-step mono">06</span>
+          <strong>正交协议出站</strong>
+          <span class="mono muted">xo-proto · xo-tun</span>
+        </button>
+      </div>
+
+      <div id="arch-detail" class="card arch-detail">
+        <div class="arch-detail-head">
+          <div>
+            <span class="chip accent-chip" id="arch-phase-badge">编译期 · Host App</span>
+            <h3 id="arch-detail-title">01 · 订阅与模块离线编译</h3>
+          </div>
+          <code id="arch-detail-crate">xo-sub / xo-module</code>
+        </div>
+        <p id="arch-detail-desc">使用安全的 serde-saphyr（零 unsafe-libyaml）解析 Clash/Mihomo YAML 与多协议 URI，完成四层 Override 合并、环检测与静态遮蔽 Lint；同时将 Surge / Loon / QX 模块归一化并离线预编译 QuickJS-NG 字节码。</p>
+        <div id="arch-detail-bullets" class="arch-bullets">
+          <span class="rule-pill"><span class="dot good"></span>Budget 防 YAML 炸弹</span>
+          <span class="rule-pill"><span class="dot good"></span>跌幅 &gt; 50% 强拒收</span>
+          <span class="rule-pill"><span class="dot good"></span>拦截 ca-p12 与 * 通配风险</span>
+        </div>
+      </div>
+
+      <div class="card mono-block guardrail-card">
+        <div class="rule-row"><span class="dot good"></span> 零 <code>serde_yaml</code> / <code>unsafe-libyaml</code>（全面使用 <code>serde-saphyr</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>ring</code> 默认提供者（统一 <code>aws-lc-rs</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>boringtun</code>（WireGuard 使用 <code>gotatun 0.11.0</code> MPL-2.0）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 App Group SQLite（私有目录强隔离防 <code>0xdead10cc</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>FoxIO License 1.1</code> <code>JA4+</code> 代码（仅使用 <code>ja4</code> 0BSD/Apache-2.0）</div>
+      </div>
+    </section>
+
+    <!-- Download -->
+    <section id="download" class="section container reveal">
+      <div class="section-head">
+        <div class="eyebrow">GET KANSO</div>
         <h2>下载安装</h2>
-        <p>由 GitHub Actions 在每次发布 <code>v*</code> 标签时自动构建并上传至 GitHub Releases。</p>
+        <p>由 GitHub Actions 在每次发布 <code>v*</code> 标签时自动构建并上传至 GitHub Releases；有新版本时下方按钮会自动绑定直链。</p>
       </div>
       <div class="download-grid">
-        <article class="card download-card">
+        <article class="card download-card featured-dl">
           <div class="dl-head">
             <h3>Windows x64（免安装绿色版）</h3>
             <span class="tag tag-good">Portable ZIP</span>
@@ -127,20 +415,74 @@
       </div>
     </section>
 
-    <section id="architecture" class="section container">
+    <!-- Collapsible Install Guides -->
+    <section id="guide" class="section container reveal">
       <div class="section-head">
-        <h2>核心安全红线</h2>
+        <div class="eyebrow">INSTALL &amp; FAQ</div>
+        <h2>安装教程与常见问题</h2>
+        <p>展开对应平台查看完整步骤与注意事项。</p>
       </div>
-      <div class="card mono-block">
-        <div class="rule-row"><span class="dot good"></span> 零 <code>serde_yaml</code> / <code>unsafe-libyaml</code>（全面使用 <code>serde-saphyr</code>）</div>
-        <div class="rule-row"><span class="dot good"></span> 零 <code>ring</code> 默认提供者（统一 <code>aws-lc-rs</code>）</div>
-        <div class="rule-row"><span class="dot good"></span> 零 <code>boringtun</code>（WireGuard 使用 <code>gotatun 0.11.0</code> MPL-2.0）</div>
-        <div class="rule-row"><span class="dot good"></span> 零 App Group SQLite（私有目录强隔离防 <code>0xdead10cc</code>）</div>
-        <div class="rule-row"><span class="dot good"></span> 零 <code>FoxIO License 1.1</code> <code>JA4+</code> 代码（仅使用 <code>ja4</code> 0BSD/Apache-2.0）</div>
+
+      <div class="accordion-list">
+        <details class="accordion" open>
+          <summary>
+            <span>Windows x64 免安装绿色版怎么用？</span>
+            <span class="acc-icon">+</span>
+          </summary>
+          <div class="acc-body">
+            <ol>
+              <li>下载 <code>Kanso-Windows-x64-Portable.zip</code> 并解压到任意英文路径（例如 <code>D:\Tools\Kanso</code>）。</li>
+              <li>双击 <code>kanso_app.exe</code> 即可启动界面；系统代理模式无需管理员权限。</li>
+              <li>若需要系统级 TUN / 游戏旁路 / NRPT DNS 防泄漏，右键管理员终端运行同目录的：<code>.\xo-helper.exe --install</code>。</li>
+              <li>卸载后台服务时执行：<code>.\xo-helper.exe --uninstall</code>，随后直接删除目录即可无残留。</li>
+            </ol>
+          </div>
+        </details>
+
+        <details class="accordion">
+          <summary>
+            <span>iOS 巨魔（TrollStore）怎么安装？</span>
+            <span class="acc-icon">+</span>
+          </summary>
+          <div class="acc-body">
+            <ol>
+              <li>从上方按钮下载 <code>Kanso-iOS-unsigned.ipa</code> 到 iPhone「文件」App。</li>
+              <li>打开 <strong>TrollStore</strong> → 右上角 <code>+</code> → <strong>Install IPA File</strong>，选中刚才的 <code>.ipa</code>。</li>
+              <li>等待安装完成后即可永久使用，无需 7 天重签，也不会受个人证书描述文件过期影响。</li>
+            </ol>
+            <p class="acc-note">当前说明：由于本仓库 CI 工程尚未在 macOS Xcode 中将 <code>KansoTunnel</code> / <code>KansoWidgets</code> 扩展 Target 挂载进 <code>Runner.xcodeproj</code>，现阶段自动打包的免签 IPA 仅包含主 App 壳，完整含 VPN 扩展包将在完成 Xcode Target 绑定后更新。</p>
+          </div>
+        </details>
+
+        <details class="accordion">
+          <summary>
+            <span>iOS 自签安装（AltStore / SideStore / Sideloadly / ESign / Feather）</span>
+            <span class="acc-icon">+</span>
+          </summary>
+          <div class="acc-body">
+            <ol>
+              <li>下载 <code>Kanso-iOS-unsigned.ipa</code>（本身不含签名，不会与你的个人证书冲突）。</li>
+              <li>使用 <strong>AltStore / SideStore / Sideloadly</strong>（免费 Apple ID，7 天续签）或 <strong>ESign / Feather</strong>（企业 / 个人开发者 P12 证书）导入并签名安装。</li>
+              <li>若使用 <code>PacketTunnel</code> VPN 扩展，请确保签名证书具备 <code>Network Extensions</code> 与 <code>App Groups</code> 权限。</li>
+            </ol>
+          </div>
+        </details>
+
+        <details class="accordion">
+          <summary>
+            <span>为什么只提供免签包？安全如何保障？</span>
+            <span class="acc-icon">+</span>
+          </summary>
+          <div class="acc-body">
+            <p>免签包由公开的 GitHub Actions 工作流（<code>release-ios.yml</code>）直接从开源源码编译产出，仓库内不存放任何 <code>.p12</code> / <code>.p8</code> 私钥，避免闭源分发信任风险，同时也最方便巨魔与各类自签工具直接二次签名。</p>
+            <p class="acc-note">你可以随时在 GitHub Actions 日志中审查每一步构建过程，或对比源码自行本地编译。</p>
+          </div>
+        </details>
       </div>
     </section>
 
-    <section id="license" class="section container">
+    <!-- License -->
+    <section id="license" class="section container reveal">
       <div class="card license-card">
         <img src="assets/xo_core_badge_dark.png" alt="Xo Badge" class="license-badge" />
         <div>
