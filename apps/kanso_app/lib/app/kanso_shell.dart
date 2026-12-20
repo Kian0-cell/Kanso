@@ -288,42 +288,50 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                                 width: KansoRadii.hairlineWidth(context),
                                 color: t.borderHairline,
                               ),
-                              Expanded(child: contentStack),
+                              Expanded(
+                                child: _AmbientWorkspaceBackdrop(
+                                  connectionState: state.connectionState,
+                                  child: contentStack,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ],
                     )
-                  : Stack(
-                      children: <Widget>[
-                        NotificationListener<ScrollNotification>(
-                          onNotification: _onScroll,
-                          child: contentStack,
-                        ),
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: KansoSpacing.s16,
-                          child: Center(
-                            child: KansoGlassBar(
-                              destinations: <KansoBarDestination>[
-                                ..._primaryDestinations,
-                                const KansoBarDestination(
-                                  icon: Icons.settings_outlined,
-                                  selectedIcon: Icons.settings_rounded,
-                                  label: '设置',
-                                ),
-                              ],
-                              selectedIndex: _selectedIndex,
-                              onSelected: _selectIndex,
-                              minimized: _barMinimized,
-                              materialMode: state.settings.glassMode,
-                              reduceTransparency: widget.reduceTransparency,
-                              motionTier: state.settings.motionTier,
+                  : _AmbientWorkspaceBackdrop(
+                      connectionState: state.connectionState,
+                      child: Stack(
+                        children: <Widget>[
+                          NotificationListener<ScrollNotification>(
+                            onNotification: _onScroll,
+                            child: contentStack,
+                          ),
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: KansoSpacing.s16,
+                            child: Center(
+                              child: KansoGlassBar(
+                                destinations: <KansoBarDestination>[
+                                  ..._primaryDestinations,
+                                  const KansoBarDestination(
+                                    icon: Icons.settings_outlined,
+                                    selectedIcon: Icons.settings_rounded,
+                                    label: '设置',
+                                  ),
+                                ],
+                                selectedIndex: _selectedIndex,
+                                onSelected: _selectIndex,
+                                minimized: _barMinimized,
+                                materialMode: state.settings.glassMode,
+                                reduceTransparency: widget.reduceTransparency,
+                                motionTier: state.settings.motionTier,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
             ),
           ),
@@ -1104,6 +1112,57 @@ class _CommandPaletteSheetState extends ConsumerState<_CommandPaletteSheet> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// Subtle state-driven ambient radial backdrop behind the workspace canvas.
+/// Zero `BackdropFilter`, zero hardcoded colors, animates smoothly on state change.
+class _AmbientWorkspaceBackdrop extends StatelessWidget {
+  const _AmbientWorkspaceBackdrop({
+    required this.connectionState,
+    required this.child,
+  });
+
+  final KansoConnectionVisualState connectionState;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final aura = switch (connectionState) {
+      KansoConnectionVisualState.connected => t.accent,
+      KansoConnectionVisualState.connecting => t.statusWarn,
+      KansoConnectionVisualState.error => t.statusError,
+      KansoConnectionVisualState.disconnected => t.accent,
+    };
+    final strength = switch (connectionState) {
+      KansoConnectionVisualState.connected => t.isDark ? 0.11 : 0.06,
+      KansoConnectionVisualState.connecting => t.isDark ? 0.09 : 0.05,
+      KansoConnectionVisualState.error => t.isDark ? 0.10 : 0.05,
+      KansoConnectionVisualState.disconnected => t.isDark ? 0.035 : 0.02,
+    };
+
+    return AnimatedContainer(
+      duration: disableAnim ? Duration.zero : const Duration(milliseconds: 520),
+      curve: KansoMotion.curveEaseOut,
+      decoration: BoxDecoration(
+        color: t.canvas,
+        gradient: RadialGradient(
+          center: const Alignment(-0.75, -0.92),
+          radius: 1.35,
+          colors: <Color>[
+            aura.withValues(alpha: strength),
+            t.canvas,
+          ],
+          stops: const <double>[0.0, 0.72],
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: child,
+      ),
     );
   }
 }

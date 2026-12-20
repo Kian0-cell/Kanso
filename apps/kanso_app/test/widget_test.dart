@@ -144,14 +144,15 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Kanso'), findsWidgets);
-    expect(find.text('仪表盘'), findsOneWidget);
+    expect(find.text('待机中'), findsOneWidget);
     expect(find.text('分流'), findsOneWidget);
     expect(find.text('全局'), findsOneWidget);
     expect(find.text('直连'), findsOneWidget);
     expect(find.text('上传'), findsWidgets);
     expect(find.text('下载'), findsWidgets);
-    expect(find.text('系统代理'), findsOneWidget);
-    expect(find.text('虚拟网卡'), findsOneWidget);
+    expect(find.text('系统代理 :7890'), findsOneWidget);
+    expect(find.text('TUN'), findsOneWidget);
+    expect(find.text('局域网'), findsOneWidget);
     expect(find.text('内网 IP'), findsOneWidget);
     expect(find.text('服务状态'), findsOneWidget);
     expect(find.text('内存信息'), findsOneWidget);
