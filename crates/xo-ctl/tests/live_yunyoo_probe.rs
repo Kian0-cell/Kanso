@@ -5,11 +5,47 @@
 //! Run before releasing proxy changes:
 //! `cargo test -p xo-ctl --test live_yunyoo_probe -- --ignored --nocapture`
 
-use xo_ctl::live_proxy::probe_node;
+use std::io::Write as _;
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tracing::field::{Field, Visit};
+use tracing::{Event, Level, Metadata, Subscriber};
+use xo_ctl::live_proxy::{get_live_telemetry, probe_node, start_live_proxy, stop_live_proxy};
 
-#[test]
-#[ignore = "requires locally saved YunYoo-DE-Xo node in %APPDATA%"]
-fn live_yunyoo_de_xo_end_to_end_probe() -> Result<(), String> {
+struct PrintVisitor;
+impl Visit for PrintVisitor {
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        let _ = write!(std::io::stderr(), " {}={value:?}", field.name());
+    }
+}
+struct DebugSub;
+impl Subscriber for DebugSub {
+    fn enabled(&self, meta: &Metadata<'_>) -> bool {
+        *meta.level() <= Level::DEBUG && meta.target().starts_with("xo::")
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        static N: AtomicU64 = AtomicU64::new(1);
+        tracing::span::Id::from_u64(N.fetch_add(1, Ordering::Relaxed))
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &Event<'_>) {
+        let m = event.metadata();
+        let _ = write!(std::io::stderr(), "[{} {}]", m.level(), m.target());
+        event.record(&mut PrintVisitor);
+        let _ = writeln!(std::io::stderr());
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+fn init_log() {
+    static INIT: OnceLock<()> = OnceLock::new();
+    INIT.get_or_init(|| {
+        let _ = tracing::subscriber::set_global_default(DebugSub);
+    });
+}
+
+fn load_yunyoo_node_json() -> Result<String, String> {
     let appdata = std::env::var("APPDATA").map_err(|_| "APPDATA not set".to_owned())?;
     let state_path = std::path::PathBuf::from(appdata)
         .join("Kanso")
@@ -31,12 +67,19 @@ fn live_yunyoo_de_xo_end_to_end_probe() -> Result<(), String> {
                 || n.get("name").and_then(|v| v.as_str()) == Some("YunYoo-DE-Xo")
         })
         .ok_or_else(|| "YunYoo-DE-Xo not found in local kanso_state.json".to_owned())?;
-    let node_json = entry
+    entry
         .get("nodeJson")
         .and_then(|v| v.as_str())
-        .ok_or_else(|| "YunYoo-DE-Xo missing nodeJson".to_owned())?;
+        .map(str::to_owned)
+        .ok_or_else(|| "YunYoo-DE-Xo missing nodeJson".to_owned())
+}
 
-    let res = probe_node(node_json, true, 12_000);
+#[test]
+#[ignore = "requires locally saved YunYoo-DE-Xo node in %APPDATA%"]
+fn live_yunyoo_de_xo_end_to_end_probe() -> Result<(), String> {
+    let node_json = load_yunyoo_node_json()?;
+
+    let res = probe_node(&node_json, true, 12_000);
     // Print ONLY non-sensitive metrics (zero UUID, key, password, or server host).
     eprintln!(
         "LIVE_PROBE ok={} hs_ms={:?} rtt_ms={:?} status={:?} down_bps={:?} speed_bytes={} err={:?} speed_err={:?}",
@@ -54,6 +97,149 @@ fn live_yunyoo_de_xo_end_to_end_probe() -> Result<(), String> {
     }
     if res.http_status != Some(204) {
         return Err(format!("expected HTTP 204, got {:?}", res.http_status));
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires locally saved YunYoo-DE-Xo node in %APPDATA%"]
+fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
+    init_log();
+    let base_json = load_yunyoo_node_json()?;
+    let base_val: serde_json::Value =
+        serde_json::from_str(&base_json).map_err(|e| format!("parse nodeJson: {e}"))?;
+
+    let modes: &[(&str, &str, u16)] = &[
+        ("packet-up", "packet-up", 17910),
+        ("stream-up", "stream-up", 17912),
+        ("stream-one", "stream-one", 17914),
+    ];
+
+    for &(label, mode, port) in modes {
+        let mut node = base_val.clone();
+        if let Some(t) = node
+            .pointer_mut("/spec/transport")
+            .and_then(|v| v.as_object_mut())
+        {
+            t.insert("mode".into(), serde_json::Value::String(mode.into()));
+        }
+        let json = serde_json::to_string(&node).map_err(|e| format!("ser: {e}"))?;
+        start_live_proxy(&json, "global", port, port + 1, false)
+            .map_err(|e| format!("start {label}: {e}"))?;
+
+        if label == "stream-one" {
+            let yt_home = std::process::Command::new("curl.exe")
+                .args([
+                    "-sS",
+                    "-o",
+                    "NUL",
+                    "-w",
+                    "code=%{http_code} size=%{size_download} time=%{time_total}",
+                    "--max-time",
+                    "12",
+                    "-x",
+                    &format!("http://127.0.0.1:{port}"),
+                    "https://www.youtube.com/",
+                ])
+                .output()
+                .map(|o| {
+                    format!(
+                        "exit={:?} out=[{}] err=[{}]",
+                        o.status.code(),
+                        String::from_utf8_lossy(&o.stdout).trim(),
+                        String::from_utf8_lossy(&o.stderr).trim()
+                    )
+                })
+                .unwrap_or_default();
+            eprintln!("  YOUTUBE_HOME={yt_home}");
+        }
+
+        let t_burst = std::time::Instant::now();
+        let urls = [
+            "https://www.google.com/generate_204",
+            "https://github.com/robots.txt",
+            "https://www.youtube.com/robots.txt",
+        ];
+        let mut handles = Vec::new();
+        for i in 0..16usize {
+            let url = urls
+                .get(i % urls.len())
+                .copied()
+                .unwrap_or("https://www.google.com/generate_204");
+            let proxy = format!("http://127.0.0.1:{port}");
+            handles.push(std::thread::spawn(move || {
+                let out = std::process::Command::new("curl.exe")
+                    .args([
+                        "-sS",
+                        "-o",
+                        "NUL",
+                        "-w",
+                        "%{http_code} %{time_total}",
+                        "--max-time",
+                        "12",
+                        "-x",
+                        &proxy,
+                        url,
+                    ])
+                    .output();
+                match out {
+                    Ok(o) => {
+                        let s = String::from_utf8_lossy(&o.stdout).trim().to_owned();
+                        let e = String::from_utf8_lossy(&o.stderr).trim().replace('\n', " ");
+                        (o.status.success(), format!("{s} err=[{e}]"))
+                    }
+                    Err(e) => (false, e.to_string()),
+                }
+            }));
+        }
+        let mut ok_cnt = 0usize;
+        let mut fail_samples: Vec<String> = Vec::new();
+        for (idx, h) in handles.into_iter().enumerate() {
+            match h.join() {
+                Ok((true, s)) if s.starts_with("200") || s.starts_with("204") => {
+                    ok_cnt += 1;
+                }
+                Ok((ok, s)) => {
+                    let u = urls.get(idx % urls.len()).copied().unwrap_or("?");
+                    fail_samples.push(format!("#{idx}({u}): ok={ok} out={s}"));
+                }
+                Err(_) => fail_samples.push(format!("#{idx}: join_err")),
+            }
+        }
+        let burst_ms = t_burst.elapsed().as_millis();
+        if !fail_samples.is_empty() {
+            eprintln!("  FAILS({label}): {:?}", fail_samples);
+        }
+
+        // Real 2 MiB download speed test via curl
+        let proxy = format!("http://127.0.0.1:{port}");
+        let dl = std::process::Command::new("curl.exe")
+            .args([
+                "-sS",
+                "-o",
+                "NUL",
+                "-w",
+                "code=%{http_code} size=%{size_download} time=%{time_total} speed=%{speed_download}",
+                "--max-time",
+                "20",
+                "-x",
+                &proxy,
+                "https://speed.cloudflare.com/__down?bytes=2097152",
+            ])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .unwrap_or_default();
+
+        std::thread::sleep(std::time::Duration::from_millis(800));
+        let tel = get_live_telemetry();
+        eprintln!(
+            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl=[{dl}] active_after={} total_conns={} up={} down={}",
+            tel.active_conns, tel.total_conns, tel.bytes_up, tel.bytes_down
+        );
+        stop_live_proxy();
+        if ok_cnt != 16 {
+            return Err(format!("mode {label} had {ok_cnt}/16 burst successes"));
+        }
     }
     Ok(())
 }

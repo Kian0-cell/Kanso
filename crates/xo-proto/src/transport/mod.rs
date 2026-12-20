@@ -31,11 +31,16 @@ impl XoTransport for XoTcpTransport {
         let cancel = ctx.cancel.clone();
         let protect = self.protect_socket.clone();
         Box::pin(async move {
+            let connect_fut = tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                TcpStream::connect((host.as_str(), port)),
+            );
             let stream = tokio::select! {
                 () = cancel.cancelled() => {
                     return Err(XoError::TransportError("dial cancelled".into()));
                 }
-                res = TcpStream::connect((host.as_str(), port)) => res?,
+                res = connect_fut => res
+                    .map_err(|_| XoError::TransportError(format!("TCP connect timeout for {host}:{port}")))??,
             };
             let _ = stream.set_nodelay(true);
             if let Some(cb) = protect {

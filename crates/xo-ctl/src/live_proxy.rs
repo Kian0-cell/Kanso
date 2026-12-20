@@ -207,13 +207,21 @@ pub fn start_live_proxy(
                 XoPlatform::Other
             },
             global_bypass_private: true,
-            ..XoEngineConfig::default()
+            max_active_conns: xo_core::ENGINE_MAX_ACTIVE_CONNS,
+            idle_timeout: std::time::Duration::from_secs(90),
         },
         snap,
     ));
 
+    let workers = if cfg!(feature = "ios-low-mem") {
+        2
+    } else {
+        std::thread::available_parallelism()
+            .map(|n| n.get().clamp(4, 16))
+            .unwrap_or(xo_core::TOKIO_WORKER_THREADS)
+    };
     let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
+        .worker_threads(workers)
         .enable_all()
         .build()
         .map_err(|e| XoError::Io(e.to_string()))?;

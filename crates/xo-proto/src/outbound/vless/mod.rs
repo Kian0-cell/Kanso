@@ -8,6 +8,7 @@ pub mod xudp;
 
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
@@ -19,7 +20,7 @@ use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoSecurity, XoStream
 use crate::transport::grpc::{XoGrpcConfig, dial_grpc_stream};
 use crate::transport::httpupgrade::upgrade_http_upgrade;
 use crate::transport::ws::{XoWsConfig, upgrade_websocket};
-use crate::transport::xhttp::{XoXHttpConfig, dial_xhttp_stream};
+use crate::transport::xhttp::{XoH2MuxPool, XoXHttpConfig, dial_xhttp_pooled};
 
 /// Carrier transport layer wrapped beneath VLESS (and optional VLESS Encryption).
 #[derive(Debug, Clone)]
@@ -156,6 +157,7 @@ pub struct XoVlessOutbound {
     transport: Arc<dyn XoTransport>,
     security: Arc<dyn XoSecurity>,
     carrier: XoVlessCarrier,
+    xhttp_pool: Arc<XoH2MuxPool>,
     encryption: Option<encryption::XoVlessEncryptionClient>,
 }
 
@@ -193,6 +195,7 @@ impl XoVlessOutbound {
             transport,
             security,
             carrier: XoVlessCarrier::Raw,
+            xhttp_pool: Arc::new(XoH2MuxPool::new()),
             encryption,
         })
     }
@@ -219,7 +222,15 @@ impl XoVlessOutbound {
                 Ok(secured.stream)
             }
             XoVlessCarrier::XHttp(xhttp) => {
-                dial_xhttp_stream(&self.endpoint, &self.transport, &self.security, xhttp, ctx).await
+                dial_xhttp_pooled(
+                    &self.endpoint,
+                    &self.transport,
+                    &self.security,
+                    xhttp,
+                    &self.xhttp_pool,
+                    ctx,
+                )
+                .await
             }
             XoVlessCarrier::WebSocket(ws_cfg) => {
                 let raw = self.transport.dial(&self.endpoint, ctx).await?;
@@ -254,12 +265,13 @@ impl XoVlessOutbound {
     async fn open_stream(
         &self,
         ctx: &mut XoDialContext,
-    ) -> Result<(Box<dyn XoStream>, bool), XoError> {
+    ) -> Result<(Box<dyn XoStream>, bool, Option<Arc<AtomicBool>>), XoError> {
         let carrier = self.open_carrier(ctx).await?;
         if let Some(ref enc) = self.encryption {
-            enc.handshake(carrier).await
+            let (s, used_0rtt, direct_flag) = enc.handshake_with_bypass(carrier).await?;
+            Ok((s, used_0rtt, Some(direct_flag)))
         } else {
-            Ok((carrier, false))
+            Ok((carrier, false, None))
         }
     }
 }
@@ -294,13 +306,18 @@ impl XoOutbound for XoVlessOutbound {
             let addon_flow = wire_flow_addon(self.flow.as_deref());
             let use_vision = is_vision_flow(self.flow.as_deref());
             let header = encode_vless_request(&self.uuid, VLESS_CMD_TCP, &target, addon_flow)?;
-            let (stream, _used_0rtt) = self.open_stream(ctx).await?;
+            let (stream, _used_0rtt, direct_bypass) = self.open_stream(ctx).await?;
             // Return lazily wrapped stream IMMEDIATELY without blocking on the VLESS
             // response header: Xray-core buffers `[0x00, 0x00]` via `SetFlushNext()`
             // until the target responds, which requires the client's TLS ClientHello
             // to be sent first (preventing a 100% HTTPS CONNECT deadlock).
-            Ok(Box::new(XoVlessStream::new(stream, header, self.uuid, use_vision))
-                as Box<dyn XoStream>)
+            Ok(Box::new(XoVlessStream::new_with_bypass(
+                stream,
+                header,
+                self.uuid,
+                use_vision,
+                direct_bypass,
+            )) as Box<dyn XoStream>)
         })
     }
 
@@ -319,9 +336,10 @@ impl XoOutbound for XoVlessOutbound {
             }
             let addon_flow = wire_flow_addon(flow.as_deref());
             let use_vision = is_vision_flow(flow.as_deref());
-            let (stream, _used_0rtt) = self.open_stream(ctx).await?;
+            let (stream, _used_0rtt, direct_bypass) = self.open_stream(ctx).await?;
             let header = encode_vless_request(&self.uuid, VLESS_CMD_MUX, &target, addon_flow)?;
-            let vless_stream = XoVlessStream::new(stream, header, self.uuid, use_vision);
+            let vless_stream =
+                XoVlessStream::new_with_bypass(stream, header, self.uuid, use_vision, direct_bypass);
             let global_id = xudp::compute_global_id(&src);
             Ok(Box::new(xudp::XoXudpRelay::new(Box::new(vless_stream), global_id)) as Box<dyn XoUdpRelay>)
         })
@@ -351,6 +369,7 @@ pub struct XoVlessStream {
     vision_cmd: u8,
     vision_rem_content: usize,
     vision_rem_padding: usize,
+    direct_read_bypass: Option<Arc<AtomicBool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -372,6 +391,17 @@ impl XoVlessStream {
         uuid: [u8; 16],
         use_vision: bool,
     ) -> Self {
+        Self::new_with_bypass(inner, req_header, uuid, use_vision, None)
+    }
+
+    #[must_use]
+    pub fn new_with_bypass(
+        inner: Box<dyn XoStream>,
+        req_header: Vec<u8>,
+        uuid: [u8; 16],
+        use_vision: bool,
+        direct_read_bypass: Option<Arc<AtomicBool>>,
+    ) -> Self {
         Self {
             inner,
             uuid,
@@ -386,6 +416,20 @@ impl XoVlessStream {
             vision_cmd: 0,
             vision_rem_content: 0,
             vision_rem_padding: 0,
+            direct_read_bypass,
+        }
+    }
+
+    fn finish_vision_block(&mut self) {
+        if self.vision_cmd == vision::CMD_PADDING_CONTINUE {
+            self.read_stage = VlessReadStage::VisionHeader;
+        } else {
+            if self.vision_cmd == vision::CMD_PADDING_DIRECT
+                && let Some(ref flag) = self.direct_read_bypass
+            {
+                flag.store(true, Ordering::Release);
+            }
+            self.read_stage = VlessReadStage::Raw;
         }
     }
 
@@ -429,7 +473,11 @@ impl XoVlessStream {
 
     fn poll_read_more(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
         self.compact_in();
-        let mut tmp = [0u8; 8192];
+        let mut tmp = if cfg!(feature = "ios-low-mem") {
+            vec![0u8; 8 * 1024]
+        } else {
+            vec![0u8; 32 * 1024]
+        };
         let mut rb = ReadBuf::new(&mut tmp);
         match Pin::new(&mut self.inner).poll_read(cx, &mut rb) {
             Poll::Ready(Ok(())) => {
@@ -564,11 +612,7 @@ impl AsyncRead for XoVlessStream {
                     } else if this.vision_rem_padding > 0 {
                         this.read_stage = VlessReadStage::VisionPadding;
                     } else {
-                        this.read_stage = if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
-                            VlessReadStage::VisionHeader
-                        } else {
-                            VlessReadStage::Raw
-                        };
+                        this.finish_vision_block();
                     }
                 }
                 VlessReadStage::VisionContent => {
@@ -587,13 +631,11 @@ impl AsyncRead for XoVlessStream {
                     this.in_pos = this.in_pos.saturating_add(take);
                     this.vision_rem_content = this.vision_rem_content.saturating_sub(take);
                     if this.vision_rem_content == 0 {
-                        this.read_stage = if this.vision_rem_padding > 0 {
-                            VlessReadStage::VisionPadding
-                        } else if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
-                            VlessReadStage::VisionHeader
+                        if this.vision_rem_padding > 0 {
+                            this.read_stage = VlessReadStage::VisionPadding;
                         } else {
-                            VlessReadStage::Raw
-                        };
+                            this.finish_vision_block();
+                        }
                     }
                     this.compact_in();
                     return Poll::Ready(Ok(()));
@@ -611,11 +653,7 @@ impl AsyncRead for XoVlessStream {
                     this.in_pos = this.in_pos.saturating_add(take);
                     this.vision_rem_padding = this.vision_rem_padding.saturating_sub(take);
                     if this.vision_rem_padding == 0 {
-                        this.read_stage = if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
-                            VlessReadStage::VisionHeader
-                        } else {
-                            VlessReadStage::Raw
-                        };
+                        this.finish_vision_block();
                     }
                 }
                 VlessReadStage::Raw => {
@@ -781,6 +819,42 @@ mod tests {
         let mut out = [0u8; 18];
         st.read_exact(&mut out).await.unwrap();
         assert_eq!(&out, b"SRV_HELLO:RAW_TAIL");
+        srv.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn vision_cmd_padding_direct_signals_enc_bypass() {
+        let uuid = parse_uuid_bytes("22222222-2222-4222-8222-222222222222").unwrap();
+        let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
+        let bypass = Arc::new(AtomicBool::new(false));
+        let req_hdr = encode_vless_request(
+            &uuid,
+            VLESS_CMD_TCP,
+            &XoTargetAddr::from_host_port("github.com", 443),
+            Some("xtls-rprx-vision"),
+        )
+        .unwrap();
+
+        let srv = tokio::spawn(async move {
+            let mut srv_vis = vision::XoVisionCodec::new(uuid, vision::XoVisionPaddingConfig::default());
+            let mut reply = vec![0x00, 0x00];
+            reply.extend_from_slice(&srv_vis.encode_block(b"TLS_APPDATA:", vision::CMD_PADDING_DIRECT).unwrap());
+            reply.extend_from_slice(b"RAW_AFTER_DIRECT");
+            server_io.write_all(&reply).await.unwrap();
+            server_io.flush().await.unwrap();
+        });
+
+        let mut st = XoVlessStream::new_with_bypass(
+            Box::new(client_io),
+            req_hdr,
+            uuid,
+            true,
+            Some(Arc::clone(&bypass)),
+        );
+        let mut out = [0u8; 28];
+        st.read_exact(&mut out).await.unwrap();
+        assert_eq!(&out, b"TLS_APPDATA:RAW_AFTER_DIRECT");
+        assert!(bypass.load(Ordering::Acquire));
         srv.await.unwrap();
     }
 }

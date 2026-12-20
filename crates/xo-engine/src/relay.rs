@@ -35,30 +35,53 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
     R: AsyncRead + AsyncWrite + Unpin,
 {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    const HALF_CLOSE_GRACE: Duration = Duration::from_secs(15);
+
     let start = Instant::now();
     let (mut c_rd, mut c_wr) = tokio::io::split(client);
     let (mut r_rd, mut r_wr) = tokio::io::split(remote);
+    let pair_cancel = cancel.child_token();
+    let client_eof = Arc::new(AtomicBool::new(false));
+    let remote_eof = Arc::new(AtomicBool::new(false));
 
-    let up_cancel = cancel.clone();
+    let up_cancel = pair_cancel.clone();
+    let up_client_eof = Arc::clone(&client_eof);
+    let up_remote_eof = Arc::clone(&remote_eof);
     let up_fut = async move {
         let mut buf = vec![0u8; ENGINE_RELAY_BUF_BYTES];
         let mut total = 0u64;
         loop {
+            let wait = if up_remote_eof.load(Ordering::Relaxed) {
+                idle_timeout.min(HALF_CLOSE_GRACE)
+            } else {
+                idle_timeout
+            };
             tokio::select! {
                 () = up_cancel.cancelled() => {
                     return (total, XoEndReason::Reset);
                 }
-                res = tokio::time::timeout(idle_timeout, c_rd.read(&mut buf)) => {
+                res = tokio::time::timeout(wait, c_rd.read(&mut buf)) => {
                     match res {
-                        Err(_) => return (total, XoEndReason::Timeout),
-                        Ok(Err(_)) => return (total, XoEndReason::Reset),
+                        Err(_) => {
+                            up_cancel.cancel();
+                            return (total, XoEndReason::Timeout);
+                        }
+                        Ok(Err(_)) => {
+                            up_cancel.cancel();
+                            return (total, XoEndReason::Reset);
+                        }
                         Ok(Ok(0)) => {
+                            up_client_eof.store(true, Ordering::Relaxed);
                             let _ = r_wr.shutdown().await;
                             return (total, XoEndReason::Normal);
                         }
                         Ok(Ok(n)) => {
                             if let Some(slice) = buf.get(..n) {
                                 if r_wr.write_all(slice).await.is_err() {
+                                    up_cancel.cancel();
                                     return (total, XoEndReason::Reset);
                                 }
                                 total = total.saturating_add(n as u64);
@@ -70,21 +93,36 @@ where
         }
     };
 
-    let down_cancel = cancel;
+    let down_cancel = pair_cancel;
+    let down_client_eof = client_eof;
+    let down_remote_eof = remote_eof;
     let down_fut = async move {
         let mut buf = vec![0u8; ENGINE_RELAY_BUF_BYTES];
         let mut total = 0u64;
         let mut ttfb_us = 0u64;
         loop {
+            let wait = if down_client_eof.load(Ordering::Relaxed) {
+                idle_timeout.min(HALF_CLOSE_GRACE)
+            } else {
+                idle_timeout
+            };
             tokio::select! {
                 () = down_cancel.cancelled() => {
                     return (total, ttfb_us, XoEndReason::Reset);
                 }
-                res = tokio::time::timeout(idle_timeout, r_rd.read(&mut buf)) => {
+                res = tokio::time::timeout(wait, r_rd.read(&mut buf)) => {
                     match res {
-                        Err(_) => return (total, ttfb_us, XoEndReason::Timeout),
-                        Ok(Err(_)) => return (total, ttfb_us, XoEndReason::Reset),
+                        Err(_) => {
+                            down_cancel.cancel();
+                            return (total, ttfb_us, XoEndReason::Timeout);
+                        }
+                        Ok(Err(e)) => {
+                            tracing::debug!(target: "xo::engine", error = %e, "upstream relay read error");
+                            down_cancel.cancel();
+                            return (total, ttfb_us, XoEndReason::Reset);
+                        }
                         Ok(Ok(0)) => {
+                            down_remote_eof.store(true, Ordering::Relaxed);
                             let _ = c_wr.shutdown().await;
                             return (total, ttfb_us, XoEndReason::Normal);
                         }
@@ -94,6 +132,7 @@ where
                             }
                             if let Some(slice) = buf.get(..n) {
                                 if c_wr.write_all(slice).await.is_err() {
+                                    down_cancel.cancel();
                                     return (total, ttfb_us, XoEndReason::Reset);
                                 }
                                 total = total.saturating_add(n as u64);

@@ -7,7 +7,7 @@ pub const IS_IOS_LOW_MEM: bool = cfg!(feature = "ios-low-mem");
 
 /// Maximum cached DNS responses in `XoDnsCache`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const DNS_CACHE_MAX_ENTRIES: usize = 4_096;
+pub const DNS_CACHE_MAX_ENTRIES: usize = 32_768;
 /// Maximum cached DNS responses in `XoDnsCache` under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const DNS_CACHE_MAX_ENTRIES: usize = 512;
@@ -76,42 +76,42 @@ pub const RULESET_MAX_SHRINK_RATIO: f64 = 0.50;
 
 /// Maximum concurrent active proxy connections inside `XoEngine`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_MAX_ACTIVE_CONNS: usize = 1_024;
+pub const ENGINE_MAX_ACTIVE_CONNS: usize = 16_384;
 /// Maximum concurrent active proxy connections inside `XoEngine` under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_MAX_ACTIVE_CONNS: usize = 128;
 
 /// Maximum idle pooled outbound connections (disabled under `ios-low-mem`).
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_CONN_POOL_SIZE: usize = 32;
+pub const ENGINE_CONN_POOL_SIZE: usize = 256;
 /// Maximum idle pooled outbound connections under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_CONN_POOL_SIZE: usize = 0;
 
 /// Per-direction relay copy buffer size in bytes.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_RELAY_BUF_BYTES: usize = 32 * 1024;
+pub const ENGINE_RELAY_BUF_BYTES: usize = 128 * 1024;
 /// Per-direction relay copy buffer size in bytes under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_RELAY_BUF_BYTES: usize = 8 * 1024;
 
 /// Fixed X-Ray ring buffer slot capacity.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const XRAY_RING_CAPACITY: usize = 512;
+pub const XRAY_RING_CAPACITY: usize = 2_048;
 /// Fixed X-Ray ring buffer slot capacity under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const XRAY_RING_CAPACITY: usize = 128;
 
 /// Maximum out-of-order buffered XHTTP `packet-up` packets.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const XHTTP_MAX_OOO_PACKETS: usize = 30;
+pub const XHTTP_MAX_OOO_PACKETS: usize = 128;
 /// Maximum out-of-order buffered XHTTP `packet-up` packets under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const XHTTP_MAX_OOO_PACKETS: usize = 12;
 
 /// Default Tokio worker thread count for `xo-cli run` / `XoEngine`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const TOKIO_WORKER_THREADS: usize = 4;
+pub const TOKIO_WORKER_THREADS: usize = 8;
 /// Default Tokio worker thread count under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const TOKIO_WORKER_THREADS: usize = 2;
@@ -221,7 +221,7 @@ mod tests {
             assert_eq!(SUB_RULE_MAX_DEPTH, 8);
             assert_eq!(XoYamlLimits::default(), XoYamlLimits::low_mem());
         } else {
-            assert_eq!(DNS_CACHE_MAX_ENTRIES, 4_096);
+            assert_eq!(DNS_CACHE_MAX_ENTRIES, 32_768);
             assert_eq!(FAKE_IP_MAX_ENTRIES, 65_536);
             assert_eq!(SUB_RULE_MAX_DEPTH, 16);
         }

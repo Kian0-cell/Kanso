@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -293,8 +294,21 @@ impl XoVlessEncryptionClient {
     /// Returns `(encrypted_stream, used_0rtt)`.
     pub async fn handshake(
         &self,
-        mut stream: Box<dyn XoStream>,
+        stream: Box<dyn XoStream>,
     ) -> Result<(Box<dyn XoStream>, bool), XoError> {
+        let (enc, used_0rtt, _direct_read) = self.handshake_with_bypass(stream).await?;
+        Ok((enc, used_0rtt))
+    }
+
+    /// Perform the `mlkem768x25519plus` client handshake and return a shared
+    /// `direct_read_bypass` flag that `XoVlessStream` sets upon completing a
+    /// Vision `CMD_PADDING_DIRECT` (`0x02`) frame — matching Xray-core's
+    /// `UnwrapRawConn` which bypasses `CommonConn` AEAD on subsequent downlink bytes.
+    pub async fn handshake_with_bypass(
+        &self,
+        mut stream: Box<dyn XoStream>,
+    ) -> Result<(Box<dyn XoStream>, bool, Arc<AtomicBool>), XoError> {
+        let direct_read_bypass = Arc::new(AtomicBool::new(false));
         let cfg = &self.cfg;
         let mut iv = [0u8; IV_LEN];
         fill_random(&mut iv)?;
@@ -429,8 +443,9 @@ impl XoVlessEncryptionClient {
                 xor_state,
                 cfg.use_aes,
                 Some((cfg.cache_key, cached.pfs_key, iv)),
+                Arc::clone(&direct_read_bypass),
             );
-            return Ok((Box::new(wrapped) as Box<dyn XoStream>, true));
+            return Ok((Box::new(wrapped) as Box<dyn XoStream>, true, direct_read_bypass));
         }
 
         // 1-RTT full post-quantum hybrid handshake
@@ -584,8 +599,9 @@ impl XoVlessEncryptionClient {
             xor_state,
             cfg.use_aes,
             None,
+            Arc::clone(&direct_read_bypass),
         );
-        Ok((Box::new(wrapped) as Box<dyn XoStream>, false))
+        Ok((Box::new(wrapped) as Box<dyn XoStream>, false, direct_read_bypass))
     }
 }
 
@@ -600,6 +616,7 @@ pub struct XoVlessEncStream {
     xor: Option<XorState>,
     use_aes: bool,
     zero_rtt_meta: Option<([u8; 32], [u8; 64], [u8; IV_LEN])>,
+    direct_read_bypass: Arc<AtomicBool>,
 
     // Read state machine
     raw_in_buf: Vec<u8>,
@@ -622,6 +639,7 @@ enum ReadStage {
     NeedPeerPadding,
     NeedHeader,
     NeedPayload,
+    DirectPassthrough,
 }
 
 impl Drop for XoVlessEncStream {
@@ -642,6 +660,7 @@ impl XoVlessEncStream {
         xor: Option<XorState>,
         use_aes: bool,
         zero_rtt_meta: Option<([u8; 32], [u8; 64], [u8; IV_LEN])>,
+        direct_read_bypass: Arc<AtomicBool>,
     ) -> Self {
         let initial_stage = if peer_aead.is_none() {
             ReadStage::NeedServerRandom
@@ -654,7 +673,7 @@ impl XoVlessEncStream {
             ReadStage::NeedServerRandom => 16,
             ReadStage::NeedPeerPadding => pending_peer_padding.unwrap_or(0),
             ReadStage::NeedHeader => 5,
-            ReadStage::NeedPayload => 0,
+            ReadStage::NeedPayload | ReadStage::DirectPassthrough => 0,
         };
         Self {
             inner,
@@ -666,6 +685,7 @@ impl XoVlessEncStream {
             xor,
             use_aes,
             zero_rtt_meta,
+            direct_read_bypass,
             raw_in_buf: vec![0u8; initial_target],
             raw_in_pos: 0,
             raw_in_target: initial_target,
@@ -771,6 +791,57 @@ impl AsyncRead for XoVlessEncStream {
                 return Poll::Ready(Ok(()));
             }
 
+            // Transition to raw downlink passthrough as soon as `XoVlessStream`
+            // completes a Vision `CMD_PADDING_DIRECT` (`0x02`) block (matching
+            // Xray-core's `UnwrapRawConn` bypassing `CommonConn` AEAD).
+            if this.read_stage != ReadStage::DirectPassthrough
+                && this.direct_read_bypass.load(Ordering::Acquire)
+            {
+                if this.raw_in_pos > 0 {
+                    let take = this.raw_in_pos.min(buf.remaining());
+                    if let Some(slice) = this.raw_in_buf.get(..take) {
+                        buf.put_slice(slice);
+                    }
+                    if take < this.raw_in_pos {
+                        this.raw_in_buf.drain(..take);
+                        this.raw_in_pos -= take;
+                    } else {
+                        this.raw_in_pos = 0;
+                    }
+                    this.read_stage = ReadStage::DirectPassthrough;
+                    return Poll::Ready(Ok(()));
+                }
+                this.read_stage = ReadStage::DirectPassthrough;
+            }
+
+            if this.read_stage == ReadStage::DirectPassthrough {
+                if this.raw_in_pos > 0 {
+                    let take = this.raw_in_pos.min(buf.remaining());
+                    if let Some(slice) = this.raw_in_buf.get(..take) {
+                        buf.put_slice(slice);
+                    }
+                    if take < this.raw_in_pos {
+                        this.raw_in_buf.drain(..take);
+                        this.raw_in_pos -= take;
+                    } else {
+                        this.raw_in_pos = 0;
+                    }
+                    return Poll::Ready(Ok(()));
+                }
+                let before = buf.filled().len();
+                let res = Pin::new(&mut this.inner).poll_read(cx, buf);
+                if let Poll::Ready(Ok(())) = &res {
+                    let after = buf.filled().len();
+                    if after > before
+                        && let Some(ref mut xor) = this.xor
+                        && let Some(got) = buf.filled_mut().get_mut(before..after)
+                    {
+                        xor.xor_in(got);
+                    }
+                }
+                return res;
+            }
+
             match this.poll_fill_raw(cx) {
                 Poll::Ready(Ok(())) => {}
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
@@ -861,9 +932,19 @@ impl AsyncRead for XoVlessEncStream {
                         )));
                     };
                     let need_rekey = peer_aead.nonce == MAX_NONCE;
+                    let cur_nonce = peer_aead.nonce;
                     let plain = peer_aead
                         .open_next(ct_slice, &this.pending_header)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                        .map_err(|e| {
+                            tracing::debug!(
+                                target: "xo::proto",
+                                hdr = ?this.pending_header,
+                                payload_len = ct_slice.len(),
+                                prev_nonce_tail = cur_nonce[11],
+                                "VLESS AEAD open_next failed in NeedPayload"
+                            );
+                            io::Error::new(io::ErrorKind::InvalidData, e.to_string())
+                        })?;
                     if need_rekey {
                         let mut ctx = Vec::with_capacity(5 + ct_slice.len());
                         ctx.extend_from_slice(&this.pending_header);
@@ -875,6 +956,9 @@ impl AsyncRead for XoVlessEncStream {
                     this.plaintext_buf = plain;
                     this.plaintext_pos = 0;
                     this.set_stage(ReadStage::NeedHeader, 5);
+                }
+                ReadStage::DirectPassthrough => {
+                    continue;
                 }
             }
         }

@@ -13,7 +13,7 @@ pub mod padding;
 pub mod stream;
 pub mod xmux;
 
-pub use client::{XoXHttpConfig, dial_xhttp_over_io, dial_xhttp_stream};
+pub use client::{XoH2MuxPool, XoXHttpConfig, dial_xhttp_over_io, dial_xhttp_pooled, dial_xhttp_stream};
 
 use xo_core::XoXHttpMode;
 
