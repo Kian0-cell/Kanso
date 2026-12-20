@@ -1026,22 +1026,23 @@ class _ProbeRow extends StatelessWidget {
       ),
       child: Row(
         children: <Widget>[
-          Text(
-            probe.label.substring(0, 1),
-            style: KansoTypography.bodyPrimary(t.textPrimary)
-                .copyWith(fontWeight: FontWeight.w700, fontSize: 13),
-          ),
-          const SizedBox(width: 6),
           KansoStatusDot(kind: tone),
+          const SizedBox(width: 8),
+          Text(
+            probe.label,
+            style: KansoTypography.bodyPrimary(t.textPrimary)
+                .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
+          ),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               text,
               maxLines: 1,
+              textAlign: TextAlign.right,
               overflow: TextOverflow.ellipsis,
               style: KansoTypography.codeMono(
                 probe.failed ? t.statusError : t.textPrimary,
-              ).copyWith(fontSize: 12),
+              ).copyWith(fontSize: 11.5),
             ),
           ),
         ],

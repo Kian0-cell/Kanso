@@ -306,6 +306,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       );
     } catch (e) {
       final msg = e is StateError ? e.message : e.toString();
+      try {
+        await bridge.stopProxy();
+      } catch (_) {}
       if (!kIsWeb && Platform.isWindows && bridge.isReady) {
         try {
           await bridge.applySystemProxy(enable: false, server: '');

@@ -904,11 +904,15 @@ pub fn frb_apply_system_proxy(
     server: String,
     bypass_list: String,
 ) -> Result<(), XoFrbErrorDto> {
-    let shared_placeholder = std::path::Path::new(&private_backup_dir)
-        .join("_shared_unused");
-    let _ = std::fs::create_dir_all(&private_backup_dir);
-    let _ = std::fs::create_dir_all(&shared_placeholder);
-    let paths = XoDataPaths::new(&private_backup_dir, &shared_placeholder)?;
+    let priv_path = std::path::Path::new(&private_backup_dir);
+    let shared_sibling = priv_path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.join("shared_exchange"))
+        .unwrap_or_else(|| std::env::temp_dir().join("kanso_shared_exchange"));
+    let _ = std::fs::create_dir_all(priv_path);
+    let _ = std::fs::create_dir_all(&shared_sibling);
+    let paths = XoDataPaths::new(priv_path, &shared_sibling)?;
     if enable {
         enable_hkcu_system_proxy(&paths, &server, &bypass_list)?;
     } else {
