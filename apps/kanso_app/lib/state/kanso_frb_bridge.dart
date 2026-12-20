@@ -114,6 +114,29 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
   }
 
   @override
+  Future<KansoNodeProbeResult> probeNode({
+    required String nodeJson,
+    required bool measureSpeed,
+    int timeoutMs = 10000,
+  }) async {
+    final res = await frbProbeNode(
+      nodeJson: nodeJson,
+      measureSpeed: measureSpeed,
+      timeoutMs: BigInt.from(timeoutMs),
+    );
+    return KansoNodeProbeResult(
+      ok: res.ok,
+      rttMs: res.rttMs?.toInt(),
+      handshakeMs: res.handshakeMs?.toInt(),
+      httpStatus: res.httpStatus,
+      downBps: res.downBps?.toInt(),
+      speedBytes: res.speedBytes.toInt(),
+      error: res.error,
+      speedError: res.speedError,
+    );
+  }
+
+  @override
   Future<({
     int httpPort,
     int socksPort,

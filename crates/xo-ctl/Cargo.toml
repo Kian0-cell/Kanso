@@ -41,6 +41,7 @@ xo-ipc.workspace = true
 xo-sub.workspace = true
 xo-router.workspace = true
 xo-dns.workspace = true
+xo-tls.workspace = true
 xo-proto.workspace = true
 xo-engine.workspace = true
 xo-module.workspace = true
@@ -49,6 +50,7 @@ serde.workspace = true
 serde_json.workspace = true
 rustc-hash.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "net", "sync", "time", "io-util", "macros"] }
+tokio-util.workspace = true
 tracing.workspace = true
 flutter_rust_bridge = { optional = true, version = "=2.13.0" }
 

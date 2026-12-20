@@ -3644,6 +3644,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "tokio-util",
  "tracing",
  "windows-sys 0.101.0",
  "xo-core",
@@ -3654,6 +3655,7 @@ dependencies = [
  "xo-proto",
  "xo-router",
  "xo-sub",
+ "xo-tls",
 ]
 
 [[package]]

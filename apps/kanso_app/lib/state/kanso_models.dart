@@ -74,6 +74,30 @@ class KansoCapability {
   final String detail;
 }
 
+/// Result of a real end-to-end node latency / download speed probe.
+@immutable
+class KansoNodeProbeResult {
+  const KansoNodeProbeResult({
+    required this.ok,
+    this.rttMs,
+    this.handshakeMs,
+    this.httpStatus,
+    this.downBps,
+    this.speedBytes = 0,
+    this.error,
+    this.speedError,
+  });
+
+  final bool ok;
+  final int? rttMs;
+  final int? handshakeMs;
+  final int? httpStatus;
+  final int? downBps;
+  final int speedBytes;
+  final String? error;
+  final String? speedError;
+}
+
 /// Proxy node summary (no raw credentials exposed in list views).
 @immutable
 class KansoProxyNode {
@@ -90,7 +114,14 @@ class KansoProxyNode {
     required this.port,
     this.nodeJson = '',
     this.rttMs,
+    this.handshakeMs,
+    this.httpStatus,
+    this.downBps,
+    this.speedBytes = 0,
     this.isError = false,
+    this.probeError,
+    this.speedError,
+    this.lastTestedAt,
     this.sparkline = const <double>[],
   });
 
@@ -106,8 +137,47 @@ class KansoProxyNode {
   final int port;
   final String nodeJson;
   final int? rttMs;
+  final int? handshakeMs;
+  final int? httpStatus;
+  final int? downBps;
+  final int speedBytes;
   final bool isError;
+  final String? probeError;
+  final String? speedError;
+  final DateTime? lastTestedAt;
   final List<double> sparkline;
+
+  KansoProxyNode copyWithProbe(KansoNodeProbeResult probe) {
+    final nextSpark = <double>[
+      ...sparkline,
+      if (probe.ok && probe.rttMs != null) probe.rttMs!.toDouble(),
+    ];
+    final trimmed =
+        nextSpark.length > 16 ? nextSpark.sublist(nextSpark.length - 16) : nextSpark;
+    return KansoProxyNode(
+      endpointHashHex: endpointHashHex,
+      displayName: displayName,
+      protocol: protocol,
+      encryption: encryption,
+      flow: flow,
+      sni: sni,
+      security: security,
+      transport: transport,
+      server: server,
+      port: port,
+      nodeJson: nodeJson,
+      rttMs: probe.rttMs,
+      handshakeMs: probe.handshakeMs,
+      httpStatus: probe.httpStatus,
+      downBps: probe.downBps ?? downBps,
+      speedBytes: probe.speedBytes > 0 ? probe.speedBytes : speedBytes,
+      isError: !probe.ok,
+      probeError: probe.error,
+      speedError: probe.speedError,
+      lastTestedAt: DateTime.now(),
+      sparkline: trimmed,
+    );
+  }
 }
 
 /// Proxy group descriptor.
@@ -431,6 +501,7 @@ class KansoAppState {
     this.activeNodeName,
     this.activeNodeRttMs,
     this.nodes = const <KansoProxyNode>[],
+    this.testingNodeHashes = const <String>{},
     this.groups = const <KansoProxyGroup>[],
     this.timelineEvents = const <KansoTimelineRow>[],
     this.overrideRules = const <KansoOverrideRuleItem>[],
@@ -506,6 +577,7 @@ class KansoAppState {
   final String? activeNodeName;
   final int? activeNodeRttMs;
   final List<KansoProxyNode> nodes;
+  final Set<String> testingNodeHashes;
   final List<KansoProxyGroup> groups;
   final List<KansoTimelineRow> timelineEvents;
   final List<KansoOverrideRuleItem> overrideRules;
@@ -566,6 +638,7 @@ class KansoAppState {
     String? activeNodeName,
     int? activeNodeRttMs,
     List<KansoProxyNode>? nodes,
+    Set<String>? testingNodeHashes,
     List<KansoProxyGroup>? groups,
     List<KansoTimelineRow>? timelineEvents,
     List<KansoOverrideRuleItem>? overrideRules,
@@ -614,6 +687,7 @@ class KansoAppState {
       activeNodeName: activeNodeName ?? this.activeNodeName,
       activeNodeRttMs: activeNodeRttMs ?? this.activeNodeRttMs,
       nodes: nodes ?? this.nodes,
+      testingNodeHashes: testingNodeHashes ?? this.testingNodeHashes,
       groups: groups ?? this.groups,
       timelineEvents: timelineEvents ?? this.timelineEvents,
       overrideRules: overrideRules ?? this.overrideRules,

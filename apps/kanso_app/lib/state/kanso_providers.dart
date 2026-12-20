@@ -49,6 +49,11 @@ abstract class KansoCoreBridge {
     List<String> warnings,
   })> importSubscriptionText(String raw);
   Future<KansoProxyNode> validateNodeJson(String nodeJson);
+  Future<KansoNodeProbeResult> probeNode({
+    required String nodeJson,
+    required bool measureSpeed,
+    int timeoutMs = 10000,
+  });
   Future<({
     int httpPort,
     int socksPort,
@@ -110,6 +115,18 @@ class KansoUnboundBridge implements KansoCoreBridge {
   @override
   Future<KansoProxyNode> validateNodeJson(String nodeJson) async {
     throw StateError('核心服务尚未连接，无法校验节点配置');
+  }
+
+  @override
+  Future<KansoNodeProbeResult> probeNode({
+    required String nodeJson,
+    required bool measureSpeed,
+    int timeoutMs = 10000,
+  }) async {
+    return const KansoNodeProbeResult(
+      ok: false,
+      error: '核心服务尚未连接，无法执行节点测速',
+    );
   }
 
   @override
@@ -792,6 +809,69 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       activeNodeName: state.activeNodeName ?? node.displayName,
     );
     _persist();
+  }
+
+  Future<KansoNodeProbeResult> probeNode(
+    KansoProxyNode node, {
+    bool measureSpeed = false,
+  }) async {
+    if (node.nodeJson.isEmpty) {
+      const fail = KansoNodeProbeResult(
+        ok: false,
+        error: '当前节点缺少完整配置数据，请重新导入',
+      );
+      _applyNodeProbe(node.endpointHashHex, fail);
+      return fail;
+    }
+
+    final hash = node.endpointHashHex;
+    state = state.copyWith(
+      testingNodeHashes: <String>{...state.testingNodeHashes, hash},
+    );
+    try {
+      final bridge = ref.read(kansoBridgeProvider);
+      final res = await bridge.probeNode(
+        nodeJson: node.nodeJson,
+        measureSpeed: measureSpeed,
+        timeoutMs: measureSpeed ? 12000 : 10000,
+      );
+      _applyNodeProbe(hash, res);
+      return res;
+    } catch (e) {
+      final fail = KansoNodeProbeResult(
+        ok: false,
+        error: e is StateError ? e.message : e.toString(),
+      );
+      _applyNodeProbe(hash, fail);
+      return fail;
+    } finally {
+      final nextSet = Set<String>.from(state.testingNodeHashes)..remove(hash);
+      state = state.copyWith(testingNodeHashes: nextSet);
+    }
+  }
+
+  void _applyNodeProbe(String hash, KansoNodeProbeResult res) {
+    final activeName = state.activeNodeName;
+    int? activeRtt = state.activeNodeRttMs;
+    final nextNodes = state.nodes.map((n) {
+      if (n.endpointHashHex != hash) return n;
+      final updated = n.copyWithProbe(res);
+      if (updated.displayName == activeName && res.ok) {
+        activeRtt = res.rttMs;
+      }
+      return updated;
+    }).toList(growable: false);
+    state = state.copyWith(
+      nodes: nextNodes,
+      activeNodeRttMs: activeRtt,
+    );
+  }
+
+  Future<void> probeAllNodes({bool measureSpeed = false}) async {
+    final snapshot = List<KansoProxyNode>.from(state.nodes);
+    for (final n in snapshot) {
+      await probeNode(n, measureSpeed: measureSpeed);
+    }
   }
 }
 

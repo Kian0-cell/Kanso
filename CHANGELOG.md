@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.5] — VLESS/Vision Fix, Proxy-Aware Probes & Real Node Speed Test
+
+### Highlights
+- **VLESS Response Deadlock Fix (`xo-proto`)**: Replaced blocking `read_vless_response_header` inside `dial_tcp()` with lazy `XoVlessStream` (coalescing VLESS request header on first write and stripping `[0x00, addons_len, addons]` on first read), resolving the deadlock against Xray-core `bufferWriter.SetFlushNext()`.
+- **`xtls-rprx-vision` Double-Framing Fix (`xo-proto`)**: Aligned Vision padding state machine with `XTLS/Xray-core` `proxy/proxy.go` (`CMD_PADDING_END` now ends outgoing padding so subsequent TLS `Finished` / HTTP writes are never double-framed), plus `classify_outgoing()` and fast `Raw` fallback for short non-UUID banners.
+- **XHTTP Mode & Header Alignment (`xo-proto`)**: Aligned `Auto` mode resolution with `splithttp/dialer.go` (TLS `auto` -> `packet-up`), added `content-type: application/grpc` on `stream-one`/`stream-up`, enforced `h2` ALPN, and added non-2xx warning logs.
+- **Real Node Latency & Download Speed Test (`xo-ctl` / `kanso_app`)**: Added zero-port, pure-Rust `probe_node` (`frb_probe_node`) performing real end-to-end TLS 1.3 `google.com/generate_204` checks plus optional `512 KiB` `speed.cloudflare.com` download sampling. Added `测延迟` button, per-node speed button, clickable sparkline/latency badge, and spring-animated `_NodeProbeSheet` on the Nodes page.
+- **Non-Silent Errors & Proxy-Aware Telemetry (`xo-engine` / `xo-ctl` / `kanso_app`)**: Recorded HTTP dial failures with real `end_reason` and `active_conns` in live telemetry; routed dashboard Exit IP and Google/GitHub service probes through `127.0.0.1:<httpPort>` when connected (with automatic refresh on connect, mode/node switch, and disconnect).
+- **Live Regression Test (`xo-ctl`)**: Added `#[ignore]` `crates/xo-ctl/tests/live_yunyoo_probe.rs` (reads local `%APPDATA%` state dynamically with zero secrets committed) for automated pre-release verification against `YunYoo-DE-Xo`.
+
 ## [0.1.4] — REALITY (X25519MLKEM768), Hysteria2 QUIC, VLESS Transports & System Proxy Fix
 
 ### Highlights

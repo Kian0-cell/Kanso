@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `node_ir_to_dto`, `parse_preset`, `parse_profile_auto`, `require_paths`, `storage_info_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `XoFrbRateTickDto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `to_frb_status`, `update_status`
 
 /// Create a shared FRB session state handle.
@@ -181,6 +181,18 @@ Future<void> frbApplySystemProxy({
 /// Validate an edited `XoProxyNodeIR` JSON string via `xo_proto::outbound::build_outbound`.
 Future<XoFrbProxyNodeDto> frbValidateNodeJson({required String nodeJson}) =>
     RustLib.instance.api.crateFrbApiFrbValidateNodeJson(nodeJson: nodeJson);
+
+/// Probe a node end-to-end (`https://www.google.com/generate_204` + optional 512 KiB download speed test)
+/// without binding local ports or disturbing the currently running proxy.
+Future<XoFrbNodeProbeDto> frbProbeNode({
+  required String nodeJson,
+  required bool measureSpeed,
+  required BigInt timeoutMs,
+}) => RustLib.instance.api.crateFrbApiFrbProbeNode(
+  nodeJson: nodeJson,
+  measureSpeed: measureSpeed,
+  timeoutMs: timeoutMs,
+);
 
 /// Start (or restart) the real embedded `XoEngine` proxy listener using the
 /// node's exact protocol, encryption, security/REALITY, and transport settings.
@@ -589,6 +601,54 @@ class XoFrbModuleAuditDto {
           rejectedDirectives == other.rejectedDirectives &&
           degradedCount == other.degradedCount &&
           permissionSummary == other.permissionSummary;
+}
+
+/// Result of a real end-to-end node latency / download speed probe.
+class XoFrbNodeProbeDto {
+  final bool ok;
+  final BigInt? rttMs;
+  final BigInt? handshakeMs;
+  final int? httpStatus;
+  final BigInt? downBps;
+  final BigInt speedBytes;
+  final String? error;
+  final String? speedError;
+
+  const XoFrbNodeProbeDto({
+    required this.ok,
+    this.rttMs,
+    this.handshakeMs,
+    this.httpStatus,
+    this.downBps,
+    required this.speedBytes,
+    this.error,
+    this.speedError,
+  });
+
+  @override
+  int get hashCode =>
+      ok.hashCode ^
+      rttMs.hashCode ^
+      handshakeMs.hashCode ^
+      httpStatus.hashCode ^
+      downBps.hashCode ^
+      speedBytes.hashCode ^
+      error.hashCode ^
+      speedError.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XoFrbNodeProbeDto &&
+          runtimeType == other.runtimeType &&
+          ok == other.ok &&
+          rttMs == other.rttMs &&
+          handshakeMs == other.handshakeMs &&
+          httpStatus == other.httpStatus &&
+          downBps == other.downBps &&
+          speedBytes == other.speedBytes &&
+          error == other.error &&
+          speedError == other.speedError;
 }
 
 /// Imported proxy group summary.

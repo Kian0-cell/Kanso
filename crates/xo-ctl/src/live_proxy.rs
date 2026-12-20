@@ -254,6 +254,318 @@ pub fn stop_live_proxy() {
     }
 }
 
+/// Result of a real end-to-end node probe (TLS 1.3 `generate_204` + optional download speed test).
+#[derive(Debug, Clone)]
+pub struct XoNodeProbeResult {
+    pub ok: bool,
+    pub rtt_ms: Option<u64>,
+    pub handshake_ms: Option<u64>,
+    pub http_status: Option<u16>,
+    pub down_bps: Option<u64>,
+    pub speed_bytes: u64,
+    pub error: Option<String>,
+    pub speed_error: Option<String>,
+}
+
+/// Probe a node end-to-end without binding local ports or disturbing the live proxy.
+///
+/// 1. Builds the real `XoOutbound` from `node_json`.
+/// 2. Dials `www.google.com:443`, completes a real TLS 1.3 handshake (`aws-lc-rs`),
+///    and sends `GET /generate_204` (catches deadlocks, framing bugs, auth & TLS failures).
+/// 3. When `measure_speed` is `true`, downloads a bounded 512 KiB payload from
+///    `speed.cloudflare.com` over a fresh tunnelled connection to measure real throughput.
+#[must_use]
+pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNodeProbeResult {
+    let outbound = match validate_node_json(node_json).and_then(|n| build_outbound(&n)) {
+        Ok(ob) => ob,
+        Err(e) => {
+            return XoNodeProbeResult {
+                ok: false,
+                rtt_ms: None,
+                handshake_ms: None,
+                http_status: None,
+                down_bps: None,
+                speed_bytes: 0,
+                error: Some(e.to_string()),
+                speed_error: None,
+            };
+        }
+    };
+
+    let rt = match tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            return XoNodeProbeResult {
+                ok: false,
+                rtt_ms: None,
+                handshake_ms: None,
+                http_status: None,
+                down_bps: None,
+                speed_bytes: 0,
+                error: Some(format!("probe runtime init failed: {e}")),
+                speed_error: None,
+            };
+        }
+    };
+
+    let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 30_000));
+    let res = rt.block_on(async move {
+        let lat = probe_https_204(&outbound, timeout).await;
+        if !lat.ok || !measure_speed {
+            return lat;
+        }
+        let speed_timeout = timeout.min(std::time::Duration::from_secs(12));
+        match probe_download_speed(&outbound, speed_timeout).await {
+            Ok((bps, bytes)) => XoNodeProbeResult {
+                down_bps: Some(bps),
+                speed_bytes: bytes,
+                ..lat
+            },
+            Err(err) => XoNodeProbeResult {
+                speed_error: Some(err),
+                ..lat
+            },
+        }
+    });
+    rt.shutdown_timeout(std::time::Duration::from_millis(300));
+    res
+}
+
+async fn probe_https_204(
+    outbound: &Arc<dyn xo_proto::XoOutbound>,
+    timeout: std::time::Duration,
+) -> XoNodeProbeResult {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::sync::CancellationToken;
+    use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
+    use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
+
+    let fut = async {
+        let t_start = std::time::Instant::now();
+        let mut dctx = XoDialContext {
+            target: XoTargetAddr::from_host_port("www.google.com", 443),
+            inbound_source: SocketAddr::from(([127, 0, 0, 1], 0)),
+            network: XoNetwork::Tcp,
+            sniffed_domain: None,
+            cancel: CancellationToken::new(),
+            timing: XoStageTiming::default(),
+        };
+        let tunnel = outbound.dial_tcp(&mut dctx).await.map_err(|e| (None, e.to_string()))?;
+        let handshake_ms = t_start.elapsed().as_millis() as u64;
+
+        let tls_opts = XoTlsConnectOptions {
+            sni: "www.google.com".to_owned(),
+            alpn: vec!["http/1.1".to_owned()],
+            profile: XoTlsProfile::chrome_latest(),
+            skip_cert_verify: false,
+            ech_config: None,
+        };
+        let mut tls = connect_tls(tunnel, &tls_opts)
+            .await
+            .map_err(|e| (Some(handshake_ms), e.to_string()))?;
+
+        tls.stream
+            .write_all(
+                b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+            )
+            .await
+            .map_err(|e| (Some(handshake_ms), format!("probe write failed: {e}")))?;
+        tls.stream
+            .flush()
+            .await
+            .map_err(|e| (Some(handshake_ms), format!("probe flush failed: {e}")))?;
+
+        let mut head = Vec::with_capacity(512);
+        let mut chunk = [0u8; 512];
+        while head.len() < 4096 {
+            let n = tls
+                .stream
+                .read(&mut chunk)
+                .await
+                .map_err(|e| (Some(handshake_ms), format!("probe read failed: {e}")))?;
+            if n == 0 {
+                break;
+            }
+            if let Some(slice) = chunk.get(..n) {
+                head.extend_from_slice(slice);
+            }
+            if head.windows(2).any(|w| w == b"\r\n") {
+                break;
+            }
+        }
+        let rtt_ms = t_start.elapsed().as_millis() as u64;
+        let _ = tls.stream.shutdown().await;
+
+        let status = parse_http_status(&head);
+        let ok = status.is_some_and(|code| (200..400).contains(&code));
+        if !ok {
+            let err_msg = match status {
+                Some(code) => format!("HTTP {code}"),
+                None => "未收到有效 HTTP 响应".to_owned(),
+            };
+            return Ok(XoNodeProbeResult {
+                ok: false,
+                rtt_ms: Some(rtt_ms),
+                handshake_ms: Some(handshake_ms),
+                http_status: status,
+                down_bps: None,
+                speed_bytes: 0,
+                error: Some(err_msg),
+                speed_error: None,
+            });
+        }
+        Ok(XoNodeProbeResult {
+            ok: true,
+            rtt_ms: Some(rtt_ms),
+            handshake_ms: Some(handshake_ms),
+            http_status: status,
+            down_bps: None,
+            speed_bytes: 0,
+            error: None,
+            speed_error: None,
+        })
+    };
+
+    match tokio::time::timeout(timeout, fut).await {
+        Ok(Ok(res)) => res,
+        Ok(Err((hs, msg))) => XoNodeProbeResult {
+            ok: false,
+            rtt_ms: None,
+            handshake_ms: hs,
+            http_status: None,
+            down_bps: None,
+            speed_bytes: 0,
+            error: Some(msg),
+            speed_error: None,
+        },
+        Err(_) => XoNodeProbeResult {
+            ok: false,
+            rtt_ms: None,
+            handshake_ms: None,
+            http_status: None,
+            down_bps: None,
+            speed_bytes: 0,
+            error: Some("测速超时".to_owned()),
+            speed_error: None,
+        },
+    }
+}
+
+async fn probe_download_speed(
+    outbound: &Arc<dyn xo_proto::XoOutbound>,
+    timeout: std::time::Duration,
+) -> Result<(u64, u64), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_util::sync::CancellationToken;
+    use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
+    use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
+
+    const TARGET_BYTES: usize = 512 * 1024;
+    const MAX_HEADER_BYTES: usize = 16 * 1024;
+
+    let fut = async {
+        let mut dctx = XoDialContext {
+            target: XoTargetAddr::from_host_port("speed.cloudflare.com", 443),
+            inbound_source: SocketAddr::from(([127, 0, 0, 1], 0)),
+            network: XoNetwork::Tcp,
+            sniffed_domain: None,
+            cancel: CancellationToken::new(),
+            timing: XoStageTiming::default(),
+        };
+        let tunnel = outbound.dial_tcp(&mut dctx).await.map_err(|e| e.to_string())?;
+        let tls_opts = XoTlsConnectOptions {
+            sni: "speed.cloudflare.com".to_owned(),
+            alpn: vec!["http/1.1".to_owned()],
+            profile: XoTlsProfile::chrome_latest(),
+            skip_cert_verify: false,
+            ech_config: None,
+        };
+        let mut tls = connect_tls(tunnel, &tls_opts).await.map_err(|e| e.to_string())?;
+        let req = format!(
+            "GET /__down?bytes={TARGET_BYTES} HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+        );
+        tls.stream
+            .write_all(req.as_bytes())
+            .await
+            .map_err(|e| format!("speed write failed: {e}"))?;
+        tls.stream
+            .flush()
+            .await
+            .map_err(|e| format!("speed flush failed: {e}"))?;
+
+        let mut hdr_buf = Vec::with_capacity(1024);
+        let mut buf = vec![0u8; 16 * 1024];
+        let mut body_bytes = 0u64;
+        let mut header_end: Option<usize> = None;
+        let mut body_start_time: Option<std::time::Instant> = None;
+
+        while body_bytes < TARGET_BYTES as u64 {
+            let n = tls
+                .stream
+                .read(&mut buf)
+                .await
+                .map_err(|e| format!("speed read failed: {e}"))?;
+            if n == 0 {
+                break;
+            }
+            let Some(chunk) = buf.get(..n) else {
+                break;
+            };
+            if header_end.is_none() {
+                hdr_buf.extend_from_slice(chunk);
+                if let Some(pos) = find_header_end(&hdr_buf) {
+                    let status = parse_http_status(&hdr_buf);
+                    if !status.is_some_and(|c| (200..300).contains(&c)) {
+                        return Err(match status {
+                            Some(c) => format!("测速端点返回 HTTP {c}"),
+                            None => "测速端点未返回有效 HTTP 头".to_owned(),
+                        });
+                    }
+                    header_end = Some(pos);
+                    body_start_time = Some(std::time::Instant::now());
+                    body_bytes = hdr_buf.len().saturating_sub(pos) as u64;
+                } else if hdr_buf.len() > MAX_HEADER_BYTES {
+                    return Err("测速响应头超出安全上限".to_owned());
+                }
+            } else {
+                body_bytes = body_bytes.saturating_add(n as u64);
+            }
+        }
+        let _ = tls.stream.shutdown().await;
+
+        if body_bytes == 0 {
+            return Err("测速下载数据为空".to_owned());
+        }
+        let elapsed_ms = body_start_time
+            .map(|t| t.elapsed().as_millis() as u64)
+            .unwrap_or(1)
+            .max(1);
+        let bps = body_bytes.saturating_mul(1000) / elapsed_ms;
+        Ok((bps, body_bytes))
+    };
+
+    match tokio::time::timeout(timeout, fut).await {
+        Ok(res) => res,
+        Err(_) => Err("下载测速超时".to_owned()),
+    }
+}
+
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .map(|p| p.saturating_add(4))
+}
+
+fn parse_http_status(buf: &[u8]) -> Option<u16> {
+    let line_end = buf.windows(2).position(|w| w == b"\r\n").unwrap_or(buf.len());
+    let first_line = std::str::from_utf8(buf.get(..line_end)?).ok()?;
+    first_line.split_whitespace().nth(1)?.parse::<u16>().ok()
+}
+
 /// Read real cumulative counters and recent X-Ray events from the live engine.
 #[must_use]
 pub fn get_live_telemetry() -> XoLiveTelemetry {

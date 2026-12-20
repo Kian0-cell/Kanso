@@ -128,6 +128,44 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
     );
   }
 
+  void _openNodeProbeSheet(
+    KansoProxyNode node, {
+    bool autoRunSpeed = false,
+    bool autoRunLatency = false,
+  }) {
+    KansoInsetSheet.show<void>(
+      context,
+      title: '节点测速 · ${node.displayName}',
+      child: _NodeProbeSheet(
+        endpointHashHex: node.endpointHashHex,
+        autoRunSpeed: autoRunSpeed,
+        autoRunLatency: autoRunLatency,
+        onEditNode: (latest) {
+          Navigator.of(context).pop();
+          _openNodeEditor(latest);
+        },
+      ),
+    );
+  }
+
+  Future<void> _testAllNodes() async {
+    final notifier = ref.read(kansoAppProvider.notifier);
+    final count = ref.read(kansoAppProvider).nodes.length;
+    if (count == 0) return;
+    await notifier.probeAllNodes(measureSpeed: false);
+    if (!mounted) return;
+    final okCount = ref
+        .read(kansoAppProvider)
+        .nodes
+        .where((n) => n.rttMs != null && !n.isError)
+        .length;
+    KansoToast.show(
+      context,
+      message: '测延迟完成：$okCount / $count 个节点可用',
+      tone: okCount > 0 ? KansoStatusKind.good : KansoStatusKind.warn,
+    );
+  }
+
   void _openNodeEditor(KansoProxyNode node) {
     KansoInsetSheet.show<void>(
       context,
@@ -135,6 +173,10 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
       child: _EditableNodeSheet(
         node: node,
         isActive: ref.read(kansoAppProvider).activeNodeName == node.displayName,
+        onTestSpeed: () {
+          Navigator.of(context).pop();
+          _openNodeProbeSheet(node, autoRunSpeed: true);
+        },
         onSetActive: () async {
           await ref.read(kansoAppProvider.notifier).selectActiveNode(node);
           if (!mounted) return;
@@ -191,6 +233,24 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                 KansoRuleChip(label: '${state.nodes.length}'),
               ],
               const Spacer(),
+              if (state.nodes.isNotEmpty) ...<Widget>[
+                OutlinedButton.icon(
+                  onPressed: state.testingNodeHashes.isNotEmpty
+                      ? null
+                      : _testAllNodes,
+                  icon: state.testingNodeHashes.isNotEmpty
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_ping_rounded, size: 17),
+                  label: Text(
+                    state.testingNodeHashes.isNotEmpty ? '测速中...' : '测延迟',
+                  ),
+                ),
+                const SizedBox(width: KansoSpacing.s8),
+              ],
               FilledButton.icon(
                 key: _topAddKey,
                 onPressed: () => _showImportMenu(_topAddKey),
@@ -279,6 +339,8 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                     final node = filtered[index];
                     final selected =
                         _selectedNode?.endpointHashHex == node.endpointHashHex;
+                    final isTesting =
+                        state.testingNodeHashes.contains(node.endpointHashHex);
                     return KansoSolidCard(
                       padding: const EdgeInsets.symmetric(
                         horizontal: KansoSpacing.s16,
@@ -316,19 +378,77 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                                       ),
                                     KansoRuleChip(label: node.security),
                                     KansoRuleChip(label: node.transport),
+                                    if (node.downBps != null)
+                                      KansoRuleChip(
+                                        label: '↓ ${formatKansoRate(node.downBps)}',
+                                        tone: KansoStatusKind.good,
+                                      ),
                                   ],
                                 ),
                               ],
                             ),
                           ),
-                          KansoSparkline(samples: node.sparkline),
-                          const SizedBox(width: KansoSpacing.s12),
-                          KansoLatencyBadge(
-                            rttMs: node.rttMs,
-                            isError: node.isError,
+                          Tooltip(
+                            message: '点击查看测速详情 / 重测延迟',
+                            child: InkWell(
+                              borderRadius:
+                                  BorderRadius.circular(KansoRadii.control),
+                              onTap: () {
+                                KansoHaptics.light();
+                                _openNodeProbeSheet(
+                                  node,
+                                  autoRunLatency:
+                                      node.rttMs == null && !node.isError,
+                                );
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 4,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: <Widget>[
+                                    KansoSparkline(samples: node.sparkline),
+                                    const SizedBox(width: KansoSpacing.s12),
+                                    if (isTesting)
+                                      const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    else
+                                      KansoLatencyBadge(
+                                        rttMs: node.rttMs,
+                                        isError: node.isError,
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          IconButton(
+                            tooltip: '实测延迟与下载速度',
+                            onPressed: isTesting
+                                ? null
+                                : () {
+                                    KansoHaptics.light();
+                                    _openNodeProbeSheet(
+                                      node,
+                                      autoRunSpeed: true,
+                                    );
+                                  },
+                            icon: Icon(
+                              Icons.speed_rounded,
+                              size: 18,
+                              color: isTesting ? t.textTertiary : t.accent,
+                            ),
                           ),
                           if (selected) ...<Widget>[
-                            const SizedBox(width: 8),
+                            const SizedBox(width: 4),
                             Icon(Icons.check_circle_rounded,
                                 size: 16, color: t.accent),
                           ],
@@ -347,12 +467,14 @@ class _EditableNodeSheet extends ConsumerStatefulWidget {
   const _EditableNodeSheet({
     required this.node,
     required this.isActive,
+    required this.onTestSpeed,
     required this.onSetActive,
     required this.onSaved,
   });
 
   final KansoProxyNode node;
   final bool isActive;
+  final VoidCallback onTestSpeed;
   final Future<void> Function() onSetActive;
   final void Function(String? err) onSaved;
 
@@ -649,6 +771,12 @@ class _EditableNodeSheetState extends ConsumerState<_EditableNodeSheet> {
                   label: '当前出口',
                   tone: KansoStatusKind.good,
                 ),
+              const SizedBox(width: KansoSpacing.s8),
+              OutlinedButton.icon(
+                onPressed: _saving ? null : widget.onTestSpeed,
+                icon: const Icon(Icons.speed_rounded, size: 16),
+                label: const Text('测速'),
+              ),
               const Spacer(),
               FilledButton(
                 onPressed: _saving ? null : () => _save(useRawJson: false),
@@ -814,6 +942,243 @@ class _ImportSubscriptionSheetState
           ],
         ),
       ],
+    );
+  }
+}
+
+class _NodeProbeSheet extends ConsumerStatefulWidget {
+  const _NodeProbeSheet({
+    required this.endpointHashHex,
+    required this.autoRunSpeed,
+    required this.autoRunLatency,
+    required this.onEditNode,
+  });
+
+  final String endpointHashHex;
+  final bool autoRunSpeed;
+  final bool autoRunLatency;
+  final void Function(KansoProxyNode node) onEditNode;
+
+  @override
+  ConsumerState<_NodeProbeSheet> createState() => _NodeProbeSheetState();
+}
+
+class _NodeProbeSheetState extends ConsumerState<_NodeProbeSheet> {
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoRunSpeed || widget.autoRunLatency) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _runProbe(measureSpeed: widget.autoRunSpeed);
+      });
+    }
+  }
+
+  KansoProxyNode? _findNode(KansoAppState state) {
+    for (final n in state.nodes) {
+      if (n.endpointHashHex == widget.endpointHashHex) return n;
+    }
+    return null;
+  }
+
+  Future<void> _runProbe({required bool measureSpeed}) async {
+    final node = _findNode(ref.read(kansoAppProvider));
+    if (node == null) return;
+    await ref
+        .read(kansoAppProvider.notifier)
+        .probeNode(node, measureSpeed: measureSpeed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final state = ref.watch(kansoAppProvider);
+    final node = _findNode(state);
+    if (node == null) {
+      return Text(
+        '节点已移除',
+        style: KansoTypography.bodySecondary(t.textSecondary),
+      );
+    }
+    final isTesting = state.testingNodeHashes.contains(node.endpointHashHex);
+    final hasResult =
+        node.lastTestedAt != null || node.rttMs != null || node.isError;
+
+    final statusLabel = isTesting
+        ? '正在测试...'
+        : (!hasResult ? '未测试' : (node.isError ? '不可用' : '可用'));
+    final statusTone = isTesting
+        ? KansoStatusKind.neutral
+        : (!hasResult
+            ? KansoStatusKind.neutral
+            : (node.isError ? KansoStatusKind.error : KansoStatusKind.good));
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            KansoRuleChip(label: statusLabel, tone: statusTone),
+            if (node.httpStatus != null) ...<Widget>[
+              const SizedBox(width: 6),
+              KansoRuleChip(label: 'HTTP ${node.httpStatus}'),
+            ],
+            const Spacer(),
+            if (isTesting)
+              const SizedBox(
+                width: 16,
+                height: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: <Widget>[
+            KansoRuleChip(label: node.protocol),
+            if (node.encryption.isNotEmpty)
+              KansoRuleChip(
+                label: node.encryption,
+                tone: KansoStatusKind.neutral,
+              ),
+            KansoRuleChip(label: node.security),
+            KansoRuleChip(label: node.transport),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s16),
+        Row(
+          children: <Widget>[
+            Expanded(
+              child: _probeMetricTile(
+                context,
+                label: '端到端延迟',
+                value: node.rttMs != null ? '${node.rttMs} ms' : '—',
+                sub: 'google.com/generate_204',
+              ),
+            ),
+            const SizedBox(width: KansoSpacing.s8),
+            Expanded(
+              child: _probeMetricTile(
+                context,
+                label: '握手耗时',
+                value: node.handshakeMs != null ? '${node.handshakeMs} ms' : '—',
+                sub: '协议 / 加密 / 传输',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s8),
+        _probeMetricTile(
+          context,
+          label: '下载速率',
+          value: node.downBps != null ? formatKansoRate(node.downBps) : '—',
+          sub: node.speedBytes > 0
+              ? '实测采样 ${formatKansoBytes(node.speedBytes)}（speed.cloudflare.com）'
+              : '点击「下载测速」发起真实 512 KiB 采样',
+        ),
+        if (node.sparkline.isNotEmpty) ...<Widget>[
+          const SizedBox(height: KansoSpacing.s12),
+          Container(
+            padding: const EdgeInsets.all(KansoSpacing.s12),
+            decoration: BoxDecoration(
+              color: t.surfaceSubtle,
+              borderRadius: BorderRadius.circular(KansoRadii.control),
+            ),
+            child: Row(
+              children: <Widget>[
+                Text(
+                  '历史延迟 (${node.sparkline.length})',
+                  style: KansoTypography.bodySecondary(t.textSecondary)
+                      .copyWith(fontSize: 12),
+                ),
+                const Spacer(),
+                KansoSparkline(samples: node.sparkline),
+              ],
+            ),
+          ),
+        ],
+        if (node.probeError != null && node.probeError!.isNotEmpty) ...<Widget>[
+          const SizedBox(height: KansoSpacing.s12),
+          KansoInlineBanner(
+            message: node.probeError!,
+            tone: KansoStatusKind.error,
+          ),
+        ],
+        if (node.speedError != null && node.speedError!.isNotEmpty) ...<Widget>[
+          const SizedBox(height: KansoSpacing.s8),
+          KansoInlineBanner(
+            message: '下载测速：${node.speedError!}',
+            tone: KansoStatusKind.warn,
+          ),
+        ],
+        const SizedBox(height: KansoSpacing.s16),
+        Row(
+          children: <Widget>[
+            OutlinedButton.icon(
+              onPressed: isTesting ? null : () => widget.onEditNode(node),
+              icon: const Icon(Icons.edit_outlined, size: 16),
+              label: const Text('编辑'),
+            ),
+            const Spacer(),
+            OutlinedButton.icon(
+              onPressed: isTesting ? null : () => _runProbe(measureSpeed: false),
+              icon: const Icon(Icons.network_ping_rounded, size: 16),
+              label: const Text('测延迟'),
+            ),
+            const SizedBox(width: KansoSpacing.s8),
+            FilledButton.icon(
+              onPressed: isTesting ? null : () => _runProbe(measureSpeed: true),
+              icon: const Icon(Icons.speed_rounded, size: 16),
+              label: const Text('下载测速'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _probeMetricTile(
+    BuildContext context, {
+    required String label,
+    required String value,
+    required String sub,
+  }) {
+    final t = context.kanso;
+    return Container(
+      padding: const EdgeInsets.all(KansoSpacing.s12),
+      decoration: BoxDecoration(
+        color: t.surfaceSubtle,
+        borderRadius: BorderRadius.circular(KansoRadii.control),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Text(
+            label,
+            style: KansoTypography.bodySecondary(t.textSecondary)
+                .copyWith(fontSize: 12),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            value,
+            style: KansoTypography.titleSection(t.textPrimary).copyWith(
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            sub,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: KansoTypography.bodySecondary(t.textTertiary)
+                .copyWith(fontSize: 11),
+          ),
+        ],
+      ),
     );
   }
 }

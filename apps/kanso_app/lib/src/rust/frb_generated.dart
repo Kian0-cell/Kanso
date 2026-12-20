@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1436514469;
+  int get rustContentHash => -1991608611;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -153,6 +153,12 @@ abstract class RustLibApi extends BaseApi {
     required XoFrbSessionState session,
     required String privateDbDir,
     required String sharedExchangeDir,
+  });
+
+  Future<XoFrbNodeProbeDto> crateFrbApiFrbProbeNode({
+    required String nodeJson,
+    required bool measureSpeed,
+    required BigInt timeoutMs,
   });
 
   Future<(BigInt, BigInt)> crateFrbApiFrbPruneStats({
@@ -848,6 +854,42 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   );
 
   @override
+  Future<XoFrbNodeProbeDto> crateFrbApiFrbProbeNode({
+    required String nodeJson,
+    required bool measureSpeed,
+    required BigInt timeoutMs,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(nodeJson, serializer);
+          sse_encode_bool(measureSpeed, serializer);
+          sse_encode_u_64(timeoutMs, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 19,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_xo_frb_node_probe_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateFrbApiFrbProbeNodeConstMeta,
+        argValues: [nodeJson, measureSpeed, timeoutMs],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbProbeNodeConstMeta => const TaskConstMeta(
+    debugName: "frb_probe_node",
+    argNames: ["nodeJson", "measureSpeed", "timeoutMs"],
+  );
+
+  @override
   Future<(BigInt, BigInt)> crateFrbApiFrbPruneStats({
     required XoFrbSessionState session,
     required PlatformInt64 nowHourBucket,
@@ -868,7 +910,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 20,
             port: port_,
           );
         },
@@ -902,7 +944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(endpointHashHex, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_xo_frb_latency_sample_dto,
@@ -944,7 +986,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 22,
             port: port_,
           );
         },
@@ -979,7 +1021,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1019,7 +1061,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 24,
             port: port_,
           );
         },
@@ -1054,7 +1096,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 25)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1085,7 +1127,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 25,
+            funcId: 26,
             port: port_,
           );
         },
@@ -1123,7 +1165,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 26,
+            funcId: 27,
             port: port_,
           );
         },
@@ -1152,7 +1194,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 27,
+            funcId: 28,
             port: port_,
           );
         },
@@ -1182,7 +1224,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 28,
+            funcId: 29,
             port: port_,
           );
         },
@@ -1274,6 +1316,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   bool dco_decode_bool(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as bool;
+  }
+
+  @protected
+  int dco_decode_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
@@ -1377,6 +1425,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   String? dco_decode_opt_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_String(raw);
+  }
+
+  @protected
+  int? dco_decode_opt_box_autoadd_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_u_16(raw);
   }
 
   @protected
@@ -1588,6 +1642,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rejectedDirectives: dco_decode_list_String(arr[7]),
       degradedCount: dco_decode_usize(arr[8]),
       permissionSummary: dco_decode_list_String(arr[9]),
+    );
+  }
+
+  @protected
+  XoFrbNodeProbeDto dco_decode_xo_frb_node_probe_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return XoFrbNodeProbeDto(
+      ok: dco_decode_bool(arr[0]),
+      rttMs: dco_decode_opt_box_autoadd_u_64(arr[1]),
+      handshakeMs: dco_decode_opt_box_autoadd_u_64(arr[2]),
+      httpStatus: dco_decode_opt_box_autoadd_u_16(arr[3]),
+      downBps: dco_decode_opt_box_autoadd_u_64(arr[4]),
+      speedBytes: dco_decode_u_64(arr[5]),
+      error: dco_decode_opt_String(arr[6]),
+      speedError: dco_decode_opt_String(arr[7]),
     );
   }
 
@@ -1886,6 +1958,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  int sse_decode_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_u_16(deserializer));
+  }
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
@@ -2029,6 +2107,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
     if (sse_decode_bool(deserializer)) {
       return (sse_decode_String(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
+  int? sse_decode_opt_box_autoadd_u_16(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_u_16(deserializer));
     } else {
       return null;
     }
@@ -2287,6 +2376,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       rejectedDirectives: var_rejectedDirectives,
       degradedCount: var_degradedCount,
       permissionSummary: var_permissionSummary,
+    );
+  }
+
+  @protected
+  XoFrbNodeProbeDto sse_decode_xo_frb_node_probe_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_ok = sse_decode_bool(deserializer);
+    var var_rttMs = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_handshakeMs = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_httpStatus = sse_decode_opt_box_autoadd_u_16(deserializer);
+    var var_downBps = sse_decode_opt_box_autoadd_u_64(deserializer);
+    var var_speedBytes = sse_decode_u_64(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    var var_speedError = sse_decode_opt_String(deserializer);
+    return XoFrbNodeProbeDto(
+      ok: var_ok,
+      rttMs: var_rttMs,
+      handshakeMs: var_handshakeMs,
+      httpStatus: var_httpStatus,
+      downBps: var_downBps,
+      speedBytes: var_speedBytes,
+      error: var_error,
+      speedError: var_speedError,
     );
   }
 
@@ -2676,6 +2790,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_u_16(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
@@ -2809,6 +2929,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_bool(self != null, serializer);
     if (self != null) {
       sse_encode_String(self, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_opt_box_autoadd_u_16(int? self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_u_16(self, serializer);
     }
   }
 
@@ -3009,6 +3139,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_list_String(self.rejectedDirectives, serializer);
     sse_encode_usize(self.degradedCount, serializer);
     sse_encode_list_String(self.permissionSummary, serializer);
+  }
+
+  @protected
+  void sse_encode_xo_frb_node_probe_dto(
+    XoFrbNodeProbeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.ok, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.rttMs, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.handshakeMs, serializer);
+    sse_encode_opt_box_autoadd_u_16(self.httpStatus, serializer);
+    sse_encode_opt_box_autoadd_u_64(self.downBps, serializer);
+    sse_encode_u_64(self.speedBytes, serializer);
+    sse_encode_opt_String(self.error, serializer);
+    sse_encode_opt_String(self.speedError, serializer);
   }
 
   @protected

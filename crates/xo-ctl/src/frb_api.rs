@@ -203,6 +203,20 @@ pub struct XoFrbProxyTelemetryDto {
     pub recent_events: Vec<XoFrbLiveEventDto>,
 }
 
+/// Result of a real end-to-end node latency / download speed probe.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbNodeProbeDto {
+    pub ok: bool,
+    pub rtt_ms: Option<u64>,
+    pub handshake_ms: Option<u64>,
+    pub http_status: Option<u16>,
+    pub down_bps: Option<u64>,
+    pub speed_bytes: u64,
+    pub error: Option<String>,
+    pub speed_error: Option<String>,
+}
+
 /// Imported proxy group summary.
 #[cfg(feature = "frb")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -928,6 +942,28 @@ pub fn frb_apply_system_proxy(
 pub fn frb_validate_node_json(node_json: String) -> Result<XoFrbProxyNodeDto, XoFrbErrorDto> {
     let node = crate::live_proxy::validate_node_json(&node_json)?;
     Ok(node_ir_to_dto(&node))
+}
+
+/// Probe a node end-to-end (`https://www.google.com/generate_204` + optional 512 KiB download speed test)
+/// without binding local ports or disturbing the currently running proxy.
+#[cfg(feature = "frb")]
+#[must_use]
+pub fn frb_probe_node(
+    node_json: String,
+    measure_speed: bool,
+    timeout_ms: u64,
+) -> XoFrbNodeProbeDto {
+    let res = crate::live_proxy::probe_node(&node_json, measure_speed, timeout_ms);
+    XoFrbNodeProbeDto {
+        ok: res.ok,
+        rtt_ms: res.rtt_ms,
+        handshake_ms: res.handshake_ms,
+        http_status: res.http_status,
+        down_bps: res.down_bps,
+        speed_bytes: res.speed_bytes,
+        error: res.error,
+        speed_error: res.speed_error,
+    }
 }
 
 /// Start (or restart) the real embedded `XoEngine` proxy listener using the
