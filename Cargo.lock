@@ -3639,6 +3639,7 @@ version = "0.1.0"
 dependencies = [
  "flutter_rust_bridge",
  "rusqlite",
+ "rustc-hash",
  "serde",
  "serde_json",
  "tempfile",
@@ -3646,8 +3647,11 @@ dependencies = [
  "tracing",
  "windows-sys 0.101.0",
  "xo-core",
+ "xo-dns",
+ "xo-engine",
  "xo-ipc",
  "xo-module",
+ "xo-proto",
  "xo-router",
  "xo-sub",
 ]
