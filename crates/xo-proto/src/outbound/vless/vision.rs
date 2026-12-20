@@ -94,7 +94,10 @@ pub fn is_tls13_app_data(chunk: &[u8]) -> bool {
 pub struct XoVisionCodec {
     uuid: [u8; 16],
     sent_uuid: bool,
+    padding_active: bool,
     direct_mode: bool,
+    is_tls: bool,
+    packets_to_filter: u8,
     cfg: XoVisionPaddingConfig,
 }
 
@@ -105,9 +108,19 @@ impl XoVisionCodec {
         Self {
             uuid,
             sent_uuid: false,
+            padding_active: true,
             direct_mode: false,
+            is_tls: false,
+            packets_to_filter: 8,
             cfg,
         }
+    }
+
+    /// Returns `true` while outgoing writes must still be wrapped in Vision padding frames.
+    /// Flips to `false` once `CMD_PADDING_END` or `CMD_PADDING_DIRECT` is emitted.
+    #[must_use]
+    pub const fn is_padding_active(&self) -> bool {
+        self.padding_active && !self.direct_mode
     }
 
     /// Returns `true` once `CMD_PADDING_DIRECT` has transitioned to passthrough.
@@ -116,17 +129,63 @@ impl XoVisionCodec {
         self.direct_mode
     }
 
-    /// Encode one outgoing Vision block (injecting UUID on first frame, switching to direct when told).
+    /// Choose the next Vision command (`CONTINUE` / `END`) and `long_padding` flag
+    /// for an outgoing chunk, aligned with `XTLS/Xray-core` `proxy/proxy.go`.
+    #[must_use]
+    pub fn classify_outgoing(&mut self, content: &[u8]) -> (u8, bool) {
+        if self.packets_to_filter > 0 {
+            self.packets_to_filter = self.packets_to_filter.saturating_sub(1);
+            if content.len() >= 6
+                && content.first() == Some(&0x16)
+                && content.get(1) == Some(&0x03)
+                && content.get(5) == Some(&0x01)
+            {
+                self.is_tls = true;
+            }
+        }
+
+        if !self.is_tls {
+            return (CMD_PADDING_END, false);
+        }
+
+        // TLS 1.3 Application Data record (`0x17 0x03 0x03`) ends Vision padding cleanly.
+        if is_tls13_app_data(content) {
+            return (CMD_PADDING_END, true);
+        }
+
+        // Coalesced TLS 1.3 ChangeCipherSpec (6B) + Application Data (`0x17 0x03 0x03`).
+        if content.len() >= 9
+            && content.get(..6) == Some(&[0x14, 0x03, 0x03, 0x00, 0x01, 0x01])
+            && content.get(6..9) == Some(&[0x17, 0x03, 0x03])
+        {
+            return (CMD_PADDING_END, true);
+        }
+
+        if self.packets_to_filter == 0 {
+            return (CMD_PADDING_END, true);
+        }
+
+        (CMD_PADDING_CONTINUE, true)
+    }
+
+    /// Encode one outgoing Vision block (injecting UUID on first frame, ending padding
+    /// on `CMD_PADDING_END` or switching to direct mode on `CMD_PADDING_DIRECT`).
     pub fn encode_block(&mut self, content: &[u8], command: u8) -> Result<Vec<u8>, XoError> {
-        if self.direct_mode {
+        self.encode_block_with_hint(content, command, command == CMD_PADDING_CONTINUE)
+    }
+
+    /// Encode one outgoing Vision block with an explicit `long_padding` hint.
+    pub fn encode_block_with_hint(
+        &mut self,
+        content: &[u8],
+        command: u8,
+        long_padding: bool,
+    ) -> Result<Vec<u8>, XoError> {
+        if !self.padding_active || self.direct_mode {
             return Ok(content.to_vec());
         }
         let content_len = content.len().min(u16::MAX as usize);
-        let pad_len = compute_padding_len(
-            content_len,
-            command == CMD_PADDING_CONTINUE,
-            &self.cfg,
-        )?;
+        let pad_len = compute_padding_len(content_len, long_padding, &self.cfg)?;
         let prefix_len = if self.sent_uuid { 0 } else { 16 };
         let mut out = Vec::with_capacity(prefix_len + 5 + content_len + pad_len);
         if !self.sent_uuid {
@@ -145,7 +204,10 @@ impl XoVisionCodec {
                 .map_err(|e| XoError::TransportError(format!("vision pad fill: {e}")))?;
             out.extend_from_slice(&padding);
         }
-        if command == CMD_PADDING_DIRECT {
+        if command == CMD_PADDING_END {
+            self.padding_active = false;
+        } else if command == CMD_PADDING_DIRECT {
+            self.padding_active = false;
             self.direct_mode = true;
         }
         Ok(out)
@@ -231,5 +293,51 @@ mod tests {
 
         // Once direct, bytes pass through raw without framing overhead
         assert_eq!(codec.encode_block(b"raw!", CMD_PADDING_DIRECT).unwrap(), b"raw!");
+    }
+
+    #[test]
+    fn vision_tls_and_non_tls_end_padding_without_double_framing() {
+        let uuid = [0x22u8; 16];
+        // TLS flow: ClientHello -> CONTINUE, CCS+AppData -> END, subsequent write -> raw
+        let mut tls_codec = XoVisionCodec::new(uuid, XoVisionPaddingConfig::default());
+        let ch = [0x16, 0x03, 0x01, 0x00, 0x05, 0x01, 0x00, 0x00, 0x01, 0x00];
+        let (cmd1, long1) = tls_codec.classify_outgoing(&ch);
+        assert_eq!(cmd1, CMD_PADDING_CONTINUE);
+        assert!(long1);
+        assert!(tls_codec.is_padding_active());
+        let f1 = tls_codec.encode_block_with_hint(&ch, cmd1, long1).unwrap();
+        let (dcmd1, dc1, _) = XoVisionCodec::decode_block(&f1, Some(&uuid)).unwrap().unwrap();
+        assert_eq!(dcmd1, CMD_PADDING_CONTINUE);
+        assert_eq!(dc1, ch);
+        assert!(tls_codec.is_padding_active());
+
+        let ccs_app = [0x14, 0x03, 0x03, 0x00, 0x01, 0x01, 0x17, 0x03, 0x03, 0x00, 0x02, 0xaa, 0xbb];
+        let (cmd2, long2) = tls_codec.classify_outgoing(&ccs_app);
+        assert_eq!(cmd2, CMD_PADDING_END);
+        assert!(long2);
+        let f2 = tls_codec.encode_block_with_hint(&ccs_app, cmd2, long2).unwrap();
+        let (dcmd2, dc2, _) = XoVisionCodec::decode_block(&f2, None).unwrap().unwrap();
+        assert_eq!(dcmd2, CMD_PADDING_END);
+        assert_eq!(dc2, ccs_app);
+        assert!(!tls_codec.is_padding_active());
+
+        // Subsequent TLS app data passes through completely unframed
+        let raw_next = b"\x17\x03\x03\x00\x03xyz";
+        assert_eq!(
+            tls_codec.encode_block_with_hint(raw_next, CMD_PADDING_END, false).unwrap(),
+            raw_next
+        );
+
+        // Non-TLS flow: first HTTP write -> END, second write -> raw
+        let mut http_codec = XoVisionCodec::new(uuid, XoVisionPaddingConfig::default());
+        let req1 = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        let (hcmd1, hlong1) = http_codec.classify_outgoing(req1);
+        assert_eq!(hcmd1, CMD_PADDING_END);
+        assert!(!hlong1);
+        let hf1 = http_codec.encode_block_with_hint(req1, hcmd1, hlong1).unwrap();
+        let (hd1, hc1, _) = XoVisionCodec::decode_block(&hf1, Some(&uuid)).unwrap().unwrap();
+        assert_eq!(hd1, CMD_PADDING_END);
+        assert_eq!(hc1, req1);
+        assert!(!http_codec.is_padding_active());
     }
 }

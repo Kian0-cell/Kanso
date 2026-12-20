@@ -78,7 +78,8 @@ class KansoIpService {
   }
 
   static Future<KansoIpSnapshot> fetch({
-    Duration timeout = const Duration(seconds: 5),
+    int? proxyPort,
+    Duration timeout = const Duration(seconds: 6),
   }) async {
     final localIp = await _fetchLocalIpv4();
     if (kIsWeb) {
@@ -92,6 +93,9 @@ class KansoIpService {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = timeout;
+      if (proxyPort != null && proxyPort > 0) {
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+      }
       final req = await client
           .getUrl(Uri.parse('https://ipwho.is/'))
           .timeout(timeout);

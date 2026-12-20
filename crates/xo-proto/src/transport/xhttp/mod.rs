@@ -17,12 +17,15 @@ pub use client::{XoXHttpConfig, dial_xhttp_over_io, dial_xhttp_stream};
 
 use xo_core::XoXHttpMode;
 
-/// Resolve `XoXHttpMode::Auto` according to Xray-core selection rules.
+/// Resolve `XoXHttpMode::Auto` according to Xray-core `splithttp/dialer.go:339-346`:
+/// - REALITY without `download_settings` -> `stream-one`
+/// - REALITY with `download_settings` -> `stream-up`
+/// - TLS / other -> `packet-up` (works reliably behind CDNs and buffering reverse proxies)
 #[must_use]
 pub const fn resolve_xhttp_mode(
     configured: XoXHttpMode,
     is_reality: bool,
-    is_tls_h2: bool,
+    _is_tls_h2: bool,
     has_download_settings: bool,
 ) -> XoXHttpMode {
     match configured {
@@ -33,8 +36,6 @@ pub const fn resolve_xhttp_mode(
                 } else {
                     XoXHttpMode::StreamOne
                 }
-            } else if is_tls_h2 {
-                XoXHttpMode::StreamUp
             } else {
                 XoXHttpMode::PacketUp
             }
@@ -65,7 +66,7 @@ mod tests {
     fn auto_mode_follows_xray_rules() {
         assert_eq!(resolve_xhttp_mode(XoXHttpMode::Auto, true, false, false), XoXHttpMode::StreamOne);
         assert_eq!(resolve_xhttp_mode(XoXHttpMode::Auto, true, false, true), XoXHttpMode::StreamUp);
-        assert_eq!(resolve_xhttp_mode(XoXHttpMode::Auto, false, true, false), XoXHttpMode::StreamUp);
+        assert_eq!(resolve_xhttp_mode(XoXHttpMode::Auto, false, true, false), XoXHttpMode::PacketUp);
         assert_eq!(resolve_xhttp_mode(XoXHttpMode::Auto, false, false, false), XoXHttpMode::PacketUp);
     }
 }

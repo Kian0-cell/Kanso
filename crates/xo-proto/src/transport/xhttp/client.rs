@@ -69,6 +69,13 @@ pub async fn dial_xhttp_stream(
         .alpn
         .as_deref()
         .is_some_and(|a| a.eq_ignore_ascii_case("h2"));
+    if let Some(ref proto) = secured.alpn
+        && !proto.eq_ignore_ascii_case("h2")
+    {
+        return Err(XoError::TransportError(format!(
+            "XHTTP requires HTTP/2 (ALPN 'h2'), server negotiated '{proto}'"
+        )));
+    }
     let has_dl = cfg
         .extra
         .as_ref()
@@ -120,7 +127,7 @@ pub async fn dial_xhttp_over_io(
                 .await
                 .map_err(|e| XoError::TransportError(format!("XHTTP h2 ready: {e}")))?;
             let path = stream_one_path(&cfg.path);
-            let req = build_xhttp_req(
+            let mut req = build_xhttp_req(
                 Method::POST,
                 authority,
                 &path,
@@ -128,6 +135,10 @@ pub async fn dial_xhttp_over_io(
                 min_pad,
                 max_pad,
             )?;
+            if !req.headers().contains_key("content-type") {
+                req.headers_mut()
+                    .insert("content-type", HeaderValue::from_static("application/grpc"));
+            }
             let (resp_fut, send_stream) = sender
                 .send_request(req, false)
                 .map_err(|e| XoError::TransportError(format!("XHTTP stream-one send: {e}")))?;
@@ -160,7 +171,7 @@ pub async fn dial_xhttp_over_io(
                 .await
                 .map_err(|e| XoError::TransportError(format!("XHTTP h2 POST ready: {e}")))?;
             let post_path = stream_up_post_path(&cfg.path, &uuid);
-            let post_req = build_xhttp_req(
+            let mut post_req = build_xhttp_req(
                 Method::POST,
                 authority,
                 &post_path,
@@ -168,9 +179,38 @@ pub async fn dial_xhttp_over_io(
                 min_pad,
                 max_pad,
             )?;
-            let (_post_resp, send_stream) = post_sender
+            if !post_req.headers().contains_key("content-type") {
+                post_req
+                    .headers_mut()
+                    .insert("content-type", HeaderValue::from_static("application/grpc"));
+            }
+            let (post_resp, send_stream) = post_sender
                 .send_request(post_req, false)
                 .map_err(|e| XoError::TransportError(format!("XHTTP stream-up POST: {e}")))?;
+            tokio::spawn(async move {
+                match post_resp.await {
+                    Ok(resp) => {
+                        if !resp.status().is_success() {
+                            tracing::warn!(
+                                target: "xo::proto",
+                                status = %resp.status(),
+                                "XHTTP stream-up POST returned non-2xx status"
+                            );
+                        }
+                        let mut body = resp.into_body();
+                        while let Some(Ok(data)) = body.data().await {
+                            let _ = body.flow_control().release_capacity(data.len());
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!(
+                            target: "xo::proto",
+                            error = %err,
+                            "XHTTP stream-up POST response closed"
+                        );
+                    }
+                }
+            });
 
             spawn_stream_upload(bridge_rx, send_stream);
             spawn_response_download(get_resp, bridge_tx);
@@ -391,14 +431,26 @@ fn spawn_packet_up_upload<R>(
             let Ok((resp_fut, mut post_body)) = sender.send_request(req, false) else {
                 break;
             };
-            if post_body
-                .send_data(Bytes::copy_from_slice(slice), true)
-                .is_err()
-            {
+            if let Err(err) = post_body.send_data(Bytes::copy_from_slice(slice), true) {
+                tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST body failed");
                 break;
             }
-            if resp_fut.await.is_err() {
-                break;
+            match resp_fut.await {
+                Ok(resp) => {
+                    if !resp.status().is_success() {
+                        tracing::warn!(
+                            target: "xo::proto",
+                            seq,
+                            status = %resp.status(),
+                            "XHTTP packet-up POST returned non-2xx status"
+                        );
+                        break;
+                    }
+                }
+                Err(err) => {
+                    tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST response failed");
+                    break;
+                }
             }
             seq = seq.saturating_add(1);
         }

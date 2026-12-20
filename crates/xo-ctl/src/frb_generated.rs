@@ -1689,6 +1689,7 @@ impl SseDecode for crate::frb_api::XoFrbLiveEventDto {
         let mut var_bytesUp = <u64>::sse_decode(deserializer);
         let mut var_bytesDown = <u64>::sse_decode(deserializer);
         let mut var_tHandshakeUs = <u64>::sse_decode(deserializer);
+        let mut var_endReason = <String>::sse_decode(deserializer);
         return crate::frb_api::XoFrbLiveEventDto {
             event_id: var_eventId,
             inbound_proto: var_inboundProto,
@@ -1698,6 +1699,7 @@ impl SseDecode for crate::frb_api::XoFrbLiveEventDto {
             bytes_up: var_bytesUp,
             bytes_down: var_bytesDown,
             t_handshake_us: var_tHandshakeUs,
+            end_reason: var_endReason,
         };
     }
 }
@@ -1806,6 +1808,7 @@ impl SseDecode for crate::frb_api::XoFrbProxyTelemetryDto {
         let mut var_bytesUp = <u64>::sse_decode(deserializer);
         let mut var_bytesDown = <u64>::sse_decode(deserializer);
         let mut var_totalConns = <u64>::sse_decode(deserializer);
+        let mut var_activeConns = <u64>::sse_decode(deserializer);
         let mut var_recentEvents =
             <Vec<crate::frb_api::XoFrbLiveEventDto>>::sse_decode(deserializer);
         return crate::frb_api::XoFrbProxyTelemetryDto {
@@ -1816,6 +1819,7 @@ impl SseDecode for crate::frb_api::XoFrbProxyTelemetryDto {
             bytes_up: var_bytesUp,
             bytes_down: var_bytesDown,
             total_conns: var_totalConns,
+            active_conns: var_activeConns,
             recent_events: var_recentEvents,
         };
     }
@@ -2343,6 +2347,7 @@ impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbLiveEventDto {
             self.bytes_up.into_into_dart().into_dart(),
             self.bytes_down.into_into_dart().into_dart(),
             self.t_handshake_us.into_into_dart().into_dart(),
+            self.end_reason.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2476,6 +2481,7 @@ impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbProxyTelemetryDto {
             self.bytes_up.into_into_dart().into_dart(),
             self.bytes_down.into_into_dart().into_dart(),
             self.total_conns.into_into_dart().into_dart(),
+            self.active_conns.into_into_dart().into_dart(),
             self.recent_events.into_into_dart().into_dart(),
         ]
         .into_dart()
@@ -3033,6 +3039,7 @@ impl SseEncode for crate::frb_api::XoFrbLiveEventDto {
         <u64>::sse_encode(self.bytes_up, serializer);
         <u64>::sse_encode(self.bytes_down, serializer);
         <u64>::sse_encode(self.t_handshake_us, serializer);
+        <String>::sse_encode(self.end_reason, serializer);
     }
 }
 
@@ -3101,6 +3108,7 @@ impl SseEncode for crate::frb_api::XoFrbProxyTelemetryDto {
         <u64>::sse_encode(self.bytes_up, serializer);
         <u64>::sse_encode(self.bytes_down, serializer);
         <u64>::sse_encode(self.total_conns, serializer);
+        <u64>::sse_encode(self.active_conns, serializer);
         <Vec<crate::frb_api::XoFrbLiveEventDto>>::sse_encode(self.recent_events, serializer);
     }
 }

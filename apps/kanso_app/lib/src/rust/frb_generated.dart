@@ -1556,8 +1556,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   XoFrbLiveEventDto dco_decode_xo_frb_live_event_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return XoFrbLiveEventDto(
       eventId: dco_decode_u_64(arr[0]),
       inboundProto: dco_decode_String(arr[1]),
@@ -1567,6 +1567,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bytesUp: dco_decode_u_64(arr[5]),
       bytesDown: dco_decode_u_64(arr[6]),
       tHandshakeUs: dco_decode_u_64(arr[7]),
+      endReason: dco_decode_String(arr[8]),
     );
   }
 
@@ -1645,8 +1646,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   XoFrbProxyTelemetryDto dco_decode_xo_frb_proxy_telemetry_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 8)
-      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return XoFrbProxyTelemetryDto(
       running: dco_decode_bool(arr[0]),
       httpPort: dco_decode_u_16(arr[1]),
@@ -1655,7 +1656,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bytesUp: dco_decode_u_64(arr[4]),
       bytesDown: dco_decode_u_64(arr[5]),
       totalConns: dco_decode_u_64(arr[6]),
-      recentEvents: dco_decode_list_xo_frb_live_event_dto(arr[7]),
+      activeConns: dco_decode_u_64(arr[7]),
+      recentEvents: dco_decode_list_xo_frb_live_event_dto(arr[8]),
     );
   }
 
@@ -2245,6 +2247,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bytesUp = sse_decode_u_64(deserializer);
     var var_bytesDown = sse_decode_u_64(deserializer);
     var var_tHandshakeUs = sse_decode_u_64(deserializer);
+    var var_endReason = sse_decode_String(deserializer);
     return XoFrbLiveEventDto(
       eventId: var_eventId,
       inboundProto: var_inboundProto,
@@ -2254,6 +2257,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bytesUp: var_bytesUp,
       bytesDown: var_bytesDown,
       tHandshakeUs: var_tHandshakeUs,
+      endReason: var_endReason,
     );
   }
 
@@ -2367,6 +2371,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_bytesUp = sse_decode_u_64(deserializer);
     var var_bytesDown = sse_decode_u_64(deserializer);
     var var_totalConns = sse_decode_u_64(deserializer);
+    var var_activeConns = sse_decode_u_64(deserializer);
     var var_recentEvents = sse_decode_list_xo_frb_live_event_dto(deserializer);
     return XoFrbProxyTelemetryDto(
       running: var_running,
@@ -2376,6 +2381,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       bytesUp: var_bytesUp,
       bytesDown: var_bytesDown,
       totalConns: var_totalConns,
+      activeConns: var_activeConns,
       recentEvents: var_recentEvents,
     );
   }
@@ -2984,6 +2990,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.bytesUp, serializer);
     sse_encode_u_64(self.bytesDown, serializer);
     sse_encode_u_64(self.tHandshakeUs, serializer);
+    sse_encode_String(self.endReason, serializer);
   }
 
   @protected
@@ -3062,6 +3069,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.bytesUp, serializer);
     sse_encode_u_64(self.bytesDown, serializer);
     sse_encode_u_64(self.totalConns, serializer);
+    sse_encode_u_64(self.activeConns, serializer);
     sse_encode_list_xo_frb_live_event_dto(self.recentEvents, serializer);
   }
 

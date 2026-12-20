@@ -185,6 +185,7 @@ pub struct XoFrbLiveEventDto {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub t_handshake_us: u64,
+    pub end_reason: String,
 }
 
 /// Real live telemetry counters read from the running `XoEngine`.
@@ -198,6 +199,7 @@ pub struct XoFrbProxyTelemetryDto {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub total_conns: u64,
+    pub active_conns: u64,
     pub recent_events: Vec<XoFrbLiveEventDto>,
 }
 
@@ -976,6 +978,7 @@ pub fn frb_get_proxy_telemetry() -> XoFrbProxyTelemetryDto {
         bytes_up: t.bytes_up,
         bytes_down: t.bytes_down,
         total_conns: t.total_conns,
+        active_conns: t.active_conns,
         recent_events: t
             .recent_events
             .into_iter()
@@ -988,6 +991,7 @@ pub fn frb_get_proxy_telemetry() -> XoFrbProxyTelemetryDto {
                 bytes_up: ev.bytes_up,
                 bytes_down: ev.bytes_down,
                 t_handshake_us: ev.t_handshake_us,
+                end_reason: ev.end_reason,
             })
             .collect(),
     }

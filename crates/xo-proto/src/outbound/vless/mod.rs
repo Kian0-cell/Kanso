@@ -6,9 +6,12 @@ pub mod encryption;
 pub mod vision;
 pub mod xudp;
 
+use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, ReadBuf};
 use xo_core::XoError;
 
 use crate::addr::{XoEndpoint, XoTargetAddr};
@@ -261,6 +264,22 @@ impl XoVlessOutbound {
     }
 }
 
+fn is_vision_flow(flow: Option<&str>) -> bool {
+    flow.map(|s| s.trim().to_ascii_lowercase())
+        .is_some_and(|s| s == "xtls-rprx-vision" || s == "xtls-rprx-vision-udp443")
+}
+
+fn wire_flow_addon(flow: Option<&str>) -> Option<&str> {
+    let f = flow?.trim();
+    if f.eq_ignore_ascii_case("xtls-rprx-vision-udp443") {
+        Some("xtls-rprx-vision")
+    } else if f.is_empty() {
+        None
+    } else {
+        Some(f)
+    }
+}
+
 impl XoOutbound for XoVlessOutbound {
     fn label(&self) -> &str {
         &self.label
@@ -272,25 +291,16 @@ impl XoOutbound for XoVlessOutbound {
     ) -> XoBoxFuture<'a, Result<Box<dyn XoStream>, XoError>> {
         let target = ctx.target.clone();
         Box::pin(async move {
-            let header = encode_vless_request(&self.uuid, VLESS_CMD_TCP, &target, self.flow.as_deref())?;
-            for attempt in 0..2 {
-                let (mut stream, used_0rtt) = self.open_stream(ctx).await?;
-                stream.write_all(&header).await?;
-                stream.flush().await?;
-                match read_vless_response_header(&mut stream).await {
-                    Ok(_) => return Ok(stream),
-                    Err(e) if attempt == 0 && used_0rtt => {
-                        tracing::debug!(
-                            target: "xo::proto",
-                            error = %e,
-                            "VLESS 0-RTT ticket rejected; retrying full 1-RTT handshake"
-                        );
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Err(XoError::TransportError("VLESS handshake retry exhausted".into()))
+            let addon_flow = wire_flow_addon(self.flow.as_deref());
+            let use_vision = is_vision_flow(self.flow.as_deref());
+            let header = encode_vless_request(&self.uuid, VLESS_CMD_TCP, &target, addon_flow)?;
+            let (stream, _used_0rtt) = self.open_stream(ctx).await?;
+            // Return lazily wrapped stream IMMEDIATELY without blocking on the VLESS
+            // response header: Xray-core buffers `[0x00, 0x00]` via `SetFlushNext()`
+            // until the target responds, which requires the client's TLS ClientHello
+            // to be sent first (preventing a 100% HTTPS CONNECT deadlock).
+            Ok(Box::new(XoVlessStream::new(stream, header, self.uuid, use_vision))
+                as Box<dyn XoStream>)
         })
     }
 
@@ -307,13 +317,470 @@ impl XoOutbound for XoVlessOutbound {
                     "xtls-rprx-vision blocks udp/443 (use xtls-rprx-vision-udp443 to allow)".into(),
                 ));
             }
-            let (mut stream, _used_0rtt) = self.open_stream(ctx).await?;
-            let header = encode_vless_request(&self.uuid, VLESS_CMD_MUX, &target, None)?;
-            stream.write_all(&header).await?;
-            stream.flush().await?;
-            let _ = read_vless_response_header(&mut stream).await?;
+            let addon_flow = wire_flow_addon(flow.as_deref());
+            let use_vision = is_vision_flow(flow.as_deref());
+            let (stream, _used_0rtt) = self.open_stream(ctx).await?;
+            let header = encode_vless_request(&self.uuid, VLESS_CMD_MUX, &target, addon_flow)?;
+            let vless_stream = XoVlessStream::new(stream, header, self.uuid, use_vision);
             let global_id = xudp::compute_global_id(&src);
-            Ok(Box::new(xudp::XoXudpRelay::new(stream, global_id)) as Box<dyn XoUdpRelay>)
+            Ok(Box::new(xudp::XoXudpRelay::new(Box::new(vless_stream), global_id)) as Box<dyn XoUdpRelay>)
         })
+    }
+}
+
+/// Lazy VLESS stream wrapper that:
+/// 1. Coalesces the VLESS request header ahead of the first outgoing payload (zero extra RTT).
+/// 2. Strips the VLESS response header `[0x00][addons_len][addons]` lazily on first read
+///    (eliminates the deadlock against Xray-core's `bufferWriter.SetFlushNext()`).
+/// 3. When `xtls-rprx-vision` is active, wraps the first outgoing block in Vision framing
+///    (`[16B UUID][CMD_PADDING_END=0x01][clen][plen][content][pad]`) and unframes incoming
+///    Vision blocks (`CMD_PADDING_CONTINUE` / `END` / `DIRECT`) matching `proxy/proxy.go`.
+pub struct XoVlessStream {
+    inner: Box<dyn XoStream>,
+    uuid: [u8; 16],
+    pending_req_header: Option<Vec<u8>>,
+    use_vision: bool,
+    vision_out: vision::XoVisionCodec,
+    write_buf: Vec<u8>,
+    write_pos: usize,
+
+    // Read state machine
+    in_buf: Vec<u8>,
+    in_pos: usize,
+    read_stage: VlessReadStage,
+    vision_cmd: u8,
+    vision_rem_content: usize,
+    vision_rem_padding: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VlessReadStage {
+    RespHead,
+    RespAddons(usize),
+    VisionInit,
+    VisionHeader,
+    VisionContent,
+    VisionPadding,
+    Raw,
+}
+
+impl XoVlessStream {
+    #[must_use]
+    pub fn new(
+        inner: Box<dyn XoStream>,
+        req_header: Vec<u8>,
+        uuid: [u8; 16],
+        use_vision: bool,
+    ) -> Self {
+        Self {
+            inner,
+            uuid,
+            pending_req_header: Some(req_header),
+            use_vision,
+            vision_out: vision::XoVisionCodec::new(uuid, vision::XoVisionPaddingConfig::default()),
+            write_buf: Vec::new(),
+            write_pos: 0,
+            in_buf: Vec::with_capacity(4096),
+            in_pos: 0,
+            read_stage: VlessReadStage::RespHead,
+            vision_cmd: 0,
+            vision_rem_content: 0,
+            vision_rem_padding: 0,
+        }
+    }
+
+    fn drain_write(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        while self.write_pos < self.write_buf.len() {
+            let Some(rem) = self.write_buf.get(self.write_pos..) else {
+                break;
+            };
+            match Pin::new(&mut self.inner).poll_write(cx, rem) {
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "VLESS underlying write returned 0",
+                    )));
+                }
+                Poll::Ready(Ok(n)) => self.write_pos = self.write_pos.saturating_add(n),
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Pending => return Poll::Pending,
+            }
+        }
+        self.write_buf.clear();
+        self.write_pos = 0;
+        Poll::Ready(Ok(()))
+    }
+
+    fn avail(&self) -> usize {
+        self.in_buf.len().saturating_sub(self.in_pos)
+    }
+
+    fn compact_in(&mut self) {
+        if self.in_pos > 0 {
+            if self.in_pos >= self.in_buf.len() {
+                self.in_buf.clear();
+                self.in_pos = 0;
+            } else if self.in_pos >= 4096 {
+                self.in_buf.drain(..self.in_pos);
+                self.in_pos = 0;
+            }
+        }
+    }
+
+    fn poll_read_more(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
+        self.compact_in();
+        let mut tmp = [0u8; 8192];
+        let mut rb = ReadBuf::new(&mut tmp);
+        match Pin::new(&mut self.inner).poll_read(cx, &mut rb) {
+            Poll::Ready(Ok(())) => {
+                let n = rb.filled().len();
+                if n > 0 {
+                    self.in_buf.extend_from_slice(rb.filled());
+                }
+                Poll::Ready(Ok(n))
+            }
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl AsyncRead for XoVlessStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+
+        loop {
+            match this.read_stage {
+                VlessReadStage::RespHead => {
+                    if this.avail() < 2 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let ver = this.in_buf.get(this.in_pos).copied().unwrap_or(0xff);
+                    let alen = this.in_buf.get(this.in_pos + 1).copied().unwrap_or(0) as usize;
+                    this.in_pos = this.in_pos.saturating_add(2);
+                    if ver != 0x00 {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            format!("unexpected VLESS response version 0x{ver:02x}"),
+                        )));
+                    }
+                    if alen > 0 {
+                        this.read_stage = VlessReadStage::RespAddons(alen);
+                    } else if this.use_vision {
+                        this.read_stage = VlessReadStage::VisionInit;
+                    } else {
+                        this.read_stage = VlessReadStage::Raw;
+                    }
+                }
+                VlessReadStage::RespAddons(rem) => {
+                    if this.avail() == 0 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let take = this.avail().min(rem);
+                    this.in_pos = this.in_pos.saturating_add(take);
+                    let left = rem.saturating_sub(take);
+                    if left == 0 {
+                        this.read_stage = if this.use_vision {
+                            VlessReadStage::VisionInit
+                        } else {
+                            VlessReadStage::Raw
+                        };
+                    } else {
+                        this.read_stage = VlessReadStage::RespAddons(left);
+                    }
+                }
+                VlessReadStage::VisionInit => {
+                    let avail = this.avail();
+                    if avail > 0 && avail < 16 {
+                        let got = this.in_buf.get(this.in_pos..this.in_pos + avail);
+                        let exp = this.uuid.get(..avail);
+                        if got != exp {
+                            this.read_stage = VlessReadStage::Raw;
+                            continue;
+                        }
+                    }
+                    if avail < 21 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => {
+                                // Stream closed before 21 bytes; pass through whatever arrived.
+                                this.read_stage = VlessReadStage::Raw;
+                                if this.avail() == 0 {
+                                    return Poll::Ready(Ok(()));
+                                }
+                                continue;
+                            }
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let prefix = this.in_buf.get(this.in_pos..this.in_pos + 16);
+                    if prefix == Some(this.uuid.as_slice()) {
+                        this.in_pos = this.in_pos.saturating_add(16);
+                        this.read_stage = VlessReadStage::VisionHeader;
+                    } else {
+                        this.read_stage = VlessReadStage::Raw;
+                    }
+                }
+                VlessReadStage::VisionHeader => {
+                    if this.avail() < 5 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let base = this.in_pos;
+                    this.vision_cmd = this.in_buf.get(base).copied().unwrap_or(0);
+                    this.vision_rem_content = u16::from_be_bytes([
+                        this.in_buf.get(base + 1).copied().unwrap_or(0),
+                        this.in_buf.get(base + 2).copied().unwrap_or(0),
+                    ]) as usize;
+                    this.vision_rem_padding = u16::from_be_bytes([
+                        this.in_buf.get(base + 3).copied().unwrap_or(0),
+                        this.in_buf.get(base + 4).copied().unwrap_or(0),
+                    ]) as usize;
+                    this.in_pos = base.saturating_add(5);
+                    if this.vision_rem_content > 0 {
+                        this.read_stage = VlessReadStage::VisionContent;
+                    } else if this.vision_rem_padding > 0 {
+                        this.read_stage = VlessReadStage::VisionPadding;
+                    } else {
+                        this.read_stage = if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
+                            VlessReadStage::VisionHeader
+                        } else {
+                            VlessReadStage::Raw
+                        };
+                    }
+                }
+                VlessReadStage::VisionContent => {
+                    if this.avail() == 0 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let take = this.avail().min(this.vision_rem_content).min(buf.remaining());
+                    if let Some(slice) = this.in_buf.get(this.in_pos..this.in_pos + take) {
+                        buf.put_slice(slice);
+                    }
+                    this.in_pos = this.in_pos.saturating_add(take);
+                    this.vision_rem_content = this.vision_rem_content.saturating_sub(take);
+                    if this.vision_rem_content == 0 {
+                        this.read_stage = if this.vision_rem_padding > 0 {
+                            VlessReadStage::VisionPadding
+                        } else if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
+                            VlessReadStage::VisionHeader
+                        } else {
+                            VlessReadStage::Raw
+                        };
+                    }
+                    this.compact_in();
+                    return Poll::Ready(Ok(()));
+                }
+                VlessReadStage::VisionPadding => {
+                    if this.avail() == 0 {
+                        match this.poll_read_more(cx) {
+                            Poll::Ready(Ok(0)) => return Poll::Ready(Ok(())),
+                            Poll::Ready(Ok(_)) => continue,
+                            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                            Poll::Pending => return Poll::Pending,
+                        }
+                    }
+                    let take = this.avail().min(this.vision_rem_padding);
+                    this.in_pos = this.in_pos.saturating_add(take);
+                    this.vision_rem_padding = this.vision_rem_padding.saturating_sub(take);
+                    if this.vision_rem_padding == 0 {
+                        this.read_stage = if this.vision_cmd == vision::CMD_PADDING_CONTINUE {
+                            VlessReadStage::VisionHeader
+                        } else {
+                            VlessReadStage::Raw
+                        };
+                    }
+                }
+                VlessReadStage::Raw => {
+                    if this.avail() > 0 {
+                        let take = this.avail().min(buf.remaining());
+                        if let Some(slice) = this.in_buf.get(this.in_pos..this.in_pos + take) {
+                            buf.put_slice(slice);
+                        }
+                        this.in_pos = this.in_pos.saturating_add(take);
+                        this.compact_in();
+                        return Poll::Ready(Ok(()));
+                    }
+                    return Pin::new(&mut this.inner).poll_read(cx, buf);
+                }
+            }
+        }
+    }
+}
+
+impl AsyncWrite for XoVlessStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        match this.drain_write(cx) {
+            Poll::Ready(Ok(())) => {}
+            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+            Poll::Pending => return Poll::Pending,
+        }
+
+        if let Some(req_hdr) = this.pending_req_header.take() {
+            let take = buf.len().min(8192);
+            let payload = buf.get(..take).unwrap_or(&[]);
+            let mut framed = Vec::with_capacity(req_hdr.len() + payload.len() + 64);
+            framed.extend_from_slice(&req_hdr);
+            if this.use_vision {
+                let (cmd, long_pad) = this.vision_out.classify_outgoing(payload);
+                match this
+                    .vision_out
+                    .encode_block_with_hint(payload, cmd, long_pad)
+                {
+                    Ok(block) => framed.extend_from_slice(&block),
+                    Err(e) => {
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            e.to_string(),
+                        )));
+                    }
+                }
+            } else {
+                framed.extend_from_slice(payload);
+            }
+            this.write_buf = framed;
+            this.write_pos = 0;
+            if let Poll::Ready(Err(e)) = this.drain_write(cx) {
+                return Poll::Ready(Err(e));
+            }
+            return Poll::Ready(Ok(take));
+        }
+
+        if this.use_vision && this.vision_out.is_padding_active() {
+            let take = buf.len().min(8192);
+            let payload = buf.get(..take).unwrap_or(&[]);
+            let (cmd, long_pad) = this.vision_out.classify_outgoing(payload);
+            match this
+                .vision_out
+                .encode_block_with_hint(payload, cmd, long_pad)
+            {
+                Ok(block) => {
+                    this.write_buf = block;
+                    this.write_pos = 0;
+                    if let Poll::Ready(Err(e)) = this.drain_write(cx) {
+                        return Poll::Ready(Err(e));
+                    }
+                    return Poll::Ready(Ok(take));
+                }
+                Err(e) => {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        e.to_string(),
+                    )));
+                }
+            }
+        }
+
+        Pin::new(&mut this.inner).poll_write(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        match this.drain_write(cx) {
+            Poll::Ready(Ok(())) => Pin::new(&mut this.inner).poll_flush(cx),
+            other => other,
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if let Some(req_hdr) = this.pending_req_header.take() {
+            this.write_buf = req_hdr;
+            this.write_pos = 0;
+        }
+        match this.drain_write(cx) {
+            Poll::Ready(Ok(())) => Pin::new(&mut this.inner).poll_shutdown(cx),
+            other => other,
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+mod tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn vless_lazy_stream_with_vision_avoids_response_deadlock() {
+        let uuid = parse_uuid_bytes("11111111-1111-4111-8111-111111111111").unwrap();
+        let (client_io, mut server_io) = tokio::io::duplex(64 * 1024);
+        let req_hdr = encode_vless_request(
+            &uuid,
+            VLESS_CMD_TCP,
+            &XoTargetAddr::from_host_port("www.youtube.com", 443),
+            Some("xtls-rprx-vision"),
+        )
+        .unwrap();
+
+        // Simulate Xray-core server: waits for VLESS header + Vision block FIRST,
+        // only THEN replies with unpadded `[0x00, 0x00]` + Vision-framed payload + raw data.
+        let srv = tokio::spawn(async move {
+            let mut buf = vec![0u8; 4096];
+            let n = server_io.read(&mut buf).await.unwrap();
+            let got = &buf[..n];
+            // Verify VLESS header prefix and Vision block immediately follow
+            assert!(got.starts_with(&[0x00]));
+            let addons_len = got[17] as usize;
+            let host_len = got[18 + addons_len + 1 + 2 + 1] as usize;
+            let vision_off = 18 + addons_len + 1 + 2 + 1 + 1 + host_len;
+            let (cmd, content, _consumed) =
+                vision::XoVisionCodec::decode_block(&got[vision_off..], Some(&uuid))
+                    .unwrap()
+                    .unwrap();
+            assert_eq!(cmd, vision::CMD_PADDING_END);
+            assert_eq!(content, b"CLIENT_HELLO");
+
+            // Reply with VLESS response `[0x00, 0x00]` + server Vision block + raw tail
+            let mut srv_vis = vision::XoVisionCodec::new(uuid, vision::XoVisionPaddingConfig::default());
+            let mut reply = vec![0x00, 0x00];
+            reply.extend_from_slice(&srv_vis.encode_block(b"SRV_HELLO:", vision::CMD_PADDING_END).unwrap());
+            reply.extend_from_slice(b"RAW_TAIL");
+            server_io.write_all(&reply).await.unwrap();
+            server_io.flush().await.unwrap();
+        });
+
+        let mut st = XoVlessStream::new(Box::new(client_io), req_hdr, uuid, true);
+        st.write_all(b"CLIENT_HELLO").await.unwrap();
+        st.flush().await.unwrap();
+        let mut out = [0u8; 18];
+        st.read_exact(&mut out).await.unwrap();
+        assert_eq!(&out, b"SRV_HELLO:RAW_TAIL");
+        srv.await.unwrap();
     }
 }

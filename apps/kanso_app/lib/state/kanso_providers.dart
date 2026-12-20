@@ -21,6 +21,7 @@ class KansoLiveTelemetrySnapshot {
     this.bytesUp = 0,
     this.bytesDown = 0,
     this.totalConns = 0,
+    this.activeConns = 0,
     this.recentEvents = const <KansoTimelineRow>[],
   });
 
@@ -31,6 +32,7 @@ class KansoLiveTelemetrySnapshot {
   final int bytesUp;
   final int bytesDown;
   final int totalConns;
+  final int activeConns;
   final List<KansoTimelineRow> recentEvents;
 }
 
@@ -304,6 +306,10 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         systemProxyEnabled: sysProxyOn,
         clearBanner: true,
       );
+      if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(refreshIpInfo(proxyPortOverride: started.httpPort));
+        unawaited(probeServices(proxyPortOverride: started.httpPort));
+      }
     } catch (e) {
       final msg = e is StateError ? e.message : e.toString();
       try {
@@ -337,6 +343,10 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         allowLan: state.settings.allowLan,
       );
       state = state.copyWith(clearBanner: true);
+      if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        unawaited(refreshIpInfo(proxyPortOverride: httpPort));
+        unawaited(probeServices(proxyPortOverride: httpPort));
+      }
     } catch (e) {
       final msg = e is StateError ? e.message : e.toString();
       state = state.copyWith(
@@ -364,6 +374,10 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       activeConns: 0,
       clearConnectedSince: true,
     );
+    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(refreshIpInfo(proxyPortOverride: 0));
+      unawaited(probeServices(proxyPortOverride: 0));
+    }
   }
 
   void _startTelemetryPolling() {
@@ -389,7 +403,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         totalUpBytes: t.bytesUp,
         totalDownBytes: t.bytesDown,
         todayTotalBytes: t.bytesUp + t.bytesDown,
-        activeConns: t.totalConns,
+        activeConns: t.activeConns,
         timelineEvents: t.recentEvents,
         speedHistoryUp: nextUp.length > maxSamples
             ? nextUp.sublist(nextUp.length - maxSamples)
@@ -678,10 +692,18 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(ipMasked: !state.ipMasked);
   }
 
-  Future<void> refreshIpInfo() async {
-    if (state.ipRefreshing) return;
+  Future<void> refreshIpInfo({int? proxyPortOverride}) async {
+    if (state.ipRefreshing && proxyPortOverride == null) return;
     state = state.copyWith(ipRefreshing: true);
-    final snap = await KansoIpService.fetch();
+    final effectivePort = proxyPortOverride ??
+        (state.connectionState == KansoConnectionVisualState.connected
+            ? state.settings.localMixedPort
+            : null);
+    final snap = await KansoIpService.fetch(
+      proxyPort: (effectivePort != null && effectivePort > 0)
+          ? effectivePort
+          : null,
+    );
     state = state.copyWith(ipInfo: snap, ipRefreshing: false);
   }
 
@@ -692,15 +714,26 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
-  Future<void> probeServices() async {
+  Future<void> probeServices({int? proxyPortOverride}) async {
     final targets = KansoTelemetryService.defaultTargets;
+    final effectivePort = proxyPortOverride ??
+        (state.connectionState == KansoConnectionVisualState.connected
+            ? state.settings.localMixedPort
+            : null);
     state = state.copyWith(
       serviceProbes: targets
           .map((t) => t.copyWith(checking: true, failed: false))
           .toList(growable: false),
     );
     final results = await Future.wait(
-      targets.map(KansoTelemetryService.probe),
+      targets.map(
+        (t) => KansoTelemetryService.probe(
+          t,
+          proxyPort: (effectivePort != null && effectivePort > 0)
+              ? effectivePort
+              : null,
+        ),
+      ),
     );
     state = state.copyWith(serviceProbes: results);
   }

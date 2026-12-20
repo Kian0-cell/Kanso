@@ -66,10 +66,13 @@ class KansoTelemetryService {
     }
   }
 
-  /// Perform a real HTTP HEAD/GET probe and return measured round-trip ms.
+  /// Perform a real HTTP GET probe and return measured round-trip ms.
+  /// When [proxyPort] is provided, routes the probe explicitly through
+  /// `127.0.0.1:<proxyPort>` so connectivity reflects the active Xo proxy.
   static Future<KansoServiceProbeResult> probe(
     KansoServiceProbeResult target, {
-    Duration timeout = const Duration(seconds: 4),
+    int? proxyPort,
+    Duration timeout = const Duration(seconds: 6),
   }) async {
     if (kIsWeb) {
       return target.copyWith(checking: false, failed: true);
@@ -78,6 +81,9 @@ class KansoTelemetryService {
     final sw = Stopwatch()..start();
     try {
       client = HttpClient()..connectionTimeout = timeout;
+      if (proxyPort != null && proxyPort > 0) {
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+      }
       final req = await client.getUrl(Uri.parse(target.url)).timeout(timeout);
       req.followRedirects = true;
       req.maxRedirects = 3;

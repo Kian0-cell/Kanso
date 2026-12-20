@@ -165,6 +165,7 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
       bytesUp: t.bytesUp.toInt(),
       bytesDown: t.bytesDown.toInt(),
       totalConns: t.totalConns.toInt(),
+      activeConns: t.activeConns.toInt(),
       recentEvents: t.recentEvents
           .map(
             (ev) => KansoTimelineRow(
@@ -177,7 +178,7 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
               action: ev.action,
               bytesUp: ev.bytesUp.toInt(),
               bytesDown: ev.bytesDown.toInt(),
-              endReason: 'normal',
+              endReason: ev.endReason,
             ),
           )
           .toList(growable: false),

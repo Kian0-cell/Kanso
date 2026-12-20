@@ -26,6 +26,7 @@ pub struct XoLiveTelemetry {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub total_conns: u64,
+    pub active_conns: u64,
     pub recent_events: Vec<XoLiveEvent>,
 }
 
@@ -40,6 +41,7 @@ pub struct XoLiveEvent {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub t_handshake_us: u64,
+    pub end_reason: String,
 }
 
 /// Result returned when starting the live embedded proxy.
@@ -287,6 +289,15 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
             bytes_up: ev.bytes_up,
             bytes_down: ev.bytes_down,
             t_handshake_us: ev.t_handshake_us,
+            end_reason: match ev.end_reason {
+                xo_engine::XoEndReason::Normal => "normal",
+                xo_engine::XoEndReason::Timeout => "timeout",
+                xo_engine::XoEndReason::Reset => "reset",
+                xo_engine::XoEndReason::RealityFallback => "reality_fallback",
+                xo_engine::XoEndReason::Rejected => "rejected",
+                xo_engine::XoEndReason::ErrorCode => "error",
+            }
+            .to_owned(),
         })
         .collect();
 
@@ -298,6 +309,7 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
         bytes_up,
         bytes_down,
         total_conns,
+        active_conns: inst.engine.active_conns(),
         recent_events,
     }
 }

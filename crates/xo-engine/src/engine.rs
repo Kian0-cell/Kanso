@@ -3,6 +3,7 @@
 //! bidirectional relay, X-Ray recording, stats aggregation, and lock-free reload.
 
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -67,6 +68,7 @@ pub struct XoEngine {
     stats: Arc<XoStatsAggregator>,
     pool: Arc<XoWarmConnPool>,
     conn_limit: Arc<Semaphore>,
+    active_conns: Arc<AtomicU64>,
     shutdown: CancellationToken,
 }
 
@@ -82,8 +84,15 @@ impl XoEngine {
             stats: Arc::new(XoStatsAggregator::new()),
             pool: Arc::new(XoWarmConnPool::default()),
             conn_limit: Arc::new(Semaphore::new(max_conns)),
+            active_conns: Arc::new(AtomicU64::new(0)),
             shutdown: CancellationToken::new(),
         }
+    }
+
+    /// Current number of live in-flight proxied connections.
+    #[must_use]
+    pub fn active_conns(&self) -> u64 {
+        self.active_conns.load(Ordering::Relaxed)
     }
 
     /// Access the X-Ray ring buffer.
@@ -161,6 +170,7 @@ impl XoEngine {
         let xray = Arc::clone(&self.xray);
         let stats = Arc::clone(&self.stats);
         let sem = Arc::clone(&self.conn_limit);
+        let active = Arc::clone(&self.active_conns);
         let shutdown = self.shutdown.clone();
         let cfg = self.config.clone();
 
@@ -177,9 +187,11 @@ impl XoEngine {
                         let snap = snap_ref.load_full();
                         let xray = Arc::clone(&xray);
                         let stats = Arc::clone(&stats);
+                        let active = Arc::clone(&active);
                         let cfg = cfg.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
+                            let _guard = ActiveConnGuard::new(active);
                             handle_socks5_conn(stream, peer, snap, xray, stats, cfg).await;
                         });
                     }
@@ -193,6 +205,7 @@ impl XoEngine {
         let xray = Arc::clone(&self.xray);
         let stats = Arc::clone(&self.stats);
         let sem = Arc::clone(&self.conn_limit);
+        let active = Arc::clone(&self.active_conns);
         let shutdown = self.shutdown.clone();
         let cfg = self.config.clone();
 
@@ -209,15 +222,30 @@ impl XoEngine {
                         let snap = snap_ref.load_full();
                         let xray = Arc::clone(&xray);
                         let stats = Arc::clone(&stats);
+                        let active = Arc::clone(&active);
                         let cfg = cfg.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
+                            let _guard = ActiveConnGuard::new(active);
                             handle_http_conn(stream, peer, snap, xray, stats, cfg).await;
                         });
                     }
                 }
             }
         });
+    }
+}
+
+struct ActiveConnGuard(Arc<AtomicU64>);
+impl ActiveConnGuard {
+    fn new(counter: Arc<AtomicU64>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+impl Drop for ActiveConnGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
     }
 }
 
@@ -412,6 +440,14 @@ async fn handle_socks5_conn(
             let remote = match outbound.dial_tcp(&mut dctx).await {
                 Ok(s) => s,
                 Err(e) => {
+                    warn!(
+                        target: "xo::engine",
+                        target = %target,
+                        outbound = outbound.label(),
+                        code = e.code(),
+                        error = %e,
+                        "SOCKS5 dial failed"
+                    );
                     let _ = send_socks5_reply(
                         &mut client,
                         0x05,
@@ -423,6 +459,7 @@ async fn handle_socks5_conn(
                     } else {
                         XoEndReason::ErrorCode
                     };
+                    stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, false);
                     xray.push(XoXRayEvent {
                         event_id,
                         compile_gen: snap.compile_gen,
@@ -649,10 +686,45 @@ async fn handle_http_conn(
     };
     let mut remote = match outbound.dial_tcp(&mut dctx).await {
         Ok(s) => s,
-        Err(_) => {
+        Err(e) => {
+            warn!(
+                target: "xo::engine",
+                target = %target,
+                outbound = outbound.label(),
+                code = e.code(),
+                error = %e,
+                "HTTP proxy dial failed"
+            );
             let _ = client
                 .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
                 .await;
+            let end_reason = if matches!(e, XoError::RealityFallbackDetected { .. }) {
+                XoEndReason::RealityFallback
+            } else {
+                XoEndReason::ErrorCode
+            };
+            stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, false);
+            xray.push(XoXRayEvent {
+                event_id,
+                compile_gen: snap.compile_gen,
+                rule_id,
+                inbound_proto: if is_connect { "http-connect".into() } else { "http".into() },
+                target_display: target.to_string(),
+                outbound_label: outbound.label().into(),
+                action,
+                sniffed: false,
+                dns_triggered: dns_queries > 0,
+                dns_failed: false,
+                t_accept_us,
+                t_dns_us: 0,
+                t_route_us,
+                t_handshake_us: t_hs.elapsed().as_micros() as u64,
+                t_ttfb_us: 0,
+                t_end_us: start.elapsed().as_micros() as u64,
+                bytes_up: 0,
+                bytes_down: 0,
+                end_reason,
+            });
             return;
         }
     };

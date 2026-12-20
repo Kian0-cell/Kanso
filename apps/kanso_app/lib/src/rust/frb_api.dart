@@ -493,6 +493,7 @@ class XoFrbLiveEventDto {
   final BigInt bytesUp;
   final BigInt bytesDown;
   final BigInt tHandshakeUs;
+  final String endReason;
 
   const XoFrbLiveEventDto({
     required this.eventId,
@@ -503,6 +504,7 @@ class XoFrbLiveEventDto {
     required this.bytesUp,
     required this.bytesDown,
     required this.tHandshakeUs,
+    required this.endReason,
   });
 
   @override
@@ -514,7 +516,8 @@ class XoFrbLiveEventDto {
       action.hashCode ^
       bytesUp.hashCode ^
       bytesDown.hashCode ^
-      tHandshakeUs.hashCode;
+      tHandshakeUs.hashCode ^
+      endReason.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -528,7 +531,8 @@ class XoFrbLiveEventDto {
           action == other.action &&
           bytesUp == other.bytesUp &&
           bytesDown == other.bytesDown &&
-          tHandshakeUs == other.tHandshakeUs;
+          tHandshakeUs == other.tHandshakeUs &&
+          endReason == other.endReason;
 }
 
 /// Structured safety audit DTO returned by `frb_audit_module_text`.
@@ -726,6 +730,7 @@ class XoFrbProxyTelemetryDto {
   final BigInt bytesUp;
   final BigInt bytesDown;
   final BigInt totalConns;
+  final BigInt activeConns;
   final List<XoFrbLiveEventDto> recentEvents;
 
   const XoFrbProxyTelemetryDto({
@@ -736,6 +741,7 @@ class XoFrbProxyTelemetryDto {
     required this.bytesUp,
     required this.bytesDown,
     required this.totalConns,
+    required this.activeConns,
     required this.recentEvents,
   });
 
@@ -748,6 +754,7 @@ class XoFrbProxyTelemetryDto {
       bytesUp.hashCode ^
       bytesDown.hashCode ^
       totalConns.hashCode ^
+      activeConns.hashCode ^
       recentEvents.hashCode;
 
   @override
@@ -762,6 +769,7 @@ class XoFrbProxyTelemetryDto {
           bytesUp == other.bytesUp &&
           bytesDown == other.bytesDown &&
           totalConns == other.totalConns &&
+          activeConns == other.activeConns &&
           recentEvents == other.recentEvents;
 }
 

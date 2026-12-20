@@ -1541,20 +1541,54 @@ mod tests {
 
     #[test]
     fn blake3_matches_official_vectors() {
-        // Empty string
-        assert_eq!(
-            hex(&blake3_hash(b"")),
-            "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"
-        );
-        // "abc"
-        assert_eq!(
-            hex(&blake3_hash(b"abc")),
-            "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"
-        );
-        // Multi-chunk (> 1024 bytes) sanity check against 1025 sequential bytes
-        let big: Vec<u8> = (0..2500).map(|i| (i % 251) as u8).collect();
-        let h_big = blake3_hash(&big);
-        assert_ne!(h_big, [0u8; 32]);
+        // Official BLAKE3 vectors (input[i] = (i % 251) as u8)
+        let ctx = b"BLAKE3 2019-12-27 16:29:52 test vectors context";
+        let cases: &[(usize, &str, &str)] = &[
+            (
+                0,
+                "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262",
+                "2cc39783c223154fea8dfb7c1b1660f2ac2dcbd1c1de8277b0b0dd39b7e50d7d",
+            ),
+            (
+                3,
+                "e1be4d7a8ab5560aa4199eea339849ba8e293d55ca0a81006726d184519e647f",
+                "440aba35cb006b61fc17c0529255de438efc06a8c9ebf3f2ddac3b5a86705797",
+            ),
+            (
+                1024,
+                "42214739f095a406f3fc83deb889744ac00df831c10daa55189b5d121c855af7",
+                "7356cd7720d5b66b6d0697eb3177d9f8d73a4a5c5e968896eb6a689684302706",
+            ),
+            (
+                1025,
+                "d00278ae47eb27b34faecf67b4fe263f82d5412916c1ffd97c8cb7fb814b8444",
+                "effaa245f065fbf82ac186839a249707c3bddf6d3fdda22d1b95a3c970379bcb",
+            ),
+            (
+                2048,
+                "e776b6028c7cd22a4d0ba182a8bf62205d2ef576467e838ed6f2529b85fba24a",
+                "7b2945cb4fef70885cc5d78a87bf6f6207dd901ff239201351ffac04e1088a23",
+            ),
+            (
+                2049,
+                "5f4d72f40d7a5f82b15ca2b2e44b1de3c2ef86c426c95c1af0b6879522563030",
+                "2ea477c5515cc3dd606512ee72bb3e0e758cfae7232826f35fb98ca1bcbdf273",
+            ),
+            (
+                3072,
+                "b98cb0ff3623be03326b373de6b9095218513e64f1ee2edd2525c7ad1e5cffd2",
+                "050df97f8c2ead654d9bb3ab8c9178edcd902a32f8495949feadcc1e0480c46b",
+            ),
+        ];
+        for &(len, exp_hash, exp_derive) in cases {
+            let input: Vec<u8> = (0..len).map(|i| (i % 251) as u8).collect();
+            assert_eq!(hex(&blake3_hash(&input)), exp_hash, "hash len={len}");
+            assert_eq!(
+                hex(&blake3_derive_key_raw(ctx, &input)),
+                exp_derive,
+                "derive len={len}"
+            );
+        }
         // Non-UTF-8 context derives distinct deterministic keys
         let k1 = blake3_derive_key_raw(&[0xff, 0x00, 0xfe], b"secret");
         let k2 = blake3_derive_key_raw(&[0xff, 0x00, 0xfd], b"secret");
