@@ -478,3 +478,359 @@ class _KansoAnimatedPressState extends State<KansoAnimatedPress> {
     );
   }
 }
+
+/// Bespoke architectural spring toggle switch (`38×22`) with tactile thumb
+/// stretch on press and `Curves.easeOutBack` slide.
+class KansoToggleSwitch extends StatefulWidget {
+  const KansoToggleSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool>? onChanged;
+
+  @override
+  State<KansoToggleSwitch> createState() => _KansoToggleSwitchState();
+}
+
+class _KansoToggleSwitchState extends State<KansoToggleSwitch> {
+  bool _pressed = false;
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final enabled = widget.onChanged != null;
+    final dur = disableAnim ? Duration.zero : const Duration(milliseconds: 200);
+    final thumbWidth = _pressed && !disableAnim ? 20.0 : 16.0;
+
+    return Semantics(
+      toggled: widget.value,
+      enabled: enabled,
+      button: true,
+      child: MouseRegion(
+        cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+        onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+        onExit: enabled
+            ? (_) => setState(() {
+                  _hovered = false;
+                  _pressed = false;
+                })
+            : null,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: enabled ? (_) => setState(() => _pressed = true) : null,
+          onTapCancel: enabled ? () => setState(() => _pressed = false) : null,
+          onTapUp: enabled
+              ? (_) {
+                  setState(() => _pressed = false);
+                  KansoHaptics.selection();
+                  widget.onChanged?.call(!widget.value);
+                }
+              : null,
+          child: AnimatedOpacity(
+            duration: dur,
+            opacity: enabled ? 1.0 : 0.45,
+            child: AnimatedContainer(
+              duration: dur,
+              curve: KansoMotion.curveEaseOut,
+              width: 38,
+              height: 22,
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                color: widget.value
+                    ? t.accent
+                    : (_hovered ? t.surfaceElevated : t.surfaceSubtle),
+                borderRadius: BorderRadius.circular(KansoRadii.pill),
+                border: Border.all(
+                  color: widget.value
+                      ? t.accent
+                      : (_hovered
+                          ? t.textPrimary.withValues(alpha: 0.24)
+                          : t.borderHairline),
+                  width: KansoRadii.hairlineWidth(context),
+                ),
+              ),
+              child: AnimatedAlign(
+                duration: dur,
+                curve: disableAnim ? Curves.linear : Curves.easeOutBack,
+                alignment: widget.value
+                    ? Alignment.centerRight
+                    : Alignment.centerLeft,
+                child: AnimatedContainer(
+                  duration: disableAnim
+                      ? Duration.zero
+                      : KansoMotion.durationPress,
+                  width: thumbWidth,
+                  height: 16,
+                  decoration: BoxDecoration(
+                    color: widget.value ? t.onAccent : t.textPrimary,
+                    borderRadius: BorderRadius.circular(KansoRadii.pill),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: KansoColors.clearGlassScrim.withValues(alpha: 0.18),
+                        blurRadius: 3,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Sleek `28px` architectural filter / sort pill replacing stock Material chips.
+class KansoFilterPill extends StatefulWidget {
+  const KansoFilterPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.count,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final int? count;
+
+  @override
+  State<KansoFilterPill> createState() => _KansoFilterPillState();
+}
+
+class _KansoFilterPillState extends State<KansoFilterPill> {
+  bool _hovered = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final hairline = KansoRadii.hairlineWidth(context);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _down = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) {
+          setState(() => _down = false);
+          KansoHaptics.selection();
+          widget.onTap();
+        },
+        child: AnimatedScale(
+          scale: (_down && !disableAnim) ? 0.94 : 1.0,
+          duration: disableAnim
+              ? Duration.zero
+              : (_down
+                  ? KansoMotion.durationPress
+                  : const Duration(milliseconds: 180)),
+          curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+          child: AnimatedContainer(
+            duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+            height: 28,
+            padding: const EdgeInsets.symmetric(horizontal: 11),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? t.accentSoft
+                  : (_hovered ? t.surfaceElevated : t.surface),
+              borderRadius: BorderRadius.circular(KansoRadii.control),
+              border: Border.all(
+                color: widget.selected
+                    ? t.accent.withValues(alpha: 0.45)
+                    : (_hovered
+                        ? t.textPrimary.withValues(alpha: 0.22)
+                        : t.borderHairline),
+                width: hairline,
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (widget.icon != null) ...<Widget>[
+                  Icon(
+                    widget.icon,
+                    size: 13,
+                    color: widget.selected ? t.accent : t.textSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  widget.label,
+                  style: KansoTypography.bodySecondary(
+                    widget.selected ? t.accent : t.textSecondary,
+                  ).copyWith(
+                    fontSize: 12,
+                    fontWeight:
+                        widget.selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                if (widget.count != null) ...<Widget>[
+                  const SizedBox(width: 5),
+                  Text(
+                    '${widget.count}',
+                    style: KansoTypography.codeMono(
+                      widget.selected ? t.accent : t.textTertiary,
+                    ).copyWith(fontSize: 11),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Precision desktop action button (`primary` / `secondary` / `danger`) with
+/// spring press scale, hover feedback, and inline loading spinner.
+class KansoActionButton extends StatefulWidget {
+  const KansoActionButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.icon,
+    this.primary = false,
+    this.destructive = false,
+    this.loading = false,
+    this.height = 34,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+  final bool primary;
+  final bool destructive;
+  final bool loading;
+  final double height;
+
+  @override
+  State<KansoActionButton> createState() => _KansoActionButtonState();
+}
+
+class _KansoActionButtonState extends State<KansoActionButton> {
+  bool _hovered = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final enabled = widget.onPressed != null && !widget.loading;
+    final hairline = KansoRadii.hairlineWidth(context);
+
+    final (bg, fg, border) = () {
+      if (widget.destructive) {
+        return (
+          _hovered ? t.statusError.withValues(alpha: 0.90) : t.statusError,
+          KansoColors.onAccentLight,
+          t.statusError,
+        );
+      }
+      if (widget.primary) {
+        return (
+          _hovered ? t.accent.withValues(alpha: 0.90) : t.accent,
+          t.onAccent,
+          t.accent,
+        );
+      }
+      return (
+        _hovered ? t.surfaceElevated : t.surface,
+        t.textPrimary,
+        _hovered
+            ? t.textPrimary.withValues(alpha: 0.24)
+            : t.borderHairline,
+      );
+    }();
+
+    return MouseRegion(
+      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: enabled ? (_) => setState(() => _hovered = true) : null,
+      onExit: enabled
+          ? (_) => setState(() {
+                _hovered = false;
+                _down = false;
+              })
+          : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: enabled ? (_) => setState(() => _down = true) : null,
+        onTapCancel: enabled ? () => setState(() => _down = false) : null,
+        onTapUp: enabled
+            ? (_) {
+                setState(() => _down = false);
+                KansoHaptics.light();
+                widget.onPressed?.call();
+              }
+            : null,
+        child: AnimatedOpacity(
+          duration: KansoMotion.durationFast,
+          opacity: enabled || widget.loading ? 1.0 : 0.45,
+          child: AnimatedScale(
+            scale: (_down && !disableAnim) ? 0.955 : 1.0,
+            duration: disableAnim
+                ? Duration.zero
+                : (_down
+                    ? KansoMotion.durationPress
+                    : const Duration(milliseconds: 190)),
+            curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+            child: AnimatedContainer(
+              duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+              height: widget.height,
+              padding: const EdgeInsets.symmetric(horizontal: 13),
+              decoration: BoxDecoration(
+                color: bg,
+                borderRadius: BorderRadius.circular(KansoRadii.control),
+                border: Border.all(color: border, width: hairline),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (widget.loading) ...<Widget>[
+                    SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.8,
+                        color: fg,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ] else if (widget.icon != null) ...<Widget>[
+                    Icon(widget.icon, size: 15, color: fg),
+                    const SizedBox(width: 5),
+                  ],
+                  Text(
+                    widget.label,
+                    style: KansoTypography.bodySecondary(fg).copyWith(
+                      fontSize: 12.5,
+                      fontWeight:
+                          widget.primary ? FontWeight.w600 : FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -138,9 +138,9 @@ class _KansoToastOverlayState extends State<_KansoToastOverlay>
     );
     _fade = CurvedAnimation(parent: _ctrl, curve: KansoMotion.curveEaseOut);
     _slide = Tween<Offset>(
-      begin: const Offset(0, -0.35),
+      begin: const Offset(0, -0.45),
       end: Offset.zero,
-    ).animate(CurvedAnimation(parent: _ctrl, curve: KansoMotion.curveEaseOut));
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeOutBack));
     _ctrl.forward();
   }
 
@@ -299,40 +299,91 @@ class KansoConfirmDialog {
     String cancelLabel = '取消',
     bool destructive = false,
   }) async {
-    final res = await showDialog<bool>(
+    final res = await showGeneralDialog<bool>(
       context: context,
-      builder: (ctx) {
+      barrierDismissible: true,
+      barrierLabel: '关闭对话框',
+      barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.46),
+      transitionDuration: const Duration(milliseconds: 210),
+      pageBuilder: (ctx, _, _) {
         final t = ctx.kanso;
-        return AlertDialog(
-          backgroundColor: t.surfaceElevated,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(KansoRadii.card),
-            side: BorderSide(
-              color: t.borderHairline,
-              width: KansoRadii.hairlineWidth(ctx),
+        return Center(
+          child: Material(
+            type: MaterialType.transparency,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Container(
+                margin: const EdgeInsets.all(KansoSpacing.s24),
+                padding: const EdgeInsets.all(KansoSpacing.s20),
+                decoration: BoxDecoration(
+                  color: t.surfaceElevated,
+                  borderRadius: BorderRadius.circular(KansoRadii.card),
+                  border: Border.all(
+                    color: t.borderHairline,
+                    width: KansoRadii.hairlineWidth(ctx),
+                  ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: KansoColors.clearGlassScrim.withValues(alpha: 0.36),
+                      blurRadius: 28,
+                      offset: const Offset(0, 10),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      title,
+                      style: KansoTypography.titleSection(t.textPrimary),
+                    ),
+                    const SizedBox(height: KansoSpacing.s8),
+                    Text(
+                      message,
+                      style: KansoTypography.bodySecondary(t.textSecondary)
+                          .copyWith(fontSize: 13),
+                    ),
+                    const SizedBox(height: KansoSpacing.s20),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: <Widget>[
+                        OutlinedButton(
+                          onPressed: () => Navigator.of(ctx).pop(false),
+                          child: Text(cancelLabel),
+                        ),
+                        const SizedBox(width: KansoSpacing.s8),
+                        FilledButton(
+                          style: destructive
+                              ? FilledButton.styleFrom(
+                                  backgroundColor: t.statusError,
+                                  foregroundColor: KansoColors.onAccentLight,
+                                )
+                              : null,
+                          onPressed: () => Navigator.of(ctx).pop(true),
+                          child: Text(confirmLabel),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
-          title: Text(title, style: KansoTypography.titleSection(t.textPrimary)),
-          content: Text(
-            message,
-            style: KansoTypography.bodyPrimary(t.textSecondary),
+        );
+      },
+      transitionBuilder: (ctx, anim, _, child) {
+        if (MediaQuery.disableAnimationsOf(ctx)) return child;
+        final curved = CurvedAnimation(
+          parent: anim,
+          curve: const Cubic(0.18, 1.0, 0.28, 1.0),
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.93, end: 1.0).animate(curved),
+            child: child,
           ),
-          actions: <Widget>[
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: Text(cancelLabel),
-            ),
-            FilledButton(
-              style: destructive
-                  ? FilledButton.styleFrom(
-                      backgroundColor: t.statusError,
-                      foregroundColor: KansoColors.onAccentLight,
-                    )
-                  : null,
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: Text(confirmLabel),
-            ),
-          ],
         );
       },
     );

@@ -22,7 +22,6 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   String _query = '';
   String _protoFilter = 'all';
   String _sortBy = 'default';
-  KansoProxyNode? _selectedNode;
   final GlobalKey _topAddKey = GlobalKey();
   final GlobalKey _emptyAddKey = GlobalKey();
 
@@ -237,9 +236,9 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(
+            KansoSpacing.s24,
             KansoSpacing.s20,
-            KansoSpacing.s16,
-            KansoSpacing.s20,
+            KansoSpacing.s24,
             KansoSpacing.s12,
           ),
           child: Row(
@@ -247,59 +246,55 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
               Text('节点', style: KansoTypography.titlePage(t.textPrimary)),
               if (state.nodes.isNotEmpty) ...<Widget>[
                 const SizedBox(width: KansoSpacing.s8),
-                KansoRuleChip(label: '${state.nodes.length}'),
+                KansoRuleChip(label: '${state.nodes.length} 个'),
+              ],
+              if (state.activeNodeName != null) ...<Widget>[
+                const SizedBox(width: KansoSpacing.s8),
+                KansoRuleChip(
+                  label: '当前：${state.activeNodeName}',
+                  tone: KansoStatusKind.good,
+                ),
               ],
               const Spacer(),
               if (state.nodes.isNotEmpty) ...<Widget>[
-                OutlinedButton.icon(
+                KansoActionButton(
+                  label: state.testingNodeHashes.isNotEmpty
+                      ? '测速中 (${state.testingNodeHashes.length})'
+                      : '测延迟',
+                  icon: Icons.network_ping_rounded,
+                  loading: state.testingNodeHashes.isNotEmpty,
                   onPressed: state.testingNodeHashes.isNotEmpty
                       ? null
                       : _testAllNodes,
-                  icon: state.testingNodeHashes.isNotEmpty
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.network_ping_rounded, size: 17),
-                  label: Text(
-                    state.testingNodeHashes.isNotEmpty
-                        ? '测速中 (${state.testingNodeHashes.length})...'
-                        : '测延迟',
-                  ),
                 ),
                 const SizedBox(width: KansoSpacing.s8),
               ],
-              FilledButton.icon(
+              KeyedSubtree(
                 key: _topAddKey,
-                onPressed: () => _showImportMenu(_topAddKey),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('导入'),
+                child: KansoActionButton(
+                  label: '导入',
+                  icon: Icons.add_rounded,
+                  primary: true,
+                  onPressed: () => _showImportMenu(_topAddKey),
+                ),
               ),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s20),
+          padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s24),
           child: TextField(
             onChanged: (v) => setState(() => _query = v.trim()),
-            decoration: InputDecoration(
-              hintText: '搜索节点名称或协议',
-              prefixIcon: const Icon(Icons.search_rounded, size: 18),
-              isDense: true,
-              filled: true,
-              fillColor: t.surfaceSubtle,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(KansoRadii.control),
-                borderSide: BorderSide.none,
-              ),
+            decoration: const InputDecoration(
+              hintText: '搜索节点名称、地区或协议…',
+              prefixIcon: Icon(Icons.search_rounded, size: 17),
             ),
           ),
         ),
         if (state.nodes.isNotEmpty) ...<Widget>[
-          const SizedBox(height: KansoSpacing.s8),
+          const SizedBox(height: KansoSpacing.s12),
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s20),
+            padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s24),
             child: Wrap(
               spacing: 6,
               runSpacing: 6,
@@ -313,25 +308,27 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                   ('shadowsocks', 'SS'),
                   ('trojan', 'Trojan'),
                 ])
-                  ChoiceChip(
-                    visualDensity: VisualDensity.compact,
-                    label: Text(item.$2),
+                  KansoFilterPill(
+                    label: item.$2,
                     selected: _protoFilter == item.$1,
-                    onSelected: (_) => setState(() => _protoFilter = item.$1),
+                    onTap: () => setState(() => _protoFilter = item.$1),
                   ),
-                const SizedBox(width: 6),
-                for (final sort in const <(String, String)>[
-                  ('default', '默认'),
-                  ('rtt', '延迟优先'),
-                  ('speed', '速率优先'),
+                Container(
+                  width: 1,
+                  height: 16,
+                  margin: const EdgeInsets.symmetric(horizontal: 4),
+                  color: t.borderHairline,
+                ),
+                for (final sort in const <(String, String, IconData)>[
+                  ('default', '默认序', Icons.sort_rounded),
+                  ('rtt', '延迟最低', Icons.bolt_rounded),
+                  ('speed', '速率最高', Icons.south_rounded),
                 ])
-                  ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    avatar: _sortBy == sort.$1
-                        ? Icon(Icons.check_rounded, size: 14, color: t.accent)
-                        : null,
-                    label: Text(sort.$2),
-                    onPressed: () => setState(() => _sortBy = sort.$1),
+                  KansoFilterPill(
+                    label: sort.$2,
+                    icon: _sortBy == sort.$1 ? Icons.check_rounded : sort.$3,
+                    selected: _sortBy == sort.$1,
+                    onTap: () => setState(() => _sortBy = sort.$1),
                   ),
               ],
             ),
@@ -387,9 +384,9 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(
-                    KansoSpacing.s20,
+                    KansoSpacing.s24,
                     0,
-                    KansoSpacing.s20,
+                    KansoSpacing.s24,
                     104,
                   ),
                   itemCount: filtered.length,
@@ -397,122 +394,164 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                       const SizedBox(height: KansoSpacing.s8),
                   itemBuilder: (context, index) {
                     final node = filtered[index];
-                    final selected =
-                        _selectedNode?.endpointHashHex == node.endpointHashHex;
+                    final isActiveOutbound =
+                        state.activeNodeName == node.displayName;
                     final isTesting =
                         state.testingNodeHashes.contains(node.endpointHashHex);
-                    return KansoSolidCard(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: KansoSpacing.s16,
-                        vertical: KansoSpacing.s12,
-                      ),
-                      onTap: () {
-                        KansoHaptics.light();
-                        setState(() => _selectedNode = node);
-                        _openNodeEditor(node);
-                      },
-                      child: Row(
-                        children: <Widget>[
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: <Widget>[
-                                Text(
-                                  node.displayName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: KansoTypography.bodyPrimary(
-                                    t.textPrimary,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: <Widget>[
-                                    KansoRuleChip(label: node.protocol),
-                                    if (node.encryption.isNotEmpty)
-                                      KansoRuleChip(
-                                        label: node.encryption,
-                                        tone: KansoStatusKind.neutral,
-                                      ),
-                                    KansoRuleChip(label: node.security),
-                                    KansoRuleChip(label: node.transport),
-                                    if (node.downBps != null)
-                                      KansoRuleChip(
-                                        label: '↓ ${formatKansoRate(node.downBps)}',
-                                        tone: KansoStatusKind.good,
-                                      ),
-                                  ],
-                                ),
-                              ],
+                    return KansoEntranceTransition(
+                      index: index,
+                      motionTier: state.settings.motionTier,
+                      child: KansoSolidCard(
+                        selected: isActiveOutbound,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: KansoSpacing.s16,
+                          vertical: KansoSpacing.s12,
+                        ),
+                        onTap: () {
+                          KansoHaptics.light();
+                          _openNodeEditor(node);
+                        },
+                        child: Row(
+                          children: <Widget>[
+                            AnimatedContainer(
+                              duration: KansoMotion.durationFast,
+                              width: 3,
+                              height: isActiveOutbound ? 34 : 18,
+                              decoration: BoxDecoration(
+                                color: isActiveOutbound
+                                    ? t.accent
+                                    : t.borderHairline,
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
+                              ),
                             ),
-                          ),
-                          Tooltip(
-                            message: '点击查看测速详情 / 重测延迟',
-                            child: InkWell(
-                              borderRadius:
-                                  BorderRadius.circular(KansoRadii.control),
-                              onTap: () {
-                                KansoHaptics.light();
-                                _openNodeProbeSheet(
-                                  node,
-                                  autoRunLatency:
-                                      node.rttMs == null && !node.isError,
-                                );
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 4,
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: <Widget>[
-                                    KansoSparkline(samples: node.sparkline),
-                                    const SizedBox(width: KansoSpacing.s12),
-                                    if (isTesting)
-                                      const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: <Widget>[
+                                  Row(
+                                    children: <Widget>[
+                                      Flexible(
+                                        child: Text(
+                                          node.displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: KansoTypography.bodyPrimary(
+                                            t.textPrimary,
+                                          ).copyWith(
+                                            fontWeight: isActiveOutbound
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
                                         ),
-                                      )
-                                    else
-                                      KansoLatencyBadge(
-                                        rttMs: node.rttMs,
-                                        isError: node.isError,
                                       ),
-                                  ],
+                                      if (isActiveOutbound) ...<Widget>[
+                                        const SizedBox(width: 8),
+                                        const KansoRuleChip(
+                                          label: '当前出口',
+                                          tone: KansoStatusKind.good,
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 5),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    children: <Widget>[
+                                      KansoRuleChip(
+                                        label: node.protocol.toUpperCase(),
+                                      ),
+                                      if (node.encryption.isNotEmpty)
+                                        KansoRuleChip(
+                                          label: node.encryption,
+                                          tone: KansoStatusKind.neutral,
+                                        ),
+                                      KansoRuleChip(label: node.security),
+                                      KansoRuleChip(label: node.transport),
+                                      if (node.downBps != null)
+                                        KansoRuleChip(
+                                          label:
+                                              '↓ ${formatKansoRate(node.downBps)}',
+                                          tone: KansoStatusKind.good,
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!isActiveOutbound) ...<Widget>[
+                              KansoFilterPill(
+                                label: '设为出口',
+                                selected: false,
+                                onTap: () async {
+                                  await ref
+                                      .read(kansoAppProvider.notifier)
+                                      .selectActiveNode(node);
+                                  if (!context.mounted) return;
+                                  KansoToast.show(
+                                    context,
+                                    message: '已切换当前出口：${node.displayName}',
+                                    tone: KansoStatusKind.good,
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 8),
+                            ],
+                            Tooltip(
+                              message: '点击查看测速详情 / 重测延迟',
+                              child: KansoAnimatedPress(
+                                onTap: () {
+                                  _openNodeProbeSheet(
+                                    node,
+                                    autoRunLatency:
+                                        node.rttMs == null && !node.isError,
+                                  );
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 4,
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: <Widget>[
+                                      KansoSparkline(samples: node.sparkline),
+                                      const SizedBox(width: KansoSpacing.s12),
+                                      if (isTesting)
+                                        const SizedBox(
+                                          width: 15,
+                                          height: 15,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 1.8,
+                                          ),
+                                        )
+                                      else
+                                        KansoLatencyBadge(
+                                          rttMs: node.rttMs,
+                                          isError: node.isError,
+                                        ),
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          IconButton(
-                            tooltip: '实测延迟与下载速度',
-                            onPressed: isTesting
-                                ? null
-                                : () {
-                                    KansoHaptics.light();
-                                    _openNodeProbeSheet(
-                                      node,
-                                      autoRunSpeed: true,
-                                    );
-                                  },
-                            icon: Icon(
-                              Icons.speed_rounded,
-                              size: 18,
-                              color: isTesting ? t.textTertiary : t.accent,
+                            const SizedBox(width: 6),
+                            KansoFilterPill(
+                              label: '测速',
+                              icon: Icons.speed_rounded,
+                              selected: false,
+                              onTap: () {
+                                if (isTesting) return;
+                                _openNodeProbeSheet(
+                                  node,
+                                  autoRunSpeed: true,
+                                );
+                              },
                             ),
-                          ),
-                          if (selected) ...<Widget>[
-                            const SizedBox(width: 4),
-                            Icon(Icons.check_circle_rounded,
-                                size: 16, color: t.accent),
                           ],
-                        ],
+                        ),
                       ),
                     );
                   },

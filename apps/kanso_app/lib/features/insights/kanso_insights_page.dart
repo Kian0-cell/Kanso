@@ -249,22 +249,23 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
             spacing: 6,
             runSpacing: 6,
             children: <Widget>[
-              _SubtleDimTab(
-                label: '全部 ${state.timelineEvents.length}',
+              KansoFilterPill(
+                label: '全部',
+                count: state.timelineEvents.length,
                 selected: _actionFilter == _ActionFilter.all,
                 onTap: () => setState(() => _actionFilter = _ActionFilter.all),
               ),
-              _SubtleDimTab(
+              KansoFilterPill(
                 label: '代理',
                 selected: _actionFilter == _ActionFilter.proxy,
                 onTap: () => setState(() => _actionFilter = _ActionFilter.proxy),
               ),
-              _SubtleDimTab(
+              KansoFilterPill(
                 label: '直连',
                 selected: _actionFilter == _ActionFilter.direct,
                 onTap: () => setState(() => _actionFilter = _ActionFilter.direct),
               ),
-              _SubtleDimTab(
+              KansoFilterPill(
                 label: '拦截',
                 selected: _actionFilter == _ActionFilter.reject,
                 onTap: () => setState(() => _actionFilter = _ActionFilter.reject),
@@ -626,13 +627,13 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                         .copyWith(fontWeight: FontWeight.w600, fontSize: 13),
                   ),
                   const Spacer(),
-                  _SubtleDimTab(
+                  KansoFilterPill(
                     label: '按次数',
                     selected: !_sortHostsByBytes,
                     onTap: () => setState(() => _sortHostsByBytes = false),
                   ),
                   const SizedBox(width: 6),
-                  _SubtleDimTab(
+                  KansoFilterPill(
                     label: '按流量',
                     selected: _sortHostsByBytes,
                     onTap: () => setState(() => _sortHostsByBytes = true),
@@ -1109,8 +1110,12 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 ),
               ),
               const SizedBox(height: KansoSpacing.s12),
-              KansoAnimatedPress(
-                child: FilledButton(
+              Align(
+                alignment: Alignment.centerLeft,
+                child: KansoActionButton(
+                  label: '执行模拟求值',
+                  icon: Icons.play_arrow_rounded,
+                  primary: true,
                   onPressed: () async {
                     final binPath = state.lastCompileBinPath;
                     if (binPath == null || binPath.isEmpty) {
@@ -1146,7 +1151,6 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                       );
                     }
                   },
-                  child: const Text('执行模拟求值'),
                 ),
               ),
             ],
@@ -1295,51 +1299,6 @@ class _BreakdownCard extends StatelessWidget {
               const SizedBox(height: 10),
             ],
         ],
-      ),
-    );
-  }
-}
-
-class _SubtleDimTab extends StatelessWidget {
-  const _SubtleDimTab({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    return Material(
-      color: selected ? t.accentSoft : t.surface,
-      borderRadius: BorderRadius.circular(KansoRadii.pill),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(KansoRadii.pill),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(KansoRadii.pill),
-            border: Border.all(
-              color:
-                  selected ? t.accent.withValues(alpha: 0.45) : t.borderHairline,
-              width: KansoRadii.hairlineWidth(context),
-            ),
-          ),
-          child: Text(
-            label,
-            style: KansoTypography.bodySecondary(
-              selected ? t.accent : t.textSecondary,
-            ).copyWith(
-              fontSize: 12,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            ),
-          ),
-        ),
       ),
     );
   }

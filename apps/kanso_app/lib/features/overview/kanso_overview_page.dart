@@ -961,7 +961,7 @@ class _QuickSwitchCard extends StatelessWidget {
               ],
             ),
           ),
-          Switch(value: value, onChanged: onChanged),
+          KansoToggleSwitch(value: value, onChanged: onChanged),
         ],
       ),
     );
@@ -1061,10 +1061,7 @@ class _LanIpCard extends StatelessWidget {
                     ],
                   ),
                 ),
-                Transform.scale(
-                  scale: 0.82,
-                  child: Switch(value: allowLan, onChanged: onToggleLan),
-                ),
+                KansoToggleSwitch(value: allowLan, onChanged: onToggleLan),
               ],
             ),
           ),
@@ -1401,27 +1398,32 @@ class _LiveConnectionTableCard extends StatelessWidget {
         children: <Widget>[
           Row(
             children: <Widget>[
-              _TableTabPill(
-                label: '$activeConns 实时连接',
+              KansoFilterPill(
+                label: '实时连接',
+                count: activeConns,
                 selected: tab == _LiveTableTab.active,
                 onTap: () => onTabChanged(_LiveTableTab.active),
               ),
               const SizedBox(width: 6),
-              _TableTabPill(
-                label: '${recentEvents.length} 最近请求',
+              KansoFilterPill(
+                label: '最近请求',
+                count: recentEvents.length,
                 selected: tab == _LiveTableTab.recent,
                 onTap: () => onTabChanged(_LiveTableTab.recent),
               ),
               const SizedBox(width: 6),
-              _TableTabPill(
-                label: '${dnsQueries.length} DNS查询',
+              KansoFilterPill(
+                label: 'DNS 查询',
+                count: dnsQueries.length,
                 selected: tab == _LiveTableTab.dns,
                 onTap: () => onTabChanged(_LiveTableTab.dns),
               ),
               const Spacer(),
-              TextButton(
+              KansoActionButton(
+                label: '洞察',
+                icon: Icons.north_east_rounded,
+                height: 28,
                 onPressed: onOpenAll,
-                child: const Text('洞察'),
               ),
             ],
           ),
@@ -1674,42 +1676,7 @@ class _LiveConnectionTableCard extends StatelessWidget {
     return Text(
       label,
       textAlign: right ? TextAlign.right : TextAlign.left,
-      style: KansoTypography.bodySecondary(t.textTertiary)
-          .copyWith(fontSize: 11.5, fontWeight: FontWeight.w500),
-    );
-  }
-}
-
-class _TableTabPill extends StatelessWidget {
-  const _TableTabPill({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    return Material(
-      color: selected ? t.accent : t.surfaceSubtle,
-      borderRadius: BorderRadius.circular(KansoRadii.pill),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(KansoRadii.pill),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-          child: Text(
-            label,
-            style: KansoTypography.bodySecondary(
-              selected ? t.onAccent : t.textSecondary,
-            ).copyWith(fontSize: 12, fontWeight: FontWeight.w600),
-          ),
-        ),
-      ),
+      style: KansoTypography.labelOverline(t.textTertiary),
     );
   }
 }
@@ -2162,7 +2129,7 @@ class _LanEnvSheet extends StatelessWidget {
                   ],
                 ),
               ),
-              Switch(value: allowLan, onChanged: onToggleLan),
+              KansoToggleSwitch(value: allowLan, onChanged: onToggleLan),
             ],
           ),
         ),

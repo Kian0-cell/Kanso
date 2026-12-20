@@ -261,9 +261,11 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                             Platform.isWindows &&
                             !Platform.environment.containsKey('FLUTTER_TEST'))
                           _CustomWindowBar(
+                            onOpenPalette: _openQuickCommandPalette,
                             onOpenTrayMode: widget.onRequestTrayMode,
-                            onBeforeClose: () =>
-                                ref.read(kansoAppProvider.notifier).stopProxyAndRestore(),
+                            onBeforeClose: () => ref
+                                .read(kansoAppProvider.notifier)
+                                .stopProxyAndRestore(),
                           ),
                         Expanded(
                           child: Row(
@@ -277,6 +279,7 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                                 ruleCount: state.ruleCount,
                                 downBps: state.downBps,
                                 onSelect: _selectIndex,
+                                onOpenPalette: _openQuickCommandPalette,
                                 onToggleCollapse: () => notifier.updateSettings(
                                   (s) => s.copyWith(
                                     sidebarCollapsed: !s.sidebarCollapsed,
@@ -351,6 +354,7 @@ class _DesktopSidebar extends StatelessWidget {
     required this.ruleCount,
     required this.downBps,
     required this.onSelect,
+    required this.onOpenPalette,
     required this.onToggleCollapse,
     this.onOpenTrayMode,
   });
@@ -363,6 +367,7 @@ class _DesktopSidebar extends StatelessWidget {
   final int ruleCount;
   final int? downBps;
   final ValueChanged<int> onSelect;
+  final VoidCallback onOpenPalette;
   final VoidCallback onToggleCollapse;
   final VoidCallback? onOpenTrayMode;
 
@@ -474,15 +479,17 @@ class _DesktopSidebar extends StatelessWidget {
             const SizedBox(height: KansoSpacing.s8),
             Tooltip(
               message: connectionState == KansoConnectionVisualState.connected
-                  ? 'Xo 内核运行中 · gen $activeGen · $ruleCount 条规则'
-                  : 'Xo 纯 Rust 代理内核',
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 8,
-                ),
-                decoration: BoxDecoration(
-                  color: t.surfaceElevated,
+                  ? 'Xo 内核运行中 · gen $activeGen · $ruleCount 条规则（点击打开快速指令）'
+                  : 'Xo 纯 Rust 代理内核（点击打开快速指令）',
+              child: KansoAnimatedPress(
+                onTap: onOpenPalette,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 8,
+                  ),
+                  decoration: BoxDecoration(
+                    color: t.surfaceElevated,
                   borderRadius: BorderRadius.circular(KansoRadii.control),
                   border: Border.all(
                     color: connectionState ==
@@ -564,6 +571,7 @@ class _DesktopSidebar extends StatelessWidget {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           ] else ...<Widget>[
@@ -729,8 +737,13 @@ class _SidebarItemState extends State<_SidebarItem> {
 }
 
 class _CustomWindowBar extends StatefulWidget {
-  const _CustomWindowBar({this.onOpenTrayMode, this.onBeforeClose});
+  const _CustomWindowBar({
+    this.onOpenPalette,
+    this.onOpenTrayMode,
+    this.onBeforeClose,
+  });
 
+  final VoidCallback? onOpenPalette;
   final VoidCallback? onOpenTrayMode;
   final Future<void> Function()? onBeforeClose;
 
@@ -798,14 +811,15 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final brightness = t.isDark ? Brightness.dark : Brightness.light;
+    final hairline = KansoRadii.hairlineWidth(context);
     return Container(
-      height: 36,
+      height: 38,
       decoration: BoxDecoration(
         color: t.surface,
         border: Border(
           bottom: BorderSide(
             color: t.borderHairline,
-            width: KansoRadii.hairlineWidth(context),
+            width: hairline,
           ),
         ),
       ),
@@ -817,33 +831,94 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
                 behavior: HitTestBehavior.translucent,
                 onDoubleTap: _toggleMaximize,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
                   child: Row(
                     children: <Widget>[
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(5),
+                        borderRadius: BorderRadius.circular(4),
                         child: Image.asset(
                           'assets/icons/kanso_logo_dark.png',
-                          width: 16,
-                          height: 16,
+                          width: 15,
+                          height: 15,
                           errorBuilder: (_, _, _) => const SizedBox.shrink(),
                         ),
                       ),
                       const SizedBox(width: 8),
                       Text(
                         'Kanso',
-                        style: KansoTypography.bodySecondary(t.textSecondary)
+                        style: KansoTypography.bodySecondary(t.textPrimary)
                             .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        '· powered by Xo',
-                        style: KansoTypography.bodySecondary(t.textTertiary)
-                            .copyWith(fontSize: 11),
+                        'powered by Xo',
+                        style: KansoTypography.codeMono(t.textTertiary)
+                            .copyWith(fontSize: 10.5),
                       ),
                     ],
                   ),
                 ),
+              ),
+            ),
+          ),
+          if (widget.onOpenPalette != null)
+            KansoAnimatedPress(
+              onTap: widget.onOpenPalette,
+              child: Container(
+                height: 25,
+                width: 240,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: t.surfaceSubtle.withValues(alpha: 0.75),
+                  borderRadius: BorderRadius.circular(6),
+                  border: Border.all(color: t.borderHairline, width: hairline),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    Icon(
+                      Icons.search_rounded,
+                      size: 13,
+                      color: t.textTertiary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        '快速指令与跳转…',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.bodySecondary(t.textTertiary)
+                            .copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 5,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: t.surface,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: t.borderHairline,
+                          width: hairline,
+                        ),
+                      ),
+                      child: Text(
+                        'Ctrl K',
+                        style: KansoTypography.codeMono(t.textTertiary)
+                            .copyWith(fontSize: 9.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          Expanded(
+            child: DragToMoveArea(
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: _toggleMaximize,
+                child: const SizedBox.expand(),
               ),
             ),
           ),
@@ -870,7 +945,7 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
             ),
           SizedBox(
             width: 46,
-            height: 36,
+            height: 38,
             child: WindowCaptionButton.minimize(
               brightness: brightness,
               onPressed: _minimize,
@@ -878,7 +953,7 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
           ),
           SizedBox(
             width: 46,
-            height: 36,
+            height: 38,
             child: _isMaximized
                 ? WindowCaptionButton.unmaximize(
                     brightness: brightness,
@@ -891,7 +966,7 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
           ),
           SizedBox(
             width: 46,
-            height: 36,
+            height: 38,
             child: WindowCaptionButton.close(
               brightness: brightness,
               onPressed: _close,
@@ -1088,24 +1163,19 @@ class _CommandPaletteSheetState extends ConsumerState<_CommandPaletteSheet> {
                   itemCount: filtered.length,
                   itemBuilder: (_, i) {
                     final item = filtered[i];
-                    return ListTile(
-                      dense: true,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(KansoRadii.control),
+                    return KansoSettingsRow(
+                      leading: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          color: t.accentSoft,
+                          borderRadius:
+                              BorderRadius.circular(KansoRadii.control),
+                        ),
+                        child: Icon(item.icon, size: 16, color: t.accent),
                       ),
-                      leading: Icon(item.icon, size: 18, color: t.accent),
-                      title: Text(
-                        item.title,
-                        style: KansoTypography.bodyPrimary(t.textPrimary)
-                            .copyWith(fontSize: 13.5),
-                      ),
-                      subtitle: Text(
-                        item.subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KansoTypography.bodySecondary(t.textTertiary)
-                            .copyWith(fontSize: 11.5),
-                      ),
+                      title: item.title,
+                      subtitle: item.subtitle,
                       onTap: item.onTap,
                     );
                   },

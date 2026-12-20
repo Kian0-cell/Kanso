@@ -35,10 +35,10 @@ class KansoSpacing {
 class KansoRadii {
   KansoRadii._();
 
-  static const double outer = 24;
-  static const double card = 20;
-  static const double inner = 12;
-  static const double control = 10;
+  static const double outer = 18;
+  static const double card = 14;
+  static const double inner = 10;
+  static const double control = 8;
   static const double pill = 999;
 
   /// Compute an inner radius that stays strictly concentric with [outerRadius].

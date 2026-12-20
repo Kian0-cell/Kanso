@@ -17,14 +17,14 @@ class KansoSettingsPage extends ConsumerStatefulWidget {
 class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
   int _selectedGroup = 0;
 
-  static const List<String> _groupTitles = <String>[
-    '连接与抗审查',
-    '网络、DNS 与防泄漏',
-    '自动化与场景',
-    '外观、材质与动效',
-    'MITM 与安全',
-    '同步与数据',
-    '桌面集成与关于',
+  static const List<(String, IconData)> _groupDefs = <(String, IconData)>[
+    ('连接与抗审查', Icons.bolt_rounded),
+    ('网络、DNS 与防泄漏', Icons.shield_outlined),
+    ('自动化与场景', Icons.auto_awesome_outlined),
+    ('外观、材质与动效', Icons.palette_outlined),
+    ('MITM 与安全', Icons.security_rounded),
+    ('同步与数据', Icons.cloud_sync_outlined),
+    ('桌面集成与关于', Icons.desktop_windows_outlined),
   ];
 
   @override
@@ -58,30 +58,22 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
         SizedBox(
-          width: KansoSpacing.settingsNavWidth,
+          width: KansoSpacing.settingsNavWidth + 16,
           child: ListView(
-            padding: const EdgeInsets.all(KansoSpacing.s16),
+            padding: const EdgeInsets.fromLTRB(
+              KansoSpacing.s20,
+              KansoSpacing.s20,
+              KansoSpacing.s12,
+              KansoSpacing.s20,
+            ),
             children: <Widget>[
               Text('设置', style: KansoTypography.titlePage(t.textPrimary)),
               const SizedBox(height: KansoSpacing.s16),
-              for (var i = 0; i < _groupTitles.length; i++)
-                ListTile(
-                  dense: true,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(KansoRadii.control),
-                  ),
+              for (var i = 0; i < _groupDefs.length; i++)
+                _SettingsNavTile(
+                  icon: _groupDefs[i].$2,
+                  label: _groupDefs[i].$1,
                   selected: _selectedGroup == i,
-                  selectedTileColor: t.accentSoft,
-                  title: Text(
-                    _groupTitles[i],
-                    style: KansoTypography.bodySecondary(
-                      _selectedGroup == i ? t.accent : t.textSecondary,
-                    ).copyWith(
-                      fontWeight: _selectedGroup == i
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                    ),
-                  ),
                   onTap: () => setState(() => _selectedGroup = i),
                 ),
             ],
@@ -98,9 +90,24 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
               constraints: const BoxConstraints(
                 maxWidth: KansoSpacing.settingsFormMaxWidth,
               ),
-              child: ListView(
-                padding: const EdgeInsets.all(KansoSpacing.s24),
-                children: <Widget>[groups[_selectedGroup]],
+              child: AnimatedSwitcher(
+                duration: KansoMotion.effectiveDuration(
+                  context,
+                  KansoMotion.durationTab,
+                  tier: state.settings.motionTier,
+                ),
+                switchInCurve: KansoMotion.curveEaseOut,
+                child: ListView(
+                  key: ValueKey<int>(_selectedGroup),
+                  padding: const EdgeInsets.all(KansoSpacing.s24),
+                  children: <Widget>[
+                    KansoEntranceTransition(
+                      index: 0,
+                      motionTier: state.settings.motionTier,
+                      child: groups[_selectedGroup],
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
@@ -152,7 +159,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
             title: '回环地址豁免',
             subtitle: '避免本机调试流量误进代理隧道',
             effect: KansoSettingEffect.reconnect,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.loopbackExempt,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(loopbackExempt: v),
@@ -169,7 +176,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
             title: 'TUN 接管模式',
             subtitle: 'Windows 经 XoHelperService 提权拉起 Wintun',
             effect: KansoSettingEffect.reconnect,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.useTunMode,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(useTunMode: v),
@@ -179,7 +186,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           KansoSettingsRow(
             title: 'DNS 乐观缓存 (serveStale)',
             effect: KansoSettingEffect.hotReload,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.serveStale,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(serveStale: v),
@@ -190,7 +197,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
             title: '禁用 SMHNR',
             subtitle: '减少 Windows 多宿主并行 DNS 泄漏',
             effect: KansoSettingEffect.reconnect,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.disableSmhnr,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(disableSmhnr: v),
@@ -200,7 +207,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           KansoSettingsRow(
             title: 'WFP 硬封口 (Kill Switch)',
             effect: KansoSettingEffect.reconnect,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.wfpKillSwitch,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(wfpKillSwitch: v),
@@ -209,7 +216,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
           KansoSettingsRow(
             title: '退出自动清理路由与 DNS',
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.cleanupOnExit,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(cleanupOnExit: v),
@@ -225,7 +232,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           KansoSettingsRow(
             title: '开机静默自启 (--minimized)',
             subtitle: 'Windows 经 launch_at_startup 写入启动项',
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.launchMinimized,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(launchMinimized: v),
@@ -346,7 +353,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           KansoSettingsRow(
             title: 'iOS 触感反馈',
             subtitle: 'Windows 桌面端自动静音',
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.hapticsEnabled,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(hapticsEnabled: v),
@@ -382,7 +389,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
           KansoSettingsRow(
             title: 'Pinning 应用默认绕过',
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.pinningBypassEnabled,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(pinningBypassEnabled: v),
@@ -456,7 +463,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           KansoSettingsRow(
             title: '允许局域网连接',
             effect: KansoSettingEffect.reconnect,
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.allowLan,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(allowLan: v),
@@ -472,7 +479,7 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
           KansoSettingsRow(
             title: '关闭窗口时最小化至托盘',
-            trailing: Switch(
+            trailing: KansoToggleSwitch(
               value: s.minimizeToTrayOnClose,
               onChanged: (v) => notifier.updateSettings(
                 (cur) => cur.copyWith(minimizeToTrayOnClose: v),
@@ -528,5 +535,114 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
         ],
       ),
     ];
+  }
+}
+
+class _SettingsNavTile extends StatefulWidget {
+  const _SettingsNavTile({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_SettingsNavTile> createState() => _SettingsNavTileState();
+}
+
+class _SettingsNavTileState extends State<_SettingsNavTile> {
+  bool _hovered = false;
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() {
+          _hovered = false;
+          _down = false;
+        }),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _down = true),
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: (_) {
+            setState(() => _down = false);
+            KansoHaptics.selection();
+            widget.onTap();
+          },
+          child: AnimatedScale(
+            scale: (_down && !disableAnim) ? 0.96 : 1.0,
+            duration: disableAnim
+                ? Duration.zero
+                : (_down
+                    ? KansoMotion.durationPress
+                    : const Duration(milliseconds: 180)),
+            curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+            child: AnimatedContainer(
+              duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: widget.selected
+                    ? t.accentSoft
+                    : (_hovered
+                        ? t.surfaceSubtle.withValues(alpha: 0.65)
+                        : KansoColors.transparent),
+                borderRadius: BorderRadius.circular(KansoRadii.control),
+              ),
+              child: Row(
+                children: <Widget>[
+                  AnimatedContainer(
+                    duration:
+                        disableAnim ? Duration.zero : KansoMotion.durationFast,
+                    curve: Curves.easeOutBack,
+                    width: 2.5,
+                    height: widget.selected ? 16 : 0,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color:
+                          widget.selected ? t.accent : KansoColors.transparent,
+                      borderRadius: BorderRadius.circular(KansoRadii.pill),
+                    ),
+                  ),
+                  Icon(
+                    widget.icon,
+                    size: 16,
+                    color: widget.selected ? t.accent : t.textSecondary,
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: KansoTypography.bodySecondary(
+                        widget.selected ? t.accent : t.textSecondary,
+                      ).copyWith(
+                        fontSize: 12.5,
+                        fontWeight: widget.selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

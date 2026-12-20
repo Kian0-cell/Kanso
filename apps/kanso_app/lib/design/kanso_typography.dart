@@ -49,20 +49,30 @@ class KansoTypography {
   static TextStyle titlePage(Color color) => TextStyle(
         fontFamily: _sansFamily,
         fontFamilyFallback: _sansFallback,
-        fontSize: 24,
+        fontSize: 20,
         height: 1.2,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.35,
+        letterSpacing: -0.4,
         color: color,
       );
 
   static TextStyle titleSection(Color color) => TextStyle(
         fontFamily: _sansFamily,
         fontFamilyFallback: _sansFallback,
-        fontSize: 16,
+        fontSize: 15,
         height: 1.3,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.1,
+        letterSpacing: -0.15,
+        color: color,
+      );
+
+  static TextStyle labelOverline(Color color) => TextStyle(
+        fontFamily: _sansFamily,
+        fontFamilyFallback: _sansFallback,
+        fontSize: 11,
+        height: 1.2,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.4,
         color: color,
       );
 

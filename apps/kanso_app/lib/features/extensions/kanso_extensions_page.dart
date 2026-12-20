@@ -63,11 +63,22 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
           ),
         ),
         Expanded(
-          child: switch (_tab) {
-            _ExtensionsTab.mitm => _buildMitm(context, state),
-            _ExtensionsTab.overrides => _buildOverrides(context, state),
-            _ExtensionsTab.diagnostics => _buildDiagnostics(context, state),
-          },
+          child: AnimatedSwitcher(
+            duration: KansoMotion.effectiveDuration(
+              context,
+              KansoMotion.durationTab,
+              tier: state.settings.motionTier,
+            ),
+            switchInCurve: KansoMotion.curveEaseOut,
+            child: KeyedSubtree(
+              key: ValueKey<_ExtensionsTab>(_tab),
+              child: switch (_tab) {
+                _ExtensionsTab.mitm => _buildMitm(context, state),
+                _ExtensionsTab.overrides => _buildOverrides(context, state),
+                _ExtensionsTab.diagnostics => _buildDiagnostics(context, state),
+              },
+            ),
+          ),
         ),
       ],
     );
@@ -140,15 +151,18 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
     final notifier = ref.read(kansoAppProvider.notifier);
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        KansoSpacing.s20,
+        KansoSpacing.s24,
         0,
-        KansoSpacing.s20,
+        KansoSpacing.s24,
         104,
       ),
       children: <Widget>[
         Row(
           children: <Widget>[
-            Text('规则预设', style: KansoTypography.bodySecondary(t.textSecondary)),
+            Text(
+              '规则预设',
+              style: KansoTypography.labelOverline(t.textTertiary),
+            ),
             const Spacer(),
             if (state.connectionState == KansoConnectionVisualState.connected &&
                 state.activeGen > 0)
@@ -168,24 +182,29 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
           runSpacing: 8,
           children: <Widget>[
             for (final preset in KansoRulePreset.values)
-              ChoiceChip(
+              KansoFilterPill(
+                label: preset.label,
+                icon: state.rulePreset == preset
+                    ? Icons.check_circle_rounded
+                    : Icons.tune_rounded,
                 selected: state.rulePreset == preset,
-                label: Text(preset.label),
-                onSelected: (_) {
-                  notifier.setRulePreset(preset);
-                },
+                onTap: () => notifier.setRulePreset(preset),
               ),
           ],
         ),
         const SizedBox(height: KansoSpacing.s16),
-        for (final lane in KansoOverrideLane.values) ...<Widget>[
-          _LaneCard(
-            lane: lane,
-            items: state.overrideRules
-                .where((r) => r.lane == lane)
-                .toList(growable: false),
-            onAdd: () => _openAddRuleSheet(lane),
-            onRemove: notifier.removeOverrideRule,
+        for (var i = 0; i < KansoOverrideLane.values.length; i++) ...<Widget>[
+          KansoEntranceTransition(
+            index: i,
+            motionTier: state.settings.motionTier,
+            child: _LaneCard(
+              lane: KansoOverrideLane.values[i],
+              items: state.overrideRules
+                  .where((r) => r.lane == KansoOverrideLane.values[i])
+                  .toList(growable: false),
+              onAdd: () => _openAddRuleSheet(KansoOverrideLane.values[i]),
+              onRemove: notifier.removeOverrideRule,
+            ),
           ),
           const SizedBox(height: KansoSpacing.s8),
         ],
@@ -293,16 +312,12 @@ class _LaneCard extends StatelessWidget {
               const SizedBox(width: 8),
               KansoRuleChip(label: lane.id),
               const Spacer(),
-              Text(
-                '${items.length}',
-                style: KansoTypography.metricInline(t.textTertiary),
-              ),
-              IconButton(
-                iconSize: 18,
-                visualDensity: VisualDensity.compact,
-                onPressed: onAdd,
-                icon: Icon(Icons.add_rounded, color: t.accent),
-                tooltip: '添加规则',
+              KansoFilterPill(
+                label: '添加',
+                icon: Icons.add_rounded,
+                count: items.isEmpty ? null : items.length,
+                selected: false,
+                onTap: onAdd,
               ),
             ],
           ),

@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../kanso_colors.dart';
+import '../kanso_haptics.dart';
+import '../kanso_motion.dart';
 import '../kanso_spacing.dart';
 import '../kanso_typography.dart';
 import 'kanso_indicators.dart';
@@ -36,13 +38,12 @@ class KansoSettingsGroup extends StatelessWidget {
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.only(
-            left: KansoSpacing.s8,
+            left: KansoSpacing.s4,
             bottom: KansoSpacing.s8,
           ),
           child: Text(
             title,
-            style: KansoTypography.bodySecondary(t.textSecondary)
-                .copyWith(fontWeight: FontWeight.w600),
+            style: KansoTypography.labelOverline(t.textTertiary),
           ),
         ),
         KansoSolidCard(
@@ -78,8 +79,9 @@ class KansoSettingsGroup extends StatelessWidget {
   }
 }
 
-/// Single settings row displaying optional effect badge (`热重载` / `需重连`).
-class KansoSettingsRow extends StatelessWidget {
+/// Single settings row displaying optional effect badge (`热重载` / `需重连`)
+/// with tactile desktop hover + subtle press scale when clickable.
+class KansoSettingsRow extends StatefulWidget {
   const KansoSettingsRow({
     super.key,
     required this.title,
@@ -98,65 +100,112 @@ class KansoSettingsRow extends StatelessWidget {
   final VoidCallback? onTap;
 
   @override
+  State<KansoSettingsRow> createState() => _KansoSettingsRowState();
+}
+
+class _KansoSettingsRowState extends State<KansoSettingsRow> {
+  bool _hovered = false;
+  bool _down = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.kanso;
     final minH = KansoSpacing.primaryControlHeight + 12;
-    return InkWell(
-      onTap: onTap,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: minH),
-        child: Padding(
+    final interactive = widget.onTap != null;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: interactive ? (_) => setState(() => _hovered = true) : null,
+      onExit: interactive
+          ? (_) => setState(() {
+                _hovered = false;
+                _down = false;
+              })
+          : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: interactive ? (_) => setState(() => _down = true) : null,
+        onTapCancel: interactive ? () => setState(() => _down = false) : null,
+        onTapUp: interactive
+            ? (_) {
+                setState(() => _down = false);
+                KansoHaptics.light();
+                widget.onTap?.call();
+              }
+            : null,
+        child: AnimatedContainer(
+          duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+          color: interactive && _hovered
+              ? t.surfaceSubtle.withValues(alpha: 0.55)
+              : KansoColors.transparent,
+          constraints: BoxConstraints(minHeight: minH),
           padding: const EdgeInsets.symmetric(
             horizontal: KansoSpacing.s16,
             vertical: KansoSpacing.s12,
           ),
-          child: Row(
-            children: <Widget>[
-              if (leading != null) ...<Widget>[
-                leading!,
-                const SizedBox(width: KansoSpacing.s12),
-              ],
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Row(
-                      children: <Widget>[
-                        Flexible(
-                          child: Text(
-                            title,
-                            style: KansoTypography.bodyPrimary(t.textPrimary),
+          child: AnimatedScale(
+            scale: (_down && !disableAnim) ? 0.992 : 1.0,
+            duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
+            child: Row(
+              children: <Widget>[
+                if (widget.leading != null) ...<Widget>[
+                  widget.leading!,
+                  const SizedBox(width: KansoSpacing.s12),
+                ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Row(
+                        children: <Widget>[
+                          Flexible(
+                            child: Text(
+                              widget.title,
+                              style: KansoTypography.bodyPrimary(t.textPrimary)
+                                  .copyWith(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
                           ),
-                        ),
-                        if (effect != KansoSettingEffect.instant) ...<Widget>[
-                          const SizedBox(width: KansoSpacing.s8),
-                          KansoRuleChip(
-                            label: effect == KansoSettingEffect.hotReload
-                                ? '热重载'
-                                : '需重连',
-                            tone: effect == KansoSettingEffect.hotReload
-                                ? KansoStatusKind.good
-                                : KansoStatusKind.warn,
-                          ),
+                          if (widget.effect != KansoSettingEffect.instant) ...<Widget>[
+                            const SizedBox(width: KansoSpacing.s8),
+                            KansoRuleChip(
+                              label: widget.effect == KansoSettingEffect.hotReload
+                                  ? '热重载'
+                                  : '需重连',
+                              tone: widget.effect == KansoSettingEffect.hotReload
+                                  ? KansoStatusKind.good
+                                  : KansoStatusKind.warn,
+                            ),
+                          ],
                         ],
-                      ],
-                    ),
-                    if (subtitle != null) ...<Widget>[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        style: KansoTypography.bodySecondary(t.textSecondary),
                       ),
+                      if (widget.subtitle != null) ...<Widget>[
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.subtitle!,
+                          style: KansoTypography.bodySecondary(t.textSecondary),
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
-              if (trailing != null) ...<Widget>[
-                const SizedBox(width: KansoSpacing.s12),
-                trailing!,
+                if (widget.trailing != null) ...<Widget>[
+                  const SizedBox(width: KansoSpacing.s12),
+                  widget.trailing!,
+                ] else if (interactive) ...<Widget>[
+                  const SizedBox(width: KansoSpacing.s8),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: t.textTertiary,
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -211,9 +260,9 @@ class KansoInsetSheet {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
                       KansoSpacing.s20,
-                      KansoSpacing.s16,
                       KansoSpacing.s12,
-                      KansoSpacing.s8,
+                      KansoSpacing.s12,
+                      KansoSpacing.s12,
                     ),
                     child: Row(
                       children: <Widget>[
@@ -224,12 +273,22 @@ class KansoInsetSheet {
                           ),
                         ),
                         IconButton(
+                          visualDensity: VisualDensity.compact,
                           onPressed: () => Navigator.of(ctx).pop(),
-                          icon: Icon(Icons.close_rounded, color: t.textSecondary),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: t.textSecondary,
+                          ),
                           tooltip: '关闭',
                         ),
                       ],
                     ),
+                  ),
+                  Divider(
+                    height: KansoRadii.hairlineWidth(ctx),
+                    thickness: KansoRadii.hairlineWidth(ctx),
+                    color: t.borderHairline,
                   ),
                   Flexible(
                     child: SingleChildScrollView(
