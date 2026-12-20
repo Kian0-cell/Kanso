@@ -53,28 +53,34 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(
+            KansoSpacing.s24,
             KansoSpacing.s20,
+            KansoSpacing.s24,
             KansoSpacing.s16,
-            KansoSpacing.s20,
-            KansoSpacing.s12,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text('洞察', style: KansoTypography.titlePage(t.textPrimary)),
-              const SizedBox(height: KansoSpacing.s12),
-              KansoSegmentedPill<_InsightsTab>(
-                items: const <KansoSegmentItem<_InsightsTab>>[
-                  KansoSegmentItem(value: _InsightsTab.timeline, label: '时间线'),
-                  KansoSegmentItem(value: _InsightsTab.ranking, label: '流量排行'),
-                  KansoSegmentItem(
-                    value: _InsightsTab.simulator,
-                    label: '规则模拟',
-                  ),
-                ],
-                selected: _tab,
-                onChanged: (v) => setState(() => _tab = v),
-                motionTier: state.settings.motionTier,
+              SizedBox(
+                width: 300,
+                child: KansoSegmentedPill<_InsightsTab>(
+                  items: const <KansoSegmentItem<_InsightsTab>>[
+                    KansoSegmentItem(
+                        value: _InsightsTab.timeline, label: '时间线'),
+                    KansoSegmentItem(
+                        value: _InsightsTab.ranking, label: '流量排行'),
+                    KansoSegmentItem(
+                        value: _InsightsTab.simulator, label: '规则模拟'),
+                  ],
+                  selected: _tab,
+                  onChanged: (v) => setState(() => _tab = v),
+                  motionTier: state.settings.motionTier,
+                  height: 34,
+                ),
               ),
             ],
           ),
@@ -200,40 +206,55 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(
-        KansoSpacing.s20,
+        KansoSpacing.s24,
         0,
-        KansoSpacing.s20,
-        104,
+        KansoSpacing.s24,
+        108,
       ),
       children: <Widget>[
-        KansoSegmentedPill<KansoStatsWindow>(
-          items: const <KansoSegmentItem<KansoStatsWindow>>[
-            KansoSegmentItem(value: KansoStatsWindow.day, label: '日'),
-            KansoSegmentItem(value: KansoStatsWindow.week, label: '周'),
-            KansoSegmentItem(value: KansoStatsWindow.month, label: '月'),
-          ],
-          selected: state.statsWindow,
-          onChanged: (w) => notifier.setStatsFilter(window: w),
-          motionTier: state.settings.motionTier,
-        ),
-        const SizedBox(height: KansoSpacing.s8),
         Wrap(
-          spacing: 6,
+          spacing: 12,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
           children: <Widget>[
-            for (final d in dims)
-              ChoiceChip(
-                selected: state.statsDimension == d,
-                label: Text(_dimLabel(d)),
-                onSelected: (_) => notifier.setStatsFilter(dim: d),
+            SizedBox(
+              width: 180,
+              child: KansoSegmentedPill<KansoStatsWindow>(
+                items: const <KansoSegmentItem<KansoStatsWindow>>[
+                  KansoSegmentItem(value: KansoStatsWindow.day, label: '日'),
+                  KansoSegmentItem(value: KansoStatsWindow.week, label: '周'),
+                  KansoSegmentItem(value: KansoStatsWindow.month, label: '月'),
+                ],
+                selected: state.statsWindow,
+                onChanged: (w) => notifier.setStatsFilter(window: w),
+                motionTier: state.settings.motionTier,
+                height: 34,
               ),
+            ),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: <Widget>[
+                for (final d in dims)
+                  _SubtleDimTab(
+                    label: _dimLabel(d),
+                    selected: state.statsDimension == d,
+                    onTap: () => notifier.setStatsFilter(dim: d),
+                  ),
+              ],
+            ),
           ],
         ),
         const SizedBox(height: KansoSpacing.s16),
         if (rep == null || rep.entries.isEmpty)
-          const KansoEmptyState(
-            icon: Icons.bar_chart_rounded,
-            title: '暂无统计数据',
-            description: '当 Xo 内核产生真实统计批文件并入库私有 xo-stats.db 后，将在此展示排行与环比。',
+          const KansoSolidCard(
+            padding: EdgeInsets.symmetric(vertical: 56, horizontal: 24),
+            child: KansoEmptyState(
+              icon: Icons.bar_chart_rounded,
+              title: '暂无统计数据',
+              description: '当 Xo 内核产生真实统计批文件并入库私有 xo-stats.db 后，将在此展示排行与环比。',
+            ),
           )
         else ...<Widget>[
           KansoSolidCard(
@@ -423,4 +444,48 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
         KansoStatsDimension.group => '分组',
         KansoStatsDimension.action => '规则',
       };
+}
+
+class _SubtleDimTab extends StatelessWidget {
+  const _SubtleDimTab({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return Material(
+      color: selected ? t.accentSoft : t.surface,
+      borderRadius: BorderRadius.circular(KansoRadii.pill),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(KansoRadii.pill),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(KansoRadii.pill),
+            border: Border.all(
+              color: selected ? t.accent.withValues(alpha: 0.45) : t.borderHairline,
+              width: KansoRadii.hairlineWidth(context),
+            ),
+          ),
+          child: Text(
+            label,
+            style: KansoTypography.bodySecondary(
+              selected ? t.accent : t.textSecondary,
+            ).copyWith(
+              fontSize: 12.5,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../design/kanso_design.dart';
 import '../features/extensions/kanso_extensions_page.dart';
@@ -239,25 +240,37 @@ class _KansoShellState extends ConsumerState<KansoShell> {
             backgroundColor: t.canvas,
             body: SafeArea(
               child: isWide
-                  ? Row(
+                  ? Column(
                       children: <Widget>[
-                        _DesktopSidebar(
-                          collapsed: state.settings.sidebarCollapsed,
-                          selectedIndex: _selectedIndex,
-                          destinations: _primaryDestinations,
-                          onSelect: _selectIndex,
-                          onToggleCollapse: () => notifier.updateSettings(
-                            (s) => s.copyWith(
-                              sidebarCollapsed: !s.sidebarCollapsed,
-                            ),
+                        if (!kIsWeb &&
+                            Platform.isWindows &&
+                            !Platform.environment.containsKey('FLUTTER_TEST'))
+                          _CustomWindowBar(
+                            onOpenTrayMode: widget.onRequestTrayMode,
                           ),
-                          onOpenTrayMode: widget.onRequestTrayMode,
+                        Expanded(
+                          child: Row(
+                            children: <Widget>[
+                              _DesktopSidebar(
+                                collapsed: state.settings.sidebarCollapsed,
+                                selectedIndex: _selectedIndex,
+                                destinations: _primaryDestinations,
+                                onSelect: _selectIndex,
+                                onToggleCollapse: () => notifier.updateSettings(
+                                  (s) => s.copyWith(
+                                    sidebarCollapsed: !s.sidebarCollapsed,
+                                  ),
+                                ),
+                                onOpenTrayMode: widget.onRequestTrayMode,
+                              ),
+                              VerticalDivider(
+                                width: KansoRadii.hairlineWidth(context),
+                                color: t.borderHairline,
+                              ),
+                              Expanded(child: contentStack),
+                            ],
+                          ),
                         ),
-                        VerticalDivider(
-                          width: KansoRadii.hairlineWidth(context),
-                          color: t.borderHairline,
-                        ),
-                        Expanded(child: contentStack),
                       ],
                     )
                   : Stack(
@@ -340,14 +353,35 @@ class _DesktopSidebar extends StatelessWidget {
             mainAxisAlignment:
                 collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: <Widget>[
-              if (!collapsed) ...<Widget>[
+              if (collapsed)
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onToggleCollapse,
+                  child: Tooltip(
+                    message: '展开侧栏',
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(8),
+                      child: Image.asset(
+                        'assets/icons/kanso_logo_dark.png',
+                        width: 30,
+                        height: 30,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.blur_on_rounded,
+                          size: 22,
+                          color: t.accent,
+                        ),
+                      ),
+                    ),
+                  ),
+                )
+              else ...<Widget>[
                 const SizedBox(width: 6),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(7),
                   child: Image.asset(
                     'assets/icons/kanso_logo_dark.png',
-                    width: 24,
-                    height: 24,
+                    width: 26,
+                    height: 26,
                     errorBuilder: (_, _, _) => Icon(
                       Icons.blur_on_rounded,
                       size: 20,
@@ -355,21 +389,19 @@ class _DesktopSidebar extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 9),
+                const SizedBox(width: 10),
                 Text('Kanso', style: KansoTypography.titleSection(t.textPrimary)),
                 const Spacer(),
-              ],
-              IconButton(
-                iconSize: 18,
-                tooltip: collapsed ? '展开侧栏' : '折叠侧栏',
-                onPressed: onToggleCollapse,
-                icon: Icon(
-                  collapsed
-                      ? Icons.chevron_right_rounded
-                      : Icons.chevron_left_rounded,
-                  color: t.textSecondary,
+                IconButton(
+                  iconSize: 18,
+                  tooltip: '折叠侧栏',
+                  onPressed: onToggleCollapse,
+                  icon: Icon(
+                    Icons.chevron_left_rounded,
+                    color: t.textSecondary,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
           const SizedBox(height: KansoSpacing.s12),
@@ -418,7 +450,8 @@ class _DesktopSidebar extends StatelessWidget {
               ),
               child: Row(
                 children: <Widget>[
-                  ClipOval(
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
                     child: Image.asset(
                       'assets/icons/xo_core_badge_dark.png',
                       width: 22,
@@ -453,6 +486,24 @@ class _DesktopSidebar extends StatelessWidget {
                     ),
                   ),
                 ],
+              ),
+            ),
+          ] else ...<Widget>[
+            const SizedBox(height: KansoSpacing.s8),
+            Tooltip(
+              message: 'powered by Xo · Pure Rust',
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(7),
+                child: Image.asset(
+                  'assets/icons/xo_core_badge_dark.png',
+                  width: 26,
+                  height: 26,
+                  errorBuilder: (_, _, _) => Icon(
+                    Icons.memory_rounded,
+                    size: 18,
+                    color: t.accent,
+                  ),
+                ),
               ),
             ),
           ],
@@ -523,6 +574,92 @@ class _SidebarItem extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _CustomWindowBar extends StatelessWidget {
+  const _CustomWindowBar({this.onOpenTrayMode});
+
+  final VoidCallback? onOpenTrayMode;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final brightness = t.isDark ? Brightness.dark : Brightness.light;
+    return Container(
+      height: 36,
+      decoration: BoxDecoration(
+        color: t.surface,
+        border: Border(
+          bottom: BorderSide(
+            color: t.borderHairline,
+            width: KansoRadii.hairlineWidth(context),
+          ),
+        ),
+      ),
+      child: Row(
+        children: <Widget>[
+          Expanded(
+            child: DragToMoveArea(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(5),
+                      child: Image.asset(
+                        'assets/icons/kanso_logo_dark.png',
+                        width: 16,
+                        height: 16,
+                        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      'Kanso',
+                      style: KansoTypography.bodySecondary(t.textSecondary)
+                          .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '· powered by Xo',
+                      style: KansoTypography.bodySecondary(t.textTertiary)
+                          .copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          if (onOpenTrayMode != null)
+            IconButton(
+              iconSize: 14,
+              visualDensity: VisualDensity.compact,
+              tooltip: '托盘速控模式',
+              onPressed: onOpenTrayMode,
+              icon: Icon(
+                Icons.picture_in_picture_alt_outlined,
+                color: t.textTertiary,
+              ),
+            ),
+          SizedBox(
+            width: 44,
+            height: 36,
+            child: WindowCaptionButton.minimize(brightness: brightness),
+          ),
+          SizedBox(
+            width: 44,
+            height: 36,
+            child: WindowCaptionButton.maximize(brightness: brightness),
+          ),
+          SizedBox(
+            width: 44,
+            height: 36,
+            child: WindowCaptionButton.close(brightness: brightness),
+          ),
+        ],
       ),
     );
   }

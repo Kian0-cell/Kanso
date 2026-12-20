@@ -89,13 +89,13 @@ BEGIN
     BEGIN
         BLOCK "040904e4"
         BEGIN
-            VALUE "CompanyName", "com.kanso" "\0"
-            VALUE "FileDescription", "kanso_app" "\0"
+            VALUE "CompanyName", "Kanso" "\0"
+            VALUE "FileDescription", "Kanso — powered by Xo" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "kanso_app" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 com.kanso. All rights reserved." "\0"
+            VALUE "InternalName", "Kanso" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 Kanso. AGPL-3.0-only." "\0"
             VALUE "OriginalFilename", "kanso_app.exe" "\0"
-            VALUE "ProductName", "kanso_app" "\0"
+            VALUE "ProductName", "Kanso" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END

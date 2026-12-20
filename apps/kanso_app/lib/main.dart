@@ -1,5 +1,9 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'app/kanso_app.dart';
 import 'state/kanso_frb_bridge.dart';
@@ -7,6 +11,21 @@ import 'state/kanso_providers.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Hide native OS title bar on Windows so the app uses its seamless custom chrome.
+  if (!kIsWeb && Platform.isWindows) {
+    try {
+      final window = WindowManager.instance.getCurrent();
+      if (window != null) {
+        window.title = 'Kanso';
+        window.titleBarStyle = TitleBarStyle.hidden;
+        window.isWindowControlButtonsVisible = false;
+      }
+    } catch (_) {
+      // Ignore if running in a headless/unsupported host.
+    }
+  }
+
   final frbBridge = await KansoFrbCoreBridge.tryInit();
   runApp(
     ProviderScope(

@@ -455,9 +455,51 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
               ),
             ),
           ),
-          KansoSettingsRow(
-            title: '关于 Kanso',
-            subtitle: 'Kanso · powered by Xo · compile_gen ${state.activeGen}',
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: KansoSpacing.s16,
+              vertical: KansoSpacing.s12,
+            ),
+            child: Row(
+              children: <Widget>[
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(11),
+                  child: Image.asset(
+                    'assets/icons/kanso_logo_dark.png',
+                    width: 44,
+                    height: 44,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Kanso',
+                        style: KansoTypography.titleSection(
+                          context.kanso.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'powered by Xo · compile_gen ${state.activeGen} · AGPL-3.0',
+                        style: KansoTypography.bodySecondary(
+                          context.kanso.textSecondary,
+                        ).copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(9),
+                  child: Image.asset(
+                    'assets/icons/xo_core_badge_dark.png',
+                    width: 34,
+                    height: 34,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

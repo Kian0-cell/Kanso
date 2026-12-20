@@ -30,31 +30,34 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
       children: <Widget>[
         Padding(
           padding: const EdgeInsets.fromLTRB(
+            KansoSpacing.s24,
             KansoSpacing.s20,
+            KansoSpacing.s24,
             KansoSpacing.s16,
-            KansoSpacing.s20,
-            KansoSpacing.s12,
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Wrap(
+            spacing: 16,
+            runSpacing: 12,
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: <Widget>[
               Text('扩展', style: KansoTypography.titlePage(t.textPrimary)),
-              const SizedBox(height: KansoSpacing.s12),
-              KansoSegmentedPill<_ExtensionsTab>(
-                items: const <KansoSegmentItem<_ExtensionsTab>>[
-                  KansoSegmentItem(value: _ExtensionsTab.mitm, label: 'MITM 模块'),
-                  KansoSegmentItem(
-                    value: _ExtensionsTab.overrides,
-                    label: '覆写规则',
-                  ),
-                  KansoSegmentItem(
-                    value: _ExtensionsTab.diagnostics,
-                    label: '诊断实验室',
-                  ),
-                ],
-                selected: _tab,
-                onChanged: (v) => setState(() => _tab = v),
-                motionTier: state.settings.motionTier,
+              SizedBox(
+                width: 320,
+                child: KansoSegmentedPill<_ExtensionsTab>(
+                  items: const <KansoSegmentItem<_ExtensionsTab>>[
+                    KansoSegmentItem(
+                        value: _ExtensionsTab.mitm, label: 'MITM 模块'),
+                    KansoSegmentItem(
+                        value: _ExtensionsTab.overrides, label: '覆写规则'),
+                    KansoSegmentItem(
+                        value: _ExtensionsTab.diagnostics, label: '诊断实验室'),
+                  ],
+                  selected: _tab,
+                  onChanged: (v) => setState(() => _tab = v),
+                  motionTier: state.settings.motionTier,
+                  height: 34,
+                ),
               ),
             ],
           ),
