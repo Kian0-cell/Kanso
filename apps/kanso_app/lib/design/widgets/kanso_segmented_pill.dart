@@ -52,7 +52,7 @@ class KansoSegmentedPill<T> extends StatelessWidget {
     );
     final curve = KansoMotion.effectiveCurve(
       context,
-      KansoMotion.curveEaseOut,
+      Curves.easeOutBack,
       tier: motionTier,
     );
     final selectedIdx =
@@ -148,7 +148,7 @@ class KansoSegmentedPill<T> extends StatelessWidget {
   }
 }
 
-class _SegmentButton<T> extends StatelessWidget {
+class _SegmentButton<T> extends StatefulWidget {
   const _SegmentButton({
     required this.item,
     required this.isSelected,
@@ -164,52 +164,72 @@ class _SegmentButton<T> extends StatelessWidget {
   final Duration duration;
 
   @override
+  State<_SegmentButton<T>> createState() => _SegmentButtonState<T>();
+}
+
+class _SegmentButtonState<T> extends State<_SegmentButton<T>> {
+  bool _down = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     return Semantics(
-      selected: isSelected,
+      selected: widget.isSelected,
       button: true,
-      label: item.label,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: duration,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          decoration: useOwnPill && isSelected
-              ? BoxDecoration(
-                  color: t.surface,
-                  borderRadius: BorderRadius.circular(KansoRadii.pill),
-                )
-              : null,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              if (item.icon != null) ...<Widget>[
-                Icon(
-                  item.icon,
-                  size: 14,
-                  color: isSelected ? t.textPrimary : t.textSecondary,
-                ),
-                const SizedBox(width: 4),
-              ],
-              Flexible(
-                child: Text(
-                  item.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: KansoTypography.bodySecondary(
-                    isSelected ? t.textPrimary : t.textSecondary,
-                  ).copyWith(
-                    fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                    fontSize: 13,
+      label: widget.item.label,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (_) => setState(() => _down = true),
+          onTapCancel: () => setState(() => _down = false),
+          onTapUp: (_) => setState(() => _down = false),
+          onTap: widget.onTap,
+          child: AnimatedScale(
+            scale: (_down && !disableAnim) ? 0.93 : 1.0,
+            duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
+            curve: KansoMotion.curveEaseOut,
+            child: AnimatedContainer(
+              duration: widget.duration,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              alignment: Alignment.center,
+              decoration: widget.useOwnPill && widget.isSelected
+                  ? BoxDecoration(
+                      color: t.surface,
+                      borderRadius: BorderRadius.circular(KansoRadii.pill),
+                    )
+                  : null,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[
+                  if (widget.item.icon != null) ...<Widget>[
+                    Icon(
+                      widget.item.icon,
+                      size: 14,
+                      color: widget.isSelected ? t.textPrimary : t.textSecondary,
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  Flexible(
+                    child: Text(
+                      widget.item.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: KansoTypography.bodySecondary(
+                        widget.isSelected ? t.textPrimary : t.textSecondary,
+                      ).copyWith(
+                        fontWeight:
+                            widget.isSelected ? FontWeight.w600 : FontWeight.w500,
+                        fontSize: 13,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

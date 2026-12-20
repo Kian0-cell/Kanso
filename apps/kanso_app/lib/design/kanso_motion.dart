@@ -126,10 +126,128 @@ class _KansoEntranceTransitionState extends State<KansoEntranceTransition> {
       duration: dur,
       curve: KansoMotion.curveEaseOut,
       child: AnimatedSlide(
-        offset: _shown ? Offset.zero : const Offset(0, 0.035),
+        offset: _shown ? Offset.zero : const Offset(0, 0.04),
         duration: dur,
         curve: KansoMotion.curveEaseOut,
-        child: widget.child,
+        child: AnimatedScale(
+          scale: _shown ? 1.0 : 0.985,
+          duration: dur,
+          curve: Curves.easeOutCubic,
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Living breathing status dot for active/connecting/error states.
+/// Stops cleanly under `disableAnimationsOf` or [KansoMotionTier.none].
+class KansoPulseDot extends StatefulWidget {
+  const KansoPulseDot({
+    super.key,
+    required this.color,
+    this.size = 7,
+    this.active = true,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final Color color;
+  final double size;
+  final bool active;
+  final KansoMotionTier motionTier;
+
+  @override
+  State<KansoPulseDot> createState() => _KansoPulseDotState();
+}
+
+class _KansoPulseDotState extends State<KansoPulseDot>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1600),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant KansoPulseDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.motionTier != widget.motionTier) {
+      _sync();
+    }
+  }
+
+  void _sync() {
+    final disabled = widget.motionTier == KansoMotionTier.none ||
+        MediaQuery.disableAnimationsOf(context);
+    if (widget.active && !disabled) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: widget.size * 2.2,
+      height: widget.size * 2.2,
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          if (widget.active)
+            AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                final v = _ctrl.value;
+                return Transform.scale(
+                  scale: 0.7 + v * 1.4,
+                  child: Container(
+                    width: widget.size,
+                    height: widget.size,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: widget.color.withValues(alpha: (1.0 - v) * 0.45),
+                    ),
+                  ),
+                );
+              },
+            ),
+          Container(
+            width: widget.size,
+            height: widget.size,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.color,
+              boxShadow: widget.active
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: widget.color.withValues(alpha: 0.45),
+                        blurRadius: 6,
+                      ),
+                    ]
+                  : const <BoxShadow>[],
+            ),
+          ),
+        ],
       ),
     );
   }

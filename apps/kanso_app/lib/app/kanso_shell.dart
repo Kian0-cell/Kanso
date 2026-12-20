@@ -170,11 +170,22 @@ class _KansoShellState extends ConsumerState<KansoShell> {
               opacity: i == _selectedIndex ? 1.0 : 0.0,
               duration: KansoMotion.effectiveDuration(
                 context,
-                KansoMotion.durationFast,
+                KansoMotion.durationTab,
                 tier: state.settings.motionTier,
               ),
               curve: KansoMotion.curveEaseOut,
-              child: pages[i],
+              child: AnimatedSlide(
+                offset: i == _selectedIndex
+                    ? Offset.zero
+                    : const Offset(0, 0.015),
+                duration: KansoMotion.effectiveDuration(
+                  context,
+                  KansoMotion.durationTab,
+                  tier: state.settings.motionTier,
+                ),
+                curve: KansoMotion.curveEaseOut,
+                child: pages[i],
+              ),
             ),
           ),
       ],
@@ -507,16 +518,21 @@ class _DesktopSidebar extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 5),
-                              KansoStatusDot(
-                                kind: switch (connectionState) {
+                              KansoPulseDot(
+                                size: 6.5,
+                                active: connectionState ==
+                                        KansoConnectionVisualState.connected ||
+                                    connectionState ==
+                                        KansoConnectionVisualState.connecting,
+                                color: switch (connectionState) {
                                   KansoConnectionVisualState.connected =>
-                                    KansoStatusKind.good,
+                                    t.statusGood,
                                   KansoConnectionVisualState.connecting =>
-                                    KansoStatusKind.warn,
+                                    t.statusWarn,
                                   KansoConnectionVisualState.error =>
-                                    KansoStatusKind.error,
+                                    t.statusError,
                                   KansoConnectionVisualState.disconnected =>
-                                    KansoStatusKind.neutral,
+                                    t.textTertiary,
                                 },
                               ),
                             ],
@@ -567,7 +583,7 @@ class _DesktopSidebar extends StatelessWidget {
   }
 }
 
-class _SidebarItem extends StatelessWidget {
+class _SidebarItem extends StatefulWidget {
   const _SidebarItem({
     required this.icon,
     required this.label,
@@ -583,58 +599,118 @@ class _SidebarItem extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
+  State<_SidebarItem> createState() => _SidebarItemState();
+}
+
+class _SidebarItemState extends State<_SidebarItem> {
+  bool _down = false;
+  bool _hovered = false;
+
+  @override
   Widget build(BuildContext context) {
     final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 2),
       child: Tooltip(
-        message: collapsed ? label : '',
-        child: Material(
-          color: selected ? t.accentSoft : KansoColors.transparent,
-          borderRadius: BorderRadius.circular(KansoRadii.control),
-          child: InkWell(
-            onTap: onTap,
-            borderRadius: BorderRadius.circular(KansoRadii.control),
-            child: Container(
-              height: KansoSpacing.primaryControlHeight,
-              padding: EdgeInsets.symmetric(horizontal: collapsed ? 0 : 12),
-              alignment: collapsed ? Alignment.center : Alignment.centerLeft,
-              child: Row(
-                mainAxisSize: collapsed ? MainAxisSize.min : MainAxisSize.max,
-                children: <Widget>[
-                  if (!collapsed)
-                    AnimatedContainer(
-                      duration: KansoMotion.durationFast,
-                      width: 3,
-                      height: selected ? 18 : 0,
-                      margin: const EdgeInsets.only(right: 8),
-                      decoration: BoxDecoration(
-                        color: selected ? t.accent : KansoColors.transparent,
-                        borderRadius: BorderRadius.circular(KansoRadii.pill),
-                      ),
-                    ),
-                  Icon(
-                    icon,
-                    size: 18,
-                    color: selected ? t.accent : t.textSecondary,
+        message: widget.collapsed ? widget.label : '',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() {
+            _hovered = false;
+            _down = false;
+          }),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapDown: (_) => setState(() => _down = true),
+            onTapCancel: () => setState(() => _down = false),
+            onTapUp: (_) {
+              setState(() => _down = false);
+              widget.onTap();
+            },
+            child: AnimatedScale(
+              scale: (_down && !disableAnim) ? 0.955 : 1.0,
+              duration: disableAnim
+                  ? Duration.zero
+                  : (_down
+                      ? KansoMotion.durationPress
+                      : const Duration(milliseconds: 200)),
+              curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+              child: AnimatedContainer(
+                duration:
+                    disableAnim ? Duration.zero : KansoMotion.durationFast,
+                curve: KansoMotion.curveEaseOut,
+                height: KansoSpacing.primaryControlHeight,
+                padding:
+                    EdgeInsets.symmetric(horizontal: widget.collapsed ? 0 : 12),
+                alignment:
+                    widget.collapsed ? Alignment.center : Alignment.centerLeft,
+                decoration: BoxDecoration(
+                  color: widget.selected
+                      ? t.accentSoft
+                      : (_hovered
+                          ? t.surfaceSubtle.withValues(alpha: 0.72)
+                          : KansoColors.transparent),
+                  borderRadius: BorderRadius.circular(KansoRadii.control),
+                  border: Border.all(
+                    color: widget.selected
+                        ? t.accent.withValues(alpha: 0.24)
+                        : KansoColors.transparent,
+                    width: KansoRadii.hairlineWidth(context),
                   ),
-                  if (!collapsed) ...<Widget>[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KansoTypography.bodyPrimary(
-                          selected ? t.accent : t.textPrimary,
-                        ).copyWith(
-                          fontWeight:
-                              selected ? FontWeight.w600 : FontWeight.w400,
+                ),
+                child: Row(
+                  mainAxisSize:
+                      widget.collapsed ? MainAxisSize.min : MainAxisSize.max,
+                  children: <Widget>[
+                    if (!widget.collapsed)
+                      AnimatedContainer(
+                        duration: disableAnim
+                            ? Duration.zero
+                            : KansoMotion.durationFast,
+                        curve: Curves.easeOutBack,
+                        width: 3,
+                        height: widget.selected ? 18 : 0,
+                        margin: const EdgeInsets.only(right: 8),
+                        decoration: BoxDecoration(
+                          color: widget.selected
+                              ? t.accent
+                              : KansoColors.transparent,
+                          borderRadius: BorderRadius.circular(KansoRadii.pill),
                         ),
                       ),
+                    AnimatedScale(
+                      scale: widget.selected && !disableAnim ? 1.08 : 1.0,
+                      duration: disableAnim
+                          ? Duration.zero
+                          : KansoMotion.durationFast,
+                      curve: Curves.easeOutBack,
+                      child: Icon(
+                        widget.icon,
+                        size: 18,
+                        color: widget.selected ? t.accent : t.textSecondary,
+                      ),
                     ),
+                    if (!widget.collapsed) ...<Widget>[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          widget.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.bodyPrimary(
+                            widget.selected ? t.accent : t.textPrimary,
+                          ).copyWith(
+                            fontWeight: widget.selected
+                                ? FontWeight.w600
+                                : FontWeight.w400,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
-                ],
+                ),
               ),
             ),
           ),

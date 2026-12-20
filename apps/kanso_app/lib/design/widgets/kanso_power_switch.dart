@@ -38,6 +38,7 @@ class KansoPowerSwitch extends StatefulWidget {
 class _KansoPowerSwitchState extends State<KansoPowerSwitch>
     with TickerProviderStateMixin {
   bool _pressed = false;
+  bool _hovered = false;
   late final AnimationController _spinController;
   late final AnimationController _shakeController;
   late final AnimationController _pulseController;
@@ -152,99 +153,144 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
             KansoConnectionVisualState.error => '重试连接',
             KansoConnectionVisualState.disconnected => '启动连接',
           },
-          child: GestureDetector(
-            onTapDown: (_) => setState(() => _pressed = true),
-            onTapCancel: () => setState(() => _pressed = false),
-            onTapUp: (_) {
-              setState(() => _pressed = false);
-              KansoHaptics.medium();
-              widget.onToggle();
-            },
-            child: AnimatedScale(
-              scale: _pressed && !disableAnim ? 0.97 : 1.0,
-              duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
-              curve: KansoMotion.curveEaseOut,
-              child: SizedBox(
-                width: widget.size,
-                height: widget.size,
-                child: Stack(
-                  alignment: Alignment.center,
-                  children: <Widget>[
-                    if (widget.state == KansoConnectionVisualState.connected &&
-                        !disableAnim)
-                      AnimatedBuilder(
-                        animation: _pulseController,
-                        builder: (context, _) {
-                          final v = _pulseController.value;
-                          final scale = 1.0 + v * 0.24;
-                          final alpha = (1.0 - v) * 0.28;
-                          return Transform.scale(
-                            scale: scale,
-                            child: Container(
-                              width: widget.size,
-                              height: widget.size,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: t.accent.withValues(alpha: alpha),
-                                  width: 2.0,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    AnimatedContainer(
-                      duration: disableAnim
-                          ? Duration.zero
-                          : KansoMotion.durationFast,
-                      width: widget.size,
-                      height: widget.size,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: bg,
-                        border: Border.all(
-                          color: widget.state ==
-                                  KansoConnectionVisualState.connecting
-                              ? t.borderHairline
-                              : ring,
-                          width: KansoRadii.hairlineWidth(context),
-                        ),
-                        boxShadow: widget.state ==
-                                KansoConnectionVisualState.connected
-                            ? <BoxShadow>[
-                                BoxShadow(
-                                  color: t.accent.withValues(alpha: 0.36),
-                                  blurRadius: 20,
-                                  spreadRadius: -2,
-                                ),
-                              ]
-                            : widget.state == KansoConnectionVisualState.error
-                                ? <BoxShadow>[
-                                    BoxShadow(
-                                      color:
-                                          t.statusError.withValues(alpha: 0.28),
-                                      blurRadius: 16,
-                                      spreadRadius: -2,
+          child: MouseRegion(
+            cursor: SystemMouseCursors.click,
+            onEnter: (_) => setState(() => _hovered = true),
+            onExit: (_) => setState(() {
+              _hovered = false;
+              _pressed = false;
+            }),
+            child: GestureDetector(
+              onTapDown: (_) => setState(() => _pressed = true),
+              onTapCancel: () => setState(() => _pressed = false),
+              onTapUp: (_) {
+                setState(() => _pressed = false);
+                KansoHaptics.medium();
+                widget.onToggle();
+              },
+              child: AnimatedScale(
+                scale: disableAnim
+                    ? 1.0
+                    : (_pressed ? 0.92 : (_hovered ? 1.04 : 1.0)),
+                duration: disableAnim
+                    ? Duration.zero
+                    : (_pressed
+                        ? KansoMotion.durationPress
+                        : const Duration(milliseconds: 240)),
+                curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+                child: SizedBox(
+                  width: widget.size,
+                  height: widget.size,
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: <Widget>[
+                      if (widget.state == KansoConnectionVisualState.connected &&
+                          !disableAnim)
+                        AnimatedBuilder(
+                          animation: _pulseController,
+                          builder: (context, _) {
+                            final v1 = _pulseController.value;
+                            final v2 = (v1 + 0.5) % 1.0;
+                            return Stack(
+                              alignment: Alignment.center,
+                              children: <Widget>[
+                                Transform.scale(
+                                  scale: 1.0 + v1 * 0.34,
+                                  child: Container(
+                                    width: widget.size,
+                                    height: widget.size,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: t.accent
+                                            .withValues(alpha: (1.0 - v1) * 0.30),
+                                        width: 1.8,
+                                      ),
                                     ),
-                                  ]
-                                : const <BoxShadow>[],
-                      ),
-                      child: Icon(
-                        Icons.power_settings_new_rounded,
-                        size: widget.size * 0.44,
-                        color: fg,
-                      ),
-                    ),
-                    if (widget.state == KansoConnectionVisualState.connecting)
-                      RotationTransition(
-                        turns: _spinController,
-                        child: CustomPaint(
-                          size: Size.square(widget.size),
-                          painter: _ConnectingArcPainter(color: ring),
+                                  ),
+                                ),
+                                Transform.scale(
+                                  scale: 1.0 + v2 * 0.34,
+                                  child: Container(
+                                    width: widget.size,
+                                    height: widget.size,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: t.accent
+                                            .withValues(alpha: (1.0 - v2) * 0.22),
+                                        width: 1.4,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      AnimatedContainer(
+                        duration: disableAnim
+                            ? Duration.zero
+                            : KansoMotion.durationFast,
+                        width: widget.size,
+                        height: widget.size,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: bg,
+                          border: Border.all(
+                            color: widget.state ==
+                                    KansoConnectionVisualState.connecting
+                                ? t.borderHairline
+                                : ring,
+                            width: KansoRadii.hairlineWidth(context),
+                          ),
+                          boxShadow: widget.state ==
+                                  KansoConnectionVisualState.connected
+                              ? <BoxShadow>[
+                                  BoxShadow(
+                                    color: t.accent.withValues(
+                                      alpha: _hovered ? 0.52 : 0.38,
+                                    ),
+                                    blurRadius: _hovered ? 28 : 20,
+                                    spreadRadius: _hovered ? 0 : -2,
+                                  ),
+                                ]
+                              : widget.state == KansoConnectionVisualState.error
+                                  ? <BoxShadow>[
+                                      BoxShadow(
+                                        color: t.statusError
+                                            .withValues(alpha: 0.32),
+                                        blurRadius: 18,
+                                        spreadRadius: -2,
+                                      ),
+                                    ]
+                                  : _hovered
+                                      ? <BoxShadow>[
+                                          BoxShadow(
+                                            color: t.accent
+                                                .withValues(alpha: 0.16),
+                                            blurRadius: 16,
+                                            spreadRadius: -2,
+                                          ),
+                                        ]
+                                      : const <BoxShadow>[],
+                        ),
+                        child: Icon(
+                          Icons.power_settings_new_rounded,
+                          size: widget.size * 0.44,
+                          color: fg,
                         ),
                       ),
-                  ],
+                      if (widget.state == KansoConnectionVisualState.connecting)
+                        RotationTransition(
+                          turns: _spinController,
+                          child: CustomPaint(
+                            size: Size.square(widget.size),
+                            painter: _ConnectingArcPainter(color: ring),
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

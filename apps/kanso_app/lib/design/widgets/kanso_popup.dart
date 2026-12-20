@@ -328,40 +328,48 @@ class KansoRadialRingGauge extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final clamped = ratio.clamp(0.0, 1.0);
-    final pct = (clamped * 100).round();
-    return SizedBox(
-      width: size,
-      height: size,
-      child: Stack(
-        alignment: Alignment.center,
-        children: <Widget>[
-          CustomPaint(
-            size: Size.square(size),
-            painter: _TickRingPainter(
-              ratio: clamped,
-              activeColor: t.accent,
-              trackColor: t.borderHairline,
-            ),
-          ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0.0, end: clamped),
+      duration: disableAnim ? Duration.zero : const Duration(milliseconds: 520),
+      curve: KansoMotion.curveEaseOut,
+      builder: (context, animatedRatio, _) {
+        final pct = (animatedRatio * 100).round();
+        return SizedBox(
+          width: size,
+          height: size,
+          child: Stack(
+            alignment: Alignment.center,
             children: <Widget>[
-              Text(
-                '$pct%',
-                style: KansoTypography.codeMono(t.textPrimary).copyWith(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
+              CustomPaint(
+                size: Size.square(size),
+                painter: _TickRingPainter(
+                  ratio: animatedRatio,
+                  activeColor: t.accent,
+                  trackColor: t.borderHairline,
                 ),
               ),
-              Text(
-                label,
-                style: KansoTypography.bodySecondary(t.textTertiary)
-                    .copyWith(fontSize: 10),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  Text(
+                    '$pct%',
+                    style: KansoTypography.codeMono(t.textPrimary).copyWith(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  Text(
+                    label,
+                    style: KansoTypography.bodySecondary(t.textTertiary)
+                        .copyWith(fontSize: 10),
+                  ),
+                ],
               ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -424,21 +432,48 @@ class KansoAnimatedPress extends StatefulWidget {
 
 class _KansoAnimatedPressState extends State<KansoAnimatedPress> {
   bool _down = false;
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    return GestureDetector(
-      behavior: HitTestBehavior.translucent,
-      onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
-      onTapCancel: widget.onTap == null ? null : () => setState(() => _down = false),
-      onTapUp: widget.onTap == null ? null : (_) => setState(() => _down = false),
-      onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _down && !disableAnim ? 0.982 : 1.0,
-        duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
-        curve: KansoMotion.curveEaseOut,
-        child: widget.child,
+    final interactive = widget.onTap != null;
+    final targetScale = !interactive || disableAnim
+        ? 1.0
+        : (_down ? 0.962 : (_hovered ? 1.008 : 1.0));
+    final dur = disableAnim
+        ? Duration.zero
+        : (_down
+            ? KansoMotion.durationPress
+            : const Duration(milliseconds: 220));
+    final curve = _down ? KansoMotion.curveEaseOut : Curves.easeOutBack;
+
+    return MouseRegion(
+      cursor: interactive ? SystemMouseCursors.click : MouseCursor.defer,
+      onEnter: interactive ? (_) => setState(() => _hovered = true) : null,
+      onExit: interactive
+          ? (_) => setState(() {
+                _hovered = false;
+                _down = false;
+              })
+          : null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTapDown: interactive ? (_) => setState(() => _down = true) : null,
+        onTapCancel: interactive ? () => setState(() => _down = false) : null,
+        onTapUp: interactive ? (_) => setState(() => _down = false) : null,
+        onTap: widget.onTap == null
+            ? null
+            : () {
+                KansoHaptics.light();
+                widget.onTap?.call();
+              },
+        child: AnimatedScale(
+          scale: targetScale,
+          duration: dur,
+          curve: curve,
+          child: widget.child,
+        ),
       ),
     );
   }
