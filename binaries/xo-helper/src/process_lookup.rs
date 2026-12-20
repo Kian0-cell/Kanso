@@ -2,7 +2,7 @@
 //! `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`, and `QueryFullProcessImageNameW`,
 //! with a bounded short-TTL LRU cache and case-insensitive game bypass matching.
 
-use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::net::SocketAddr;
 use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -102,6 +102,7 @@ fn query_owner_process(is_udp: bool, local: SocketAddr) -> Option<XoProcessInfo>
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn lookup_tcp_pid(local: SocketAddr) -> Option<u32> {
+    use std::net::{IpAddr, Ipv4Addr};
     use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedTcpTable, MIB_TCPTABLE_OWNER_PID, TCP_TABLE_OWNER_PID_ALL,
@@ -165,6 +166,7 @@ fn lookup_tcp_pid(local: SocketAddr) -> Option<u32> {
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn lookup_udp_pid(local: SocketAddr) -> Option<u32> {
+    use std::net::{IpAddr, Ipv4Addr};
     use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
     use windows_sys::Win32::NetworkManagement::IpHelper::{
         GetExtendedUdpTable, MIB_UDPTABLE_OWNER_PID, UDP_TABLE_OWNER_PID,
