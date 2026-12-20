@@ -2,6 +2,14 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.4] — REALITY (X25519MLKEM768), Hysteria2 QUIC, VLESS Transports & System Proxy Fix
+
+### Highlights
+- **REALITY TLS 1.3 Client (`xo-tls` / `xo-proto`)**: Pure-Rust RFC 8446 client handshake reusing `aws-lc-rs 1.20.0`, advertising hybrid post-quantum `X25519MLKEM768` (`0x11ec`) before `X25519` (aligned with Xray >= v26.9.8), sealing authenticated `SessionID`, verifying Ed25519 `HMAC-SHA512` pseudo-cert signatures (`XoError::RealityFallbackDetected` on silent fallback), `CertificateVerify`, `Finished`, ALPN, and `KeyUpdate`.
+- **Hysteria2 QUIC Outbound (`xo-proto`)**: Wired live `quinn 0.11.12` outbound with connection reuse, port hopping, RFC 9114 HTTP/3 control stream + static QPACK `POST /auth` (`233`), `0x401` TCP bidirectional streams, fragmented `UDPMessage` datagram relay, and expanded `Hy2SkipVerify` signature schemes.
+- **VLESS Carrier Transports (`xo-proto`)**: Added live HTTP/2 gRPC (`gun` / `multiMode`) client pump and wired `WebSocket`, `HttpUpgrade`, `Grpc`, and `XHttp` orthogonally into `XoVlessOutbound` (with automatic default ALPN selection for TLS and REALITY).
+- **Windows System Proxy Fix (`xo-ctl` / `kanso_app`)**: Fixed `XO_SHARED_SQLITE_FORBIDDEN` in `frb_apply_system_proxy` by placing the placeholder exchange dir as a sibling (`shared_exchange`) instead of nested inside `private_db`; ensured failed proxy startup stops the embedded listener; displayed full `Google` / `GitHub` probe labels in the dashboard status card.
+
 ## [0.1.3] — Post-Quantum VLESS Encryption & Local Persistence
 
 ### Highlights
