@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../design/kanso_design.dart';
 import 'kanso_ip_info.dart';
+import 'kanso_service_probe.dart';
 
 /// Top-level orthogonal run mode (ARCHITECTURE.md §10.2).
 /// Never use bare word "代理" for run mode.
@@ -404,12 +405,21 @@ class KansoAppState {
     this.memAvailableBytes,
     this.upBps,
     this.downBps,
+    this.peakUpBps = 0,
+    this.peakDownBps = 0,
+    this.totalUpBytes = 0,
+    this.totalDownBytes = 0,
     this.todayTotalBytes,
     this.speedHistoryUp = const <double>[],
     this.speedHistoryDown = const <double>[],
     this.ipInfo,
     this.ipRefreshing = false,
     this.ipMasked = false,
+    this.connectedSince,
+    this.systemProxyEnabled = false,
+    this.appRssBytes,
+    this.serviceProbes = KansoTelemetryService.defaultTargets,
+    this.dnsQueries = const <KansoTimelineRow>[],
     this.activeNodeName,
     this.activeNodeRttMs,
     this.nodes = const <KansoProxyNode>[],
@@ -470,12 +480,21 @@ class KansoAppState {
   final int? memAvailableBytes;
   final int? upBps;
   final int? downBps;
+  final int peakUpBps;
+  final int peakDownBps;
+  final int totalUpBytes;
+  final int totalDownBytes;
   final int? todayTotalBytes;
   final List<double> speedHistoryUp;
   final List<double> speedHistoryDown;
   final KansoIpSnapshot? ipInfo;
   final bool ipRefreshing;
   final bool ipMasked;
+  final DateTime? connectedSince;
+  final bool systemProxyEnabled;
+  final int? appRssBytes;
+  final List<KansoServiceProbeResult> serviceProbes;
+  final List<KansoTimelineRow> dnsQueries;
   final String? activeNodeName;
   final int? activeNodeRttMs;
   final List<KansoProxyNode> nodes;
@@ -520,12 +539,22 @@ class KansoAppState {
     int? memAvailableBytes,
     int? upBps,
     int? downBps,
+    int? peakUpBps,
+    int? peakDownBps,
+    int? totalUpBytes,
+    int? totalDownBytes,
     int? todayTotalBytes,
     List<double>? speedHistoryUp,
     List<double>? speedHistoryDown,
     KansoIpSnapshot? ipInfo,
     bool? ipRefreshing,
     bool? ipMasked,
+    DateTime? connectedSince,
+    bool clearConnectedSince = false,
+    bool? systemProxyEnabled,
+    int? appRssBytes,
+    List<KansoServiceProbeResult>? serviceProbes,
+    List<KansoTimelineRow>? dnsQueries,
     String? activeNodeName,
     int? activeNodeRttMs,
     List<KansoProxyNode>? nodes,
@@ -557,12 +586,23 @@ class KansoAppState {
       memAvailableBytes: memAvailableBytes ?? this.memAvailableBytes,
       upBps: upBps ?? this.upBps,
       downBps: downBps ?? this.downBps,
+      peakUpBps: peakUpBps ?? this.peakUpBps,
+      peakDownBps: peakDownBps ?? this.peakDownBps,
+      totalUpBytes: totalUpBytes ?? this.totalUpBytes,
+      totalDownBytes: totalDownBytes ?? this.totalDownBytes,
       todayTotalBytes: todayTotalBytes ?? this.todayTotalBytes,
       speedHistoryUp: speedHistoryUp ?? this.speedHistoryUp,
       speedHistoryDown: speedHistoryDown ?? this.speedHistoryDown,
       ipInfo: ipInfo ?? this.ipInfo,
       ipRefreshing: ipRefreshing ?? this.ipRefreshing,
       ipMasked: ipMasked ?? this.ipMasked,
+      connectedSince: clearConnectedSince
+          ? null
+          : (connectedSince ?? this.connectedSince),
+      systemProxyEnabled: systemProxyEnabled ?? this.systemProxyEnabled,
+      appRssBytes: appRssBytes ?? this.appRssBytes,
+      serviceProbes: serviceProbes ?? this.serviceProbes,
+      dnsQueries: dnsQueries ?? this.dnsQueries,
       activeNodeName: activeNodeName ?? this.activeNodeName,
       activeNodeRttMs: activeNodeRttMs ?? this.activeNodeRttMs,
       nodes: nodes ?? this.nodes,

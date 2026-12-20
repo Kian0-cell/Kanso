@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../design/kanso_design.dart';
 import 'kanso_ip_info.dart';
 import 'kanso_models.dart';
+import 'kanso_service_probe.dart';
 
 /// Backend adapter contract decoupling UI/providers from the generated FRB module
 /// (allowing clean widget tests without requiring the native DLL to be loaded).
@@ -104,7 +105,13 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final next = state.connectionState == KansoConnectionVisualState.connected
         ? KansoConnectionVisualState.disconnected
         : KansoConnectionVisualState.connected;
-    state = state.copyWith(connectionState: next, clearBanner: true);
+    state = state.copyWith(
+      connectionState: next,
+      connectedSince:
+          next == KansoConnectionVisualState.connected ? DateTime.now() : null,
+      clearConnectedSince: next != KansoConnectionVisualState.connected,
+      clearBanner: true,
+    );
   }
 
   void dismissBanner() {
@@ -348,6 +355,42 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(ipInfo: snap, ipRefreshing: false);
   }
 
+  void refreshMemory() {
+    final rss = KansoTelemetryService.currentAppRssBytes();
+    if (rss != null) {
+      state = state.copyWith(appRssBytes: rss);
+    }
+  }
+
+  Future<void> probeServices() async {
+    final targets = KansoTelemetryService.defaultTargets;
+    state = state.copyWith(
+      serviceProbes: targets
+          .map((t) => t.copyWith(checking: true, failed: false))
+          .toList(growable: false),
+    );
+    final results = await Future.wait(
+      targets.map(KansoTelemetryService.probe),
+    );
+    state = state.copyWith(serviceProbes: results);
+  }
+
+  void toggleSystemProxy(bool enabled) {
+    state = state.copyWith(systemProxyEnabled: enabled);
+  }
+
+  void toggleLanProxy(bool enabled) {
+    state = state.copyWith(
+      settings: state.settings.copyWith(allowLan: enabled),
+    );
+  }
+
+  void toggleTunMode(bool enabled) {
+    state = state.copyWith(
+      settings: state.settings.copyWith(useTunMode: enabled),
+    );
+  }
+
   void pushRateSample(int upBps, int downBps) {
     const maxSamples = 60;
     final nextUp = <double>[...state.speedHistoryUp, upBps.toDouble()];
@@ -355,6 +398,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(
       upBps: upBps,
       downBps: downBps,
+      peakUpBps: upBps > state.peakUpBps ? upBps : state.peakUpBps,
+      peakDownBps: downBps > state.peakDownBps ? downBps : state.peakDownBps,
       speedHistoryUp: nextUp.length > maxSamples
           ? nextUp.sublist(nextUp.length - maxSamples)
           : nextUp,

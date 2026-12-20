@@ -579,10 +579,30 @@ class _SidebarItem extends StatelessWidget {
   }
 }
 
-class _CustomWindowBar extends StatelessWidget {
+class _CustomWindowBar extends StatefulWidget {
   const _CustomWindowBar({this.onOpenTrayMode});
 
   final VoidCallback? onOpenTrayMode;
+
+  @override
+  State<_CustomWindowBar> createState() => _CustomWindowBarState();
+}
+
+class _CustomWindowBarState extends State<_CustomWindowBar> {
+  bool _pinned = false;
+
+  void _togglePin() {
+    final next = !_pinned;
+    try {
+      final w = WindowManager.instance.getCurrent();
+      if (w != null) {
+        w.isAlwaysOnTop = next;
+      }
+    } catch (_) {
+      // Ignore on unsupported hosts.
+    }
+    setState(() => _pinned = next);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -633,12 +653,22 @@ class _CustomWindowBar extends StatelessWidget {
               ),
             ),
           ),
-          if (onOpenTrayMode != null)
+          IconButton(
+            iconSize: 14,
+            visualDensity: VisualDensity.compact,
+            tooltip: _pinned ? '取消置顶' : '窗口置顶',
+            onPressed: _togglePin,
+            icon: Icon(
+              _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              color: _pinned ? t.accent : t.textTertiary,
+            ),
+          ),
+          if (widget.onOpenTrayMode != null)
             IconButton(
               iconSize: 14,
               visualDensity: VisualDensity.compact,
               tooltip: '托盘速控模式',
-              onPressed: onOpenTrayMode,
+              onPressed: widget.onOpenTrayMode,
               icon: Icon(
                 Icons.picture_in_picture_alt_outlined,
                 color: t.textTertiary,
