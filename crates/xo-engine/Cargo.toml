@@ -1,0 +1,37 @@
+[package]
+name = "xo-engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+ios-low-mem = [
+    "xo-core/ios-low-mem",
+    "xo-router/ios-low-mem",
+    "xo-dns/ios-low-mem",
+    "xo-tls/ios-low-mem",
+    "xo-proto/ios-low-mem",
+]
+
+[dependencies]
+arc-swap.workspace = true
+rustc-hash.workspace = true
+serde.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "rt", "sync", "time"] }
+tokio-util.workspace = true
+tracing.workspace = true
+xo-core.workspace = true
+xo-dns.workspace = true
+xo-proto.workspace = true
+xo-router.workspace = true
+xo-tls.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+xo-sub.workspace = true
+
+[lints]
+workspace = true

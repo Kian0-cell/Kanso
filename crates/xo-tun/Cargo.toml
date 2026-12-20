@@ -1,0 +1,40 @@
+[package]
+name = "xo-tun"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = []
+ios-low-mem = [
+    "xo-core/ios-low-mem",
+    "xo-dns/ios-low-mem",
+    "xo-proto/ios-low-mem",
+    "xo-router/ios-low-mem",
+    "xo-engine/ios-low-mem",
+]
+
+[dependencies]
+xo-core.workspace = true
+xo-dns.workspace = true
+xo-proto.workspace = true
+xo-router.workspace = true
+xo-engine.workspace = true
+etherparse.workspace = true
+smoltcp.workspace = true
+tokio = { workspace = true, features = ["rt", "sync", "time", "io-util", "macros"] }
+tokio-util = { workspace = true, features = ["rt"] }
+tracing.workspace = true
+arc-swap.workspace = true
+lru.workspace = true
+rustc-hash.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time", "sync", "net", "io-util"] }
+xo-sub.workspace = true
+tempfile.workspace = true

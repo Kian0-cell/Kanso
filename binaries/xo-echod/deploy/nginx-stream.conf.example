@@ -1,0 +1,18 @@
+# Nginx stream passthrough example for xo-echod.
+# CRITICAL: NEVER terminate TLS in nginx http{} block — doing so destroys client
+# JA4 / HTTP/2 fingerprints! Use stream{} with ssl_preread and optional PROXY v2.
+
+stream {
+    map $ssl_preread_server_name $backend {
+        diag.example.com  127.0.0.1:8443;
+        default           127.0.0.1:443;
+    }
+
+    server {
+        listen 443 reuseport;
+        listen [::]:443 reuseport;
+        ssl_preread on;
+        proxy_protocol on; # Pair with XO_ECHOD_PROXY_PROTOCOL=v2 on a dedicated port!
+        proxy_pass $backend;
+    }
+}

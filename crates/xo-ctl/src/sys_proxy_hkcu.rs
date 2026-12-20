@@ -1,0 +1,247 @@
+//! User-space Windows `HKCU` system proxy manager (runs inside `xo-ctl`, NOT
+//! inside `SYSTEM` `XoHelperService`, so changes hit the interactive user's hive).
+//!
+//! Saves backup JSON strictly inside `paths.private_db_dir()` and calls
+//! `InternetSetOptionW(SETTINGS_CHANGED)` + `REFRESH` after every modification.
+
+use serde::{Deserialize, Serialize};
+use xo_core::XoError;
+
+use crate::paths::XoDataPaths;
+
+/// Saved snapshot of user `HKCU\...\Internet Settings` values for exact restoration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoSysProxyBackup {
+    pub proxy_enable: Option<u32>,
+    pub proxy_server: Option<String>,
+    pub proxy_override: Option<String>,
+}
+
+/// Enable WinINET system proxy in `HKCU` (backing up prior settings first).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn enable_hkcu_system_proxy(
+    paths: &XoDataPaths,
+    server: &str,
+    bypass_list: &str,
+) -> Result<(), XoError> {
+    let subkey = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+    // Save backup only if not already backed up (preserves true original user state).
+    let backup_path = paths.sys_proxy_backup_path();
+    if !backup_path.exists() {
+        let backup = XoSysProxyBackup {
+            proxy_enable: read_hkcu_dword(subkey, "ProxyEnable"),
+            proxy_server: read_hkcu_sz(subkey, "ProxyServer"),
+            proxy_override: read_hkcu_sz(subkey, "ProxyOverride"),
+        };
+        std::fs::create_dir_all(paths.private_db_dir())?;
+        let json = serde_json::to_vec_pretty(&backup)
+            .map_err(|e| XoError::SystemPolicy(format!("serialize proxy backup: {e}")))?;
+        std::fs::write(&backup_path, json)?;
+    }
+
+    write_hkcu_dword(subkey, "ProxyEnable", 1)?;
+    write_hkcu_sz(subkey, "ProxyServer", server)?;
+    write_hkcu_sz(subkey, "ProxyOverride", bypass_list)?;
+    notify_wininet_changed();
+    Ok(())
+}
+
+/// Restore original WinINET system proxy values from `private_db_dir` backup.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn restore_hkcu_system_proxy(paths: &XoDataPaths) -> Result<(), XoError> {
+    let backup_path = paths.sys_proxy_backup_path();
+    if !backup_path.exists() {
+        return Ok(());
+    }
+    let bytes = std::fs::read(&backup_path)?;
+    let backup: XoSysProxyBackup = serde_json::from_slice(&bytes)
+        .map_err(|e| XoError::SystemPolicy(format!("parse proxy backup: {e}")))?;
+    let subkey = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
+
+    match backup.proxy_enable {
+        Some(v) => write_hkcu_dword(subkey, "ProxyEnable", v)?,
+        None => delete_hkcu_value(subkey, "ProxyEnable"),
+    }
+    match backup.proxy_server.as_deref() {
+        Some(s) => write_hkcu_sz(subkey, "ProxyServer", s)?,
+        None => delete_hkcu_value(subkey, "ProxyServer"),
+    }
+    match backup.proxy_override.as_deref() {
+        Some(s) => write_hkcu_sz(subkey, "ProxyOverride", s)?,
+        None => delete_hkcu_value(subkey, "ProxyOverride"),
+    }
+
+    notify_wininet_changed();
+    let _ = std::fs::remove_file(&backup_path);
+    Ok(())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn notify_wininet_changed() {
+    use windows_sys::Win32::Networking::WinInet::{
+        INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED, InternetSetOptionW,
+    };
+    // SAFETY: Passing NULL handle and 0-length buffer is the documented WinINET
+    // broadcast notifying running browsers/apps to reload proxy settings.
+    unsafe {
+        let _ = InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, std::ptr::null(), 0);
+        let _ = InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_REFRESH, std::ptr::null(), 0);
+    }
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn read_hkcu_dword(subkey: &str, name: &str) -> Option<u32> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, REG_DWORD, RRF_RT_REG_DWORD, RegGetValueW,
+    };
+    let sk: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let vn: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut val = 0u32;
+    let mut ty = 0u32;
+    let mut sz = std::mem::size_of::<u32>() as u32;
+    // SAFETY: Output pointers are properly aligned stack locals; strings are NUL-terminated.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sk.as_ptr(),
+            vn.as_ptr(),
+            RRF_RT_REG_DWORD,
+            &mut ty,
+            (&mut val as *mut u32).cast(),
+            &mut sz,
+        )
+    };
+    (rc == 0 && ty == REG_DWORD).then_some(val)
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn read_hkcu_sz(subkey: &str, name: &str) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let sk: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let vn: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut sz = 0u32;
+    // SAFETY: First call queries required byte size.
+    let rc = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sk.as_ptr(),
+            vn.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut sz,
+        )
+    };
+    if rc != 0 || sz == 0 {
+        return None;
+    }
+    let u16_len = (sz as usize).div_ceil(2);
+    let mut buf = vec![0u16; u16_len];
+    // SAFETY: `buf` holds at least `sz` bytes.
+    let rc2 = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            sk.as_ptr(),
+            vn.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut sz,
+        )
+    };
+    if rc2 != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    String::from_utf16(buf.get(..end)?).ok()
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn write_hkcu_dword(subkey: &str, name: &str, value: u32) -> Result<(), XoError> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, RegCloseKey, RegOpenKeyExW, RegSetValueExW,
+    };
+    let sk: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let vn: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut hkey = std::ptr::null_mut();
+    // SAFETY: `hkey` receives an open handle closed unconditionally before return.
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) };
+    if rc != 0 {
+        return Err(XoError::SystemPolicy(format!("RegOpenKeyExW HKCU failed: {rc}")));
+    }
+    let bytes = value.to_le_bytes();
+    // SAFETY: `hkey` is valid; `bytes` has exact length 4 for REG_DWORD.
+    let set_rc = unsafe { RegSetValueExW(hkey, vn.as_ptr(), 0, REG_DWORD, bytes.as_ptr(), bytes.len() as u32) };
+    // SAFETY: Matches successful RegOpenKeyExW.
+    unsafe { RegCloseKey(hkey) };
+    if set_rc != 0 {
+        return Err(XoError::SystemPolicy(format!("RegSetValueExW DWORD failed: {set_rc}")));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn write_hkcu_sz(subkey: &str, name: &str, value: &str) -> Result<(), XoError> {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegOpenKeyExW, RegSetValueExW,
+    };
+    let sk: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let vn: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let data: Vec<u16> = value.encode_utf16().chain(Some(0)).collect();
+    let mut hkey = std::ptr::null_mut();
+    // SAFETY: `hkey` closed unconditionally before returning.
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) };
+    if rc != 0 {
+        return Err(XoError::SystemPolicy(format!("RegOpenKeyExW HKCU failed: {rc}")));
+    }
+    let byte_len = data.len().saturating_mul(2) as u32;
+    // SAFETY: `data` is NUL-terminated UTF-16 and `byte_len` counts bytes accurately.
+    let set_rc = unsafe { RegSetValueExW(hkey, vn.as_ptr(), 0, REG_SZ, data.as_ptr().cast(), byte_len) };
+    // SAFETY: Matches successful RegOpenKeyExW.
+    unsafe { RegCloseKey(hkey) };
+    if set_rc != 0 {
+        return Err(XoError::SystemPolicy(format!("RegSetValueExW SZ failed: {set_rc}")));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn delete_hkcu_value(subkey: &str, name: &str) {
+    use windows_sys::Win32::System::Registry::{
+        HKEY_CURRENT_USER, KEY_SET_VALUE, RegCloseKey, RegDeleteValueW, RegOpenKeyExW,
+    };
+    let sk: Vec<u16> = subkey.encode_utf16().chain(Some(0)).collect();
+    let vn: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
+    let mut hkey = std::ptr::null_mut();
+    // SAFETY: Best-effort cleanup; handle closed immediately.
+    unsafe {
+        if RegOpenKeyExW(HKEY_CURRENT_USER, sk.as_ptr(), 0, KEY_SET_VALUE, &mut hkey) == 0 {
+            let _ = RegDeleteValueW(hkey, vn.as_ptr());
+            RegCloseKey(hkey);
+        }
+    }
+}
+
+/// Non-Windows stub returning an explicit error without faking success.
+#[cfg(not(windows))]
+pub fn enable_hkcu_system_proxy(
+    _paths: &XoDataPaths,
+    _server: &str,
+    _bypass_list: &str,
+) -> Result<(), XoError> {
+    Err(XoError::SystemPolicy("HKCU system proxy is Windows-only".into()))
+}
+
+/// Non-Windows stub returning an explicit error without faking success.
+#[cfg(not(windows))]
+pub fn restore_hkcu_system_proxy(_paths: &XoDataPaths) -> Result<(), XoError> {
+    Ok(())
+}

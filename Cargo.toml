@@ -1,0 +1,159 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/xo-core",
+    "crates/xo-sub",
+    "crates/xo-router",
+    "crates/xo-dns",
+    "crates/xo-tls",
+    "crates/xo-proto",
+    "crates/xo-engine",
+    "crates/xo-tun",
+    "crates/xo-ipc",
+    "crates/xo-ctl",
+    "crates/xo-ffi",
+    "crates/xo-module",
+    "crates/xo-mitm",
+    "crates/xo-sync",
+    "crates/xo-diag",
+    "binaries/xo-cli",
+    "binaries/xo-echod",
+    "binaries/xo-helper",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95.0"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+indexing_slicing = "warn"
+
+[workspace.dependencies]
+# Internal crates
+xo-core = { path = "crates/xo-core", version = "0.1.0" }
+xo-sub = { path = "crates/xo-sub", version = "0.1.0" }
+xo-router = { path = "crates/xo-router", version = "0.1.0" }
+xo-dns = { path = "crates/xo-dns", version = "0.1.0" }
+xo-tls = { path = "crates/xo-tls", version = "0.1.0" }
+xo-proto = { path = "crates/xo-proto", version = "0.1.0" }
+xo-engine = { path = "crates/xo-engine", version = "0.1.0" }
+xo-tun = { path = "crates/xo-tun", version = "0.1.0" }
+xo-ipc = { path = "crates/xo-ipc", version = "0.1.0" }
+xo-ctl = { path = "crates/xo-ctl", version = "0.1.0" }
+xo-module = { path = "crates/xo-module", version = "0.1.0" }
+xo-mitm = { path = "crates/xo-mitm", version = "0.1.0" }
+xo-sync = { path = "crates/xo-sync", version = "0.1.0" }
+xo-diag = { path = "crates/xo-diag", version = "0.1.0" }
+
+# Core serialization, error & observability
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+sha2 = "0.11.3"
+ipnet = { version = "2.12.3", features = ["serde"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
+rustc-hash = "2.1.5"
+
+# Parsing & subscription compiler (xo-sub only for serde-saphyr / rusqlite)
+serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize", "serialize"] }
+base64 = "0.23.1"
+url = "2.5.9"
+percent-encoding = "2.3.2"
+rusqlite = { version = "0.44.0", default-features = false, features = ["cache", "bundled"] }
+tempfile = "3.27.0"
+
+# Compact rule indexing & read-only mmap (xo-sub & xo-router)
+fst = "0.4.7"
+daachorse = "5.1.0"
+prefix-trie = { version = "0.10.2", default-features = false, features = ["ipnet"] }
+regex-lite = "0.1.9"
+maxminddb = { version = "0.34.0", features = ["mmap"] }
+memmap2 = "0.9.12"
+
+# Async runtime & TLS (xo-dns, xo-tls, xo-proto, xo-engine, xo-cli; aws-lc-rs only, zero ring)
+tokio = { version = "1.54.2", default-features = false }
+tokio-util = "0.7.20"
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12", "logging"] }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws-lc-rs", "logging", "tls12"] }
+rustls-pki-types = "1.16.0"
+webpki-roots = "1.0.12"
+ja4 = { version = "0.3.3", default-features = false, features = ["aws-lc-rs"] }
+tokio-tungstenite = "0.30.0"
+h2 = "0.4.21"
+quinn = { version = "0.11.12", default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs", "log", "bloom"] }
+quinn-proto = { version = "0.11.19", default-features = false, features = ["rustls-aws-lc-rs", "aws-lc-rs"] }
+arc-swap = "1.9.5"
+shadowsocks-crypto = { version = "0.8.0", default-features = false, features = ["v1-aead", "v2", "aws-lc"] }
+bytes = "1.12.2"
+http = "1.6.0"
+futures-util = "0.3.34"
+blake2 = "0.11.0"
+subtle = "2.6.1"
+getrandom = "0.4.4"
+socket2 = "0.6.7"
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "pem", "aws_lc_rs", "zeroize", "x509-parser"] }
+lru = "0.19.2"
+zeroize = { version = "1.8.2", features = ["derive"] }
+
+# MITM modules, jq & QuickJS-NG sandbox (Phase 7)
+# CRITICAL: NEVER enable `rust-alloc` or `allocator` on rquickjs (turns set_memory_limit into a Noop!).
+rquickjs = { version = "0.15.0", default-features = false, features = ["futures", "array-buffer", "parallel"] }
+jaq-core = "3.1.2"
+jaq-std = "3.0.4"
+jaq-json = "2.0.3"
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] }
+brotli = "9.1.6"
+zstd = "0.14.5"
+
+# Tier 2 protocols, E2EE sync & redacted diagnostic bundles (Phase 8)
+# CRITICAL: gotatun MUST keep default-features = false + aws-lc-rs (zero ring);
+#           zip >= 9.0.5 fixes RUSTSEC-2026-0548 / CVE-2026-115905.
+gotatun = { version = "0.11.0", default-features = false, features = ["aws-lc-rs"] }
+argon2 = "0.6.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "json"] }
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+md-5 = "0.11.0"
+sha3 = "0.12.0"
+crc32fast = "1.5.6"
+aes-gcm = "0.11.1"
+chacha20poly1305 = "0.11.0"
+hkdf = "0.13.0"
+
+# CLI
+clap = { version = "4.6.10", features = ["derive", "env"] }
+
+# IPC, control plane & Windows helper service (Phase 4)
+# CRITICAL: postcard MUST disable default features to avoid heapless v0.7 (RUSTSEC-2026-0575).
+postcard = { version = "1.2.0", default-features = false, features = ["alloc"] }
+flutter_rust_bridge = { version = "2.13.0", default-features = false, features = ["anyhow", "rust-async"] }
+windows-service = "0.8.1"
+windows-sys = "0.101.0"
+wintun-bindings = { version = "0.7.41", features = ["verify_binary_signature"] }
+
+# L3 TUN data plane & diagnostic server (Phase 3)
+etherparse = "0.21.1"
+smoltcp = { version = "0.14.0", default-features = false, features = ["std", "medium-ip", "proto-ipv4", "proto-ipv6", "socket-tcp", "async"] }
+loona-hpack = "0.4.3"
+
+# Dedicated iOS release profile: explicitly keeps panic = "unwind" so xo_ffi_*
+# boundaries can catch_unwind and return XO_FFI_STATUS_ERR_PANIC instead of UB.
+[profile.ios-release]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+panic = "unwind"

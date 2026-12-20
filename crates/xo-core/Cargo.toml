@@ -1,0 +1,20 @@
+[package]
+name = "xo-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+ios-low-mem = []
+
+[dependencies]
+ipnet.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,8 @@
+// Copy to KansoTunnel.xcconfig and supply your own signing team & App Group.
+// NEVER commit personal Team IDs or private certificates.
+DEVELOPMENT_TEAM = REPLACE_WITH_YOUR_TEAM_ID
+APP_GROUP_ID = group.com.example.kanso
+PRODUCT_BUNDLE_IDENTIFIER = com.example.kanso.tunnel
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+SWIFT_VERSION = 6.0
+SWIFT_STRICT_CONCURRENCY = complete

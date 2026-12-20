@@ -1,0 +1,25 @@
+name: "Kanso Sample Profile v2"
+proxies:
+  - name: "US-01 Renamed 2x"
+    type: vless
+    server: edge-demo.example.com
+    port: 443
+    uuid: 11111111-1111-4111-8111-111111111111
+    tls: true
+    client-fingerprint: chrome
+    reality-opts:
+      public-key: DEMO_PUBLIC_KEY_PLACEHOLDER
+      short-id: 01234567
+      support-x25519mlkem768: true
+
+proxy-groups:
+  - name: PROXY
+    type: select
+    proxies:
+      - "US-01 Renamed 2x"
+      - DIRECT
+
+rules:
+  - DOMAIN-SUFFIX,google.com,PROXY
+  - DOMAIN-SUFFIX,example.org,PROXY
+  - MATCH,DIRECT

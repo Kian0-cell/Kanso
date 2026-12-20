@@ -1,0 +1,27 @@
+language = "C"
+include_guard = "XO_FFI_H"
+cpp_compat = true
+tab_width = 4
+documentation = true
+documentation_style = "c"
+header = "/* Auto-checked by scripts/build_ios_xcframework.sh against cbindgen 0.29.4. */\n/* Do not include internal Rust types; all symbols prefixed xo_ffi_* / XoFfi*. */"
+
+[export]
+include = [
+    "XO_FFI_ABI_VERSION",
+    "XoFfiStatus",
+    "XoFfiPressureLevel",
+    "XoFfiNotifyKind",
+    "XoFfiBytes",
+    "XoFfiOwnedBytes",
+    "XoFfiPacketView",
+    "XoFfiMemInfo",
+    "XoFfiRuntimeStats",
+    "XoFfiStartConfig",
+    "XoFfiCallbacks",
+    "XoFfiHandle",
+]
+
+[enum]
+rename_variants = "ScreamingSnakeCase"
+prefix_with_name = true

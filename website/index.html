@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kanso — 简素 · powered by Xo 纯 Rust 代理内核</title>
+  <meta name="description" content="Kanso 是一款面向 Windows 与 iOS 的现代跨端代理客户端，底层搭载自研纯 Rust 内核 Xo。零 Go 运行时、三层正交协议栈、选择性 MITM、端到端加密同步与全链路可观测。" />
+  <link rel="icon" type="image/png" href="assets/kanso_logo_dark.png" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#">
+        <img src="assets/kanso_logo_dark.png" alt="Kanso" class="brand-logo" />
+        <span class="brand-name">Kanso</span>
+      </a>
+      <nav class="nav">
+        <a href="#features">特性</a>
+        <a href="#download">下载</a>
+        <a href="#architecture">架构</a>
+        <a href="#license">许可</a>
+        <a href="https://github.com/Kian0-cell/Kanso" target="_blank" rel="noreferrer">GitHub</a>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="切换浅色/深色主题">◐</button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container">
+      <div class="hero-icon-wrap">
+        <img src="assets/kanso_logo_dark.png" alt="Kanso 主图标" class="hero-logo" />
+      </div>
+      <div class="pill-badge">
+        <img src="assets/xo_core_badge_dark.png" alt="Xo 内核" class="pill-badge-icon" />
+        <span>powered by Xo · 纯 Rust 内核</span>
+        <span id="release-tag" class="mono muted">latest</span>
+      </div>
+      <h1>简素，克制，<br />且彻底可控。</h1>
+      <p class="hero-lead">
+        面向 Windows 与 iOS 的新一代代理客户端。零 Go 运行时、只读 <code>mmap</code> 规则引擎、
+        全协议三层正交架构与端到端加密同步。
+      </p>
+      <div class="hero-actions">
+        <a class="btn btn-primary" href="#download">下载客户端</a>
+        <a class="btn btn-ghost" href="https://github.com/Kian0-cell/Kanso" target="_blank" rel="noreferrer">查看源码</a>
+      </div>
+      <div class="metric-strip">
+        <div class="metric">
+          <div class="metric-val mono">~50 MiB</div>
+          <div class="metric-lbl">iOS 扩展内存目标</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val mono">15 Crates</div>
+          <div class="metric-lbl">纯 Rust 内核矩阵</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val mono">0 Ring</div>
+          <div class="metric-lbl">统一 aws-lc-rs</div>
+        </div>
+        <div class="metric">
+          <div class="metric-val mono">AGPL-3.0</div>
+          <div class="metric-lbl">强传染开源保护</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="features" class="section container">
+      <div class="section-head">
+        <h2>工程化特性</h2>
+        <p>每一个抽象都服务于低内存、强安全边界与真实可观测性。</p>
+      </div>
+      <div class="grid">
+        <article class="card">
+          <h3>三层正交协议栈</h3>
+          <p><code>Protocol × Security × Transport</code> 解耦，完整覆盖 Shadowsocks / SS-2022、Trojan、VLESS（REALITY / Vision / XHTTP）、Hysteria2、VMess AEAD、TUIC v5、AnyTLS 与 WireGuard（<code>gotatun</code>）。</p>
+        </article>
+        <article class="card">
+          <h3>编译与运行彻底分离</h3>
+          <p>YAML/URI 解析、规则解压与 QuickJS 字节码预编译全部在主进程完成；扩展端仅做只读 <code>mmap</code> 与低开销转发，杜绝 <code>0xdead10cc</code>。</p>
+        </article>
+        <article class="card">
+          <h3>TLS 指纹与抗审查</h3>
+          <p>默认优先 <code>X25519MLKEM768</code> 后量子密钥交换，集成 <code>JA4</code> / <code>JA4_r</code> 离线自检与 REALITY 静默回落检测，提供均衡 / 高速 / 隐蔽三档预设。</p>
+        </article>
+        <article class="card">
+          <h3>选择性 MITM 与沙盒</h3>
+          <p>归一化 Surge / Loon / Quantumult X 模块，<code>rcgen</code> 生成本地 <code>Xo Root CA</code>，内置 Pinning 绕过、<code>jaq</code> 递归熔断与禁用 <code>rust-alloc</code> 的 QuickJS-NG 沙盒。</p>
+        </article>
+        <article class="card">
+          <h3>自托管 E2EE 同步</h3>
+          <p><code>Argon2id + AES-256-GCM</code> 与 AAD 绑定，支持 WebDAV / S3 / R2 与局域网单次扫码；编译期强制排除 <code>DeviceLocalPolicy</code>。</p>
+        </article>
+        <article class="card">
+          <h3>强脱敏诊断与可观测</h3>
+          <p>唯一规则求值器 <code>xo-router::evaluate()</code> 支撑 What-If 模拟；一键导出 <code>zip 9.10</code> 脱敏诊断包与零依赖 Wireshark 兼容 <code>.pcapng</code>。</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="download" class="section container">
+      <div class="section-head">
+        <h2>下载安装</h2>
+        <p>由 GitHub Actions 在每次发布 <code>v*</code> 标签时自动构建并上传至 GitHub Releases。</p>
+      </div>
+      <div class="download-grid">
+        <article class="card download-card">
+          <div class="dl-head">
+            <h3>Windows x64（免安装绿色版）</h3>
+            <span class="tag tag-good">Portable ZIP</span>
+          </div>
+          <p>解压后双击 <code>kanso_app.exe</code> 即可使用。如需系统级 TUN 接管，请以管理员执行同目录 <code>xo-helper.exe --install</code>。</p>
+          <a class="btn btn-primary full" href="https://github.com/Kian0-cell/Kanso/releases/latest" target="_blank" rel="noreferrer">
+            前往下载 Windows 免安装包
+          </a>
+        </article>
+        <article class="card download-card">
+          <div class="dl-head">
+            <h3>iOS（IPA 安装包）</h3>
+            <span class="tag tag-warn">Unsigned IPA</span>
+          </div>
+          <p>由 <code>xcode-27</code> 自动构建并打包为 <code>Kanso-iOS-unsigned.ipa</code>，支持 AltStore / Sideloadly / 自签证书安装；配置 Secrets 后支持 TestFlight。</p>
+          <a class="btn btn-ghost full" href="https://github.com/Kian0-cell/Kanso/releases/latest" target="_blank" rel="noreferrer">
+            前往下载 iOS IPA
+          </a>
+        </article>
+      </div>
+    </section>
+
+    <section id="architecture" class="section container">
+      <div class="section-head">
+        <h2>核心安全红线</h2>
+      </div>
+      <div class="card mono-block">
+        <div class="rule-row"><span class="dot good"></span> 零 <code>serde_yaml</code> / <code>unsafe-libyaml</code>（全面使用 <code>serde-saphyr</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>ring</code> 默认提供者（统一 <code>aws-lc-rs</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>boringtun</code>（WireGuard 使用 <code>gotatun 0.11.0</code> MPL-2.0）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 App Group SQLite（私有目录强隔离防 <code>0xdead10cc</code>）</div>
+        <div class="rule-row"><span class="dot good"></span> 零 <code>FoxIO License 1.1</code> <code>JA4+</code> 代码（仅使用 <code>ja4</code> 0BSD/Apache-2.0）</div>
+      </div>
+    </section>
+
+    <section id="license" class="section container">
+      <div class="card license-card">
+        <img src="assets/xo_core_badge_dark.png" alt="Xo Badge" class="license-badge" />
+        <div>
+          <h3>AGPL-3.0-only 开源许可</h3>
+          <p>Kanso × Xo 自有源码采用严格的 <strong>GNU Affero General Public License v3.0 only</strong>。任何修改或提供网络服务的衍生作品均须开源完整对应代码。第三方组件许可详见仓库 <code>docs/THIRD_PARTY_NOTICES.md</code>。</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <span>Kanso · powered by Xo</span>
+    <span><a href="https://github.com/Kian0-cell/Kanso" target="_blank" rel="noreferrer">github.com/Kian0-cell/Kanso</a></span>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>

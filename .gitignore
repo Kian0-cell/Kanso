@@ -1,0 +1,48 @@
+# Rust build artifacts & scratch tmp
+/target/
+**/target/
+Cargo.lock.bak
+*.pdb
+*.d
+
+# Flutter / Dart build artifacts
+apps/kanso_app/.dart_tool/
+apps/kanso_app/.flutter-plugins*
+apps/kanso_app/.packages
+apps/kanso_app/build/
+apps/kanso_app/windows/flutter/ephemeral/
+apps/kanso_app/ios/Flutter/ephemeral/
+apps/kanso_app/ios/Pods/
+apps/kanso_app/.idea/
+*.iml
+
+# Databases, runtime state, logs & scratch
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+*.log
+xo-runtime-*.bin
+xo-modules-*.bin
+xo-stat-*.bin
+xo-active-gen.ptr
+xo-crash-marker.json
+xo.sock
+
+# Secrets, keys, signing certs & local configs (NEVER commit!)
+*.p12
+*.p8
+*.pfx
+*.key
+*.key.pem
+*.mobileprovision
+*.xcconfig
+!*.xcconfig.example
+.env
+.env.*
+secrets/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini

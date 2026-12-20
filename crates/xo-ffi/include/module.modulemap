@@ -1,0 +1,4 @@
+module XoCore {
+    header "xo_ffi.h"
+    export *
+}

@@ -1,0 +1,23 @@
+include: package:flutter_lints/flutter.yaml
+
+analyzer:
+  exclude:
+    - build/**
+    - lib/src/rust/**
+    - lib/l10n/generated/**
+    - ios/**
+    - windows/**
+  errors:
+    deprecated_member_use: warning
+    unused_import: warning
+    dead_code: warning
+
+linter:
+  rules:
+    avoid_print: true
+    prefer_final_locals: true
+    prefer_const_constructors: true
+    use_super_parameters: true
+    always_declare_return_types: true
+    cancel_subscriptions: true
+    close_sinks: true

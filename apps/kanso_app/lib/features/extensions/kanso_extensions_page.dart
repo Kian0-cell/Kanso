@@ -1,0 +1,319 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../design/kanso_design.dart';
+import '../../state/kanso_models.dart';
+import '../../state/kanso_providers.dart';
+
+enum _ExtensionsTab { mitm, overrides, diagnostics }
+
+/// Extensions page (`扩展`): MITM Modules (honest Phase 7 badge + CA wizard),
+/// Override Rules (4 presets + 6 named lanes), and Diagnostics Lab (`xo-echod`).
+class KansoExtensionsPage extends ConsumerStatefulWidget {
+  const KansoExtensionsPage({super.key});
+
+  @override
+  ConsumerState<KansoExtensionsPage> createState() =>
+      _KansoExtensionsPageState();
+}
+
+class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
+  _ExtensionsTab _tab = _ExtensionsTab.overrides;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final state = ref.watch(kansoAppProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            KansoSpacing.s20,
+            KansoSpacing.s16,
+            KansoSpacing.s20,
+            KansoSpacing.s12,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('扩展', style: KansoTypography.titlePage(t.textPrimary)),
+              const SizedBox(height: KansoSpacing.s12),
+              KansoSegmentedPill<_ExtensionsTab>(
+                items: const <KansoSegmentItem<_ExtensionsTab>>[
+                  KansoSegmentItem(value: _ExtensionsTab.mitm, label: 'MITM 模块'),
+                  KansoSegmentItem(
+                    value: _ExtensionsTab.overrides,
+                    label: '覆写规则',
+                  ),
+                  KansoSegmentItem(
+                    value: _ExtensionsTab.diagnostics,
+                    label: '诊断实验室',
+                  ),
+                ],
+                selected: _tab,
+                onChanged: (v) => setState(() => _tab = v),
+                motionTier: state.settings.motionTier,
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: switch (_tab) {
+            _ExtensionsTab.mitm => _buildMitm(context, state),
+            _ExtensionsTab.overrides => _buildOverrides(context, state),
+            _ExtensionsTab.diagnostics => _buildDiagnostics(context, state),
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildMitm(BuildContext context, KansoAppState state) {
+    final t = context.kanso;
+    final supported = state.isSupported('mitm');
+    final hint = state.phaseHintOf('mitm', fallback: 'Phase 7');
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        KansoSpacing.s20,
+        0,
+        KansoSpacing.s20,
+        104,
+      ),
+      children: <Widget>[
+        KansoInlineBanner(
+          message: supported
+              ? 'MITM 引擎已就绪。'
+              : 'MITM 模块（Surge / Loon / QX）、rcgen Xo Root CA 与 jaq/rquickjs 沙盒将在 $hint 接入，本页不伪造证书指纹或重写结果。',
+          tone: supported ? KansoStatusKind.good : KansoStatusKind.warn,
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        KansoSettingsGroup(
+          title: '根证书与模块管理',
+          children: <Widget>[
+            KansoSettingsRow(
+              title: 'Xo Root CA',
+              subtitle: '当前指纹：—',
+              trailing: KansoRuleChip(
+                label: supported ? '管理' : '待接入 · $hint',
+                tone: supported ? KansoStatusKind.good : KansoStatusKind.warn,
+              ),
+              onTap: () => KansoCaWizardSheet.show(
+                context,
+                backendAvailable: supported,
+                phaseHint: hint,
+              ),
+            ),
+            KansoSettingsRow(
+              title: '导入模块 (.sgmodule / .lpx / .snippet)',
+              subtitle: '导入含 * 通配解密的模块时将强制二次确认并展示外链域名。',
+              onTap: () async {
+                final ok = await KansoConfirmDialog.show(
+                  context,
+                  title: '模块引擎尚未启用',
+                  message: '当前版本为 Phase 6 UI 交付，模块编译将在 $hint 接入。',
+                  confirmLabel: '知道了',
+                  cancelLabel: '关闭',
+                );
+                if (ok && context.mounted) {
+                  KansoToast.show(context, message: '等待 $hint 启用');
+                }
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        Text(
+          '默认绕过内置 Pinning 应用名单，防止银行/IM 连接中断。',
+          style: KansoTypography.bodySecondary(t.textTertiary),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverrides(BuildContext context, KansoAppState state) {
+    final t = context.kanso;
+    final notifier = ref.read(kansoAppProvider.notifier);
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        KansoSpacing.s20,
+        0,
+        KansoSpacing.s20,
+        104,
+      ),
+      children: <Widget>[
+        Text('规则预设', style: KansoTypography.bodySecondary(t.textSecondary)),
+        const SizedBox(height: KansoSpacing.s8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: <Widget>[
+            for (final preset in KansoRulePreset.values)
+              ChoiceChip(
+                selected: state.rulePreset == preset,
+                label: Text(preset.label),
+                onSelected: (_) => notifier.setRulePreset(preset),
+              ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s16),
+        for (final lane in KansoOverrideLane.values) ...<Widget>[
+          _LaneCard(
+            lane: lane,
+            items: state.overrideRules
+                .where((r) => r.lane == lane)
+                .toList(growable: false),
+            onAdd: () => _openAddRuleSheet(lane),
+            onRemove: notifier.removeOverrideRule,
+          ),
+          const SizedBox(height: KansoSpacing.s8),
+        ],
+      ],
+    );
+  }
+
+  void _openAddRuleSheet(KansoOverrideLane lane) {
+    final ctrl = TextEditingController();
+    KansoInsetSheet.show<void>(
+      context,
+      title: '添加规则至 ${lane.label}',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          TextField(
+            controller: ctrl,
+            decoration: const InputDecoration(
+              hintText: '例如 DOMAIN-SUFFIX,example.com,DIRECT',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          FilledButton(
+            onPressed: () {
+              ref.read(kansoAppProvider.notifier).addOverrideRule(lane, ctrl.text);
+              Navigator.of(context).pop();
+            },
+            child: const Text('添加到泳道'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDiagnostics(BuildContext context, KansoAppState state) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(
+        KansoSpacing.s20,
+        0,
+        KansoSpacing.s20,
+        104,
+      ),
+      children: <Widget>[
+        KansoSettingsGroup(
+          title: '诊断实验室',
+          footer: '未连接真实 xo-echod 服务前不展示伪造指纹或测速曲线。',
+          children: <Widget>[
+            KansoSettingsRow(
+              title: 'JA4 指纹自检',
+              subtitle: 'JA4：— · X25519MLKEM768：—',
+              trailing: const KansoRuleChip(label: 'xo-cli ja4-check'),
+              onTap: () => KansoToast.show(
+                context,
+                message: '请先配置 xo-echod 地址或运行 xo-cli ja4-check',
+              ),
+            ),
+            const KansoSettingsRow(
+              title: 'NAT 类型检测 (RFC 5780)',
+              subtitle: '结果：—（单 IP 服务端诚实降级 single_ip_partial）',
+            ),
+            const KansoSettingsRow(
+              title: 'Canary DNS 泄漏体检',
+              subtitle: '状态：未检测',
+            ),
+            const KansoSettingsRow(
+              title: '多传输串行 A/B 测速',
+              subtitle: '当前无可用对比记录',
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _LaneCard extends StatelessWidget {
+  const _LaneCard({
+    required this.lane,
+    required this.items,
+    required this.onAdd,
+    required this.onRemove,
+  });
+
+  final KansoOverrideLane lane;
+  final List<KansoOverrideRuleItem> items;
+  final VoidCallback onAdd;
+  final ValueChanged<String> onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return KansoSolidCard(
+      padding: const EdgeInsets.all(KansoSpacing.s12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Row(
+            children: <Widget>[
+              Text(
+                lane.label,
+                style: KansoTypography.bodyPrimary(t.textPrimary)
+                    .copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(width: 8),
+              KansoRuleChip(label: lane.id),
+              const Spacer(),
+              Text(
+                '${items.length}',
+                style: KansoTypography.metricInline(t.textTertiary),
+              ),
+              IconButton(
+                iconSize: 18,
+                visualDensity: VisualDensity.compact,
+                onPressed: onAdd,
+                icon: Icon(Icons.add_rounded, color: t.accent),
+                tooltip: '添加规则',
+              ),
+            ],
+          ),
+          for (final item in items)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      item.ruleText,
+                      style: KansoTypography.codeMono(t.textSecondary),
+                    ),
+                  ),
+                  KansoRuleChip(
+                    label: item.status,
+                    tone: item.status == 'Applied'
+                        ? KansoStatusKind.good
+                        : KansoStatusKind.warn,
+                  ),
+                  IconButton(
+                    iconSize: 16,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => onRemove(item.id),
+                    icon: Icon(Icons.close_rounded, color: t.textTertiary),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

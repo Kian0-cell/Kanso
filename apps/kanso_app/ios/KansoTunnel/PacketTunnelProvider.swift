@@ -1,0 +1,128 @@
+import Foundation
+import NetworkExtension
+
+/// Minimal Swift 6.4 strict-concurrency `NEPacketTunnelProvider` thin host for **Xo**.
+public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
+    private var core: XoCoreClient?
+    private var packetBridge: PacketBridge?
+    private var watchdog: MemoryWatchdog?
+    private var pathObserver: NetworkPathObserver?
+
+    public override func startTunnel(
+        options: [String: NSObject]?,
+        completionHandler: @escaping (Error?) -> Void
+    ) {
+        let cfgDict = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
+        guard let sharedDir = cfgDict["shared_dir"] as? String, !sharedDir.isEmpty else {
+            completionHandler(NSError(domain: "XoTunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing shared_dir in providerConfiguration"]))
+            return
+        }
+        let manifestPath = (cfgDict["manifest_path"] as? String) ?? ""
+        let runMode = (cfgDict["run_mode"] as? UInt8) ?? 0
+        let mtu = (cfgDict["mtu"] as? Int) ?? 1400
+        let enableIPv6 = (cfgDict["enable_ipv6"] as? Bool) ?? true
+
+        // 1) Set up packet bridge & XoCoreClient (zero SQLite, zero YAML parsing here!).
+        var bridgeRef: PacketBridge?
+        let client = XoCoreClient { batch in
+            bridgeRef?.writeBatch(batch) ?? 0
+        }
+        let createStatus = client.create()
+        guard createStatus == XO_FFI_STATUS_OK else {
+            completionHandler(NSError(domain: "XoTunnel", code: Int(createStatus.rawValue), userInfo: [NSLocalizedDescriptionKey: "xo_ffi_create failed"]))
+            return
+        }
+
+        let bridge = PacketBridge(packetFlow: packetFlow) { datas, protos in
+            client.pushPackets(datas, protocols: protos)
+        }
+        bridgeRef = bridge
+
+        let settings = TunnelSettingsBuilder.build(
+            mtu: mtu,
+            ipv6Strategy: enableIPv6 ? .capture : .blockPhysicalV6
+        )
+
+        setTunnelNetworkSettings(settings) { [weak self] error in
+            if let error {
+                client.stopAndDestroy(reasonCode: 99, timeoutMs: 500)
+                completionHandler(error)
+                return
+            }
+
+            let startStatus = client.start(
+                sharedDir: sharedDir,
+                socketName: "xo.sock",
+                manifestPath: manifestPath,
+                runMode: runMode,
+                mtu: UInt32(mtu),
+                enableIPv6: enableIPv6,
+                tokioWorkers: 1
+            )
+            guard startStatus == XO_FFI_STATUS_OK else {
+                client.stopAndDestroy(reasonCode: 98, timeoutMs: 500)
+                completionHandler(NSError(domain: "XoTunnel", code: Int(startStatus.rawValue), userInfo: [NSLocalizedDescriptionKey: "xo_ffi_start failed"]))
+                return
+            }
+
+            let wd = MemoryWatchdog { level, phys, avail in
+                client.onMemoryPressure(level: level, physFootprint: phys, available: avail)
+            }
+            wd.start()
+
+            let observer = NetworkPathObserver { [weak self] netKind, hasV4, hasV6 in
+                client.onNetworkChange(netKind: netKind, hasIPv4: hasV4, hasIPv6: hasV6)
+                if !hasV4 && !hasV6 {
+                    self?.reasserting = true
+                } else if self?.reasserting == true {
+                    self?.reasserting = false
+                }
+            }
+            observer.start()
+
+            bridge.start()
+            self?.core = client
+            self?.packetBridge = bridge
+            self?.watchdog = wd
+            self?.pathObserver = observer
+            ExtensionLogger.info("KansoTunnel started")
+            completionHandler(nil)
+        }
+    }
+
+    public override func stopTunnel(
+        with reason: NEProviderStopReason,
+        completionHandler: @escaping () -> Void
+    ) {
+        ExtensionLogger.info("KansoTunnel stopping reason=\(reason.rawValue)")
+        pathObserver?.stop()
+        watchdog?.stop()
+        packetBridge?.stop()
+        core?.stopAndDestroy(reasonCode: UInt32(reason.rawValue), timeoutMs: 2500)
+        core = nil
+        packetBridge = nil
+        watchdog = nil
+        pathObserver = nil
+        completionHandler()
+    }
+
+    public override func handleAppMessage(
+        _ messageData: Data,
+        completionHandler: ((Data?) -> Void)?
+    ) {
+        guard let core else {
+            completionHandler?(nil)
+            return
+        }
+        AppMessageBridge.handle(client: core, messageData: messageData, completionHandler: completionHandler)
+    }
+
+    public override func sleep(completionHandler: @escaping () -> Void) {
+        core?.flushStats()
+        completionHandler()
+    }
+
+    public override func wake() {
+        ExtensionLogger.info("KansoTunnel woke from sleep")
+    }
+}

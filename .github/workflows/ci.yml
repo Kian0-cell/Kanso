@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  rust-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.96.0
+        with:
+          components: clippy, rustfmt
+      - name: Rust clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Check ios-low-mem feature matrix
+        run: cargo check --workspace --features ios-low-mem
+      - name: Verify xo-ffi dependency isolation
+        run: |
+          if cargo tree -p xo-ffi --features ios-low-mem -e normal | grep -E '\b(ring|boringtun|rusqlite|serde-saphyr|xo-module|xo-sync|xo-diag|reqwest|argon2|zip)\b'; then
+            echo "Forbidden dependency leaked into xo-ffi!" >&2
+            exit 1
+          fi
+      - name: Rust workspace tests
+        run: cargo test --workspace
+
+  flutter-check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/kanso_app
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.50.3"
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
