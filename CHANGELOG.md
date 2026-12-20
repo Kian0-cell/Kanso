@@ -2,6 +2,18 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.7] — Live Streaming Telemetry, Zero-Drop Hot Reload, XHTTP `auto` Fix & UI Elevation
+
+### Highlights
+- **Real-Time Streaming Telemetry & Active Connections (`xo-engine` / `xo-ctl` / `kanso_app`)**: Added `relay_bidirectional_tracked()` updating global and per-connection `AtomicU64` byte counters on every relayed chunk so live speeds refresh immediately during long downloads/video streams. Added `XoActiveConnTable` (with RAII `XoActiveConnGuard`), `XoDnsEventRing` + `XoRecordingDnsOracle`, expanded X-Ray ring snapshots (`32` → `128`), and recorded full waterfall timings (`t_route_us`, `t_dns_us`, `t_handshake_us`, `t_ttfb_us`, `t_end_us`) plus `hourly_buckets`.
+- **Zero-Drop `ArcSwap` Hot Reload & Compiled Rule Presets (`xo-ctl` / `frb_api`)**: Added `reload_live_proxy()` (`frb_reload_proxy`) and `start_live_proxy_ex()` (`frb_start_proxy_ex`). Switching active nodes, run mode, rule preset (`bypass-cn` / `allowlist` / `upstream` / `purify-only`), or override rules swaps `ArcSwap<XoRuntimeSnapshot>` (`KeepExisting`) with warm DNS cache reuse and zero port rebinding.
+- **VLESS Clean EOF, XHTTP `auto` → `stream-up` & `packet-up` Fixes (`xo-proto` / `xo-engine`)**:
+  - Allowed clean EOF (`Ok(())`) in `XoVlessEncStream` when `ReadStage::NeedHeader` hits `n == 0` with `raw_in_pos == 0`, eliminating spurious `VLESS encryption peer EOF` resets.
+  - Resolved `XoXHttpMode::Auto` over TLS+H2 (without `download_settings`) to `stream-up` instead of `packet-up`, dropping leaked connections from `active=4/8` to `active=0/8` with `8/8 reason=normal` across `live_yunyoo_youtube_matrix`.
+  - Reduced desktop `PACKET_UP_CHUNK_BYTES` from `1 MiB` to `512 KiB` (below Xray-core's default `scMaxEachPostBytes = 1,000,000 B`), propagated `CancellationToken` on `POST` failure into `XoPacketUpStream::poll_read`, enforced `XoH2MuxPool` `max_conns` cap on saturation, and enabled inbound `TCP_NODELAY`.
+- **Balanced Diagnostic Speed Probe (`xo-ctl` / `kanso_app`)**: Tuned `probe_download_speed` to `2` parallel `4 MiB` `keep-alive` streams (stopping at `24 MiB` or `6s`; `1` stream / `8 MiB` / `5s` under `ios-low-mem`) with a friendly `HTTP 429` rate-limit message while keeping real user proxy traffic uncapped.
+- **UI & Design System Elevation (`kanso_app`)**: Refined Obsidian Dark & Warm Daylight token contrast, upgraded `KansoSolidCard` (specular top edge, hover border highlight, press scale), smooth cubic-Bezier `KansoSparkline` / `KansoLiveSpeedChart` with dashed grids & live endpoint dots, connected glow on `KansoPowerSwitch`, live `gen` / rule count / `↓` sidebar footer, searchable `Ctrl+K` command palette, real `Ctrl+R` hot reload, quick node switcher on Outbound strip, live `activeConnList` & `KansoDnsEvent` tabs with waterfall detail sheets on Overview/Insights, protocol filter & sort pills + 4-way concurrent latency probing on Nodes, and fixed a `1.5px` narrow-mobile `_SpeedMetricCard` overflow.
+
 ## [0.1.6] — `CMD_PADDING_DIRECT` AEAD Bypass Fix, XMUX H2 Pooling & Direct Zero-Duplex Streaming
 
 ### Highlights
