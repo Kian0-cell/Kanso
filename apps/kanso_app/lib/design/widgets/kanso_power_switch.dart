@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import '../kanso_colors.dart';
 import '../kanso_haptics.dart';
 import '../kanso_motion.dart';
-import '../kanso_spacing.dart';
 
 /// Connection state displayed by [KansoPowerSwitch].
 enum KansoConnectionVisualState {
@@ -192,28 +191,35 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
                         height: widget.size,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: _hovered &&
-                                  widget.state ==
-                                      KansoConnectionVisualState.disconnected
-                              ? t.surfaceElevated
+                          color: widget.state ==
+                                  KansoConnectionVisualState.connected
+                              ? t.accent.withValues(alpha: 0.16)
+                              : (widget.state ==
+                                      KansoConnectionVisualState.error
+                                  ? t.statusError.withValues(alpha: 0.14)
+                                  : t.surfaceSubtle),
+                        ),
+                      ),
+                      AnimatedContainer(
+                        duration: disableAnim
+                            ? Duration.zero
+                            : KansoMotion.durationFast,
+                        width: widget.size * 0.84,
+                        height: widget.size * 0.84,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: widget.state ==
+                                  KansoConnectionVisualState.disconnected
+                              ? (_hovered ? t.accent : t.accent.withValues(alpha: 0.88))
                               : bg,
-                          border: Border.all(
-                            color: widget.state ==
-                                    KansoConnectionVisualState.connecting
-                                ? t.borderHairline
-                                : (_hovered &&
-                                        widget.state ==
-                                            KansoConnectionVisualState
-                                                .disconnected
-                                    ? t.textPrimary.withValues(alpha: 0.22)
-                                    : ring),
-                            width: KansoRadii.hairlineWidth(context),
-                          ),
                         ),
                         child: Icon(
                           Icons.power_settings_new_rounded,
-                          size: widget.size * 0.42,
-                          color: fg,
+                          size: widget.size * 0.38,
+                          color: widget.state ==
+                                  KansoConnectionVisualState.disconnected
+                              ? t.onAccent
+                              : fg,
                         ),
                       ),
                       if (widget.state == KansoConnectionVisualState.connecting)

@@ -376,20 +376,27 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                           onTap: () => setState(() => _selectedEvent = e),
                           child: KansoSolidCard(
                             padding: const EdgeInsets.all(KansoSpacing.s12),
-                            bordered: true,
-                            subtle: isSel,
                             selected: isSel,
                             child: Row(
                               children: <Widget>[
-                                KansoRuleChip(
-                                  label: e.action,
-                                  tone: e.action == 'REJECT'
-                                      ? KansoStatusKind.error
-                                      : (e.action == 'DIRECT'
-                                          ? KansoStatusKind.good
-                                          : KansoStatusKind.neutral),
+                                Container(
+                                  width: 34,
+                                  height: 34,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: t.surfaceSubtle,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    e.targetDisplay.isEmpty
+                                        ? '•'
+                                        : e.targetDisplay[0].toUpperCase(),
+                                    style: KansoTypography.bodyPrimary(
+                                      t.textSecondary,
+                                    ).copyWith(fontWeight: FontWeight.w700),
+                                  ),
                                 ),
-                                const SizedBox(width: KansoSpacing.s8),
+                                const SizedBox(width: 10),
                                 Expanded(
                                   child: Column(
                                     crossAxisAlignment:
@@ -401,15 +408,35 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                                         overflow: TextOverflow.ellipsis,
                                         style: KansoTypography.bodyPrimary(
                                           t.textPrimary,
-                                        ).copyWith(fontSize: 13),
+                                        ).copyWith(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w500,
+                                        ),
                                       ),
-                                      Text(
-                                        e.outboundLabel,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: KansoTypography.bodySecondary(
-                                          t.textTertiary,
-                                        ).copyWith(fontSize: 11),
+                                      const SizedBox(height: 2),
+                                      Row(
+                                        children: <Widget>[
+                                          KansoRuleChip(
+                                            label: e.action,
+                                            tone: e.action == 'REJECT'
+                                                ? KansoStatusKind.error
+                                                : (e.action == 'DIRECT'
+                                                    ? KansoStatusKind.good
+                                                    : KansoStatusKind.neutral),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Flexible(
+                                            child: Text(
+                                              e.outboundLabel,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style:
+                                                  KansoTypography.bodySecondary(
+                                                t.textTertiary,
+                                              ).copyWith(fontSize: 11),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
@@ -870,12 +897,12 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: <Widget>[
-                            Text(
-                              totalBytes == 0
+                            KansoSplitMetric(
+                              formatted: totalBytes == 0
                                   ? '0 B'
                                   : formatKansoBytes(totalBytes),
-                              style: KansoTypography.metricHero(t.textPrimary)
-                                  .copyWith(fontSize: 28),
+                              valueSize: 30,
+                              unitSize: 13,
                             ),
                             const SizedBox(height: 4),
                             Text(
@@ -1267,36 +1294,54 @@ class _BreakdownCard extends StatelessWidget {
             )
           else
             for (final row in entries.take(6)) ...<Widget>[
-              Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      row.key,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: KansoTypography.bodySecondary(t.textPrimary)
-                          .copyWith(fontSize: 12.5),
+              Container(
+                margin: const EdgeInsets.only(bottom: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 10,
+                ),
+                decoration: BoxDecoration(
+                  color: t.surfaceSubtle,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            row.key,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.bodySecondary(t.textPrimary)
+                                .copyWith(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          formatKansoBytes(row.bytesUp + row.bytesDown),
+                          style: KansoTypography.codeMono(t.textSecondary)
+                              .copyWith(fontSize: 11.5),
+                        ),
+                      ],
                     ),
-                  ),
-                  Text(
-                    formatKansoBytes(row.bytesUp + row.bytesDown),
-                    style: KansoTypography.codeMono(t.textSecondary)
-                        .copyWith(fontSize: 11.5),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(KansoRadii.pill),
-                child: LinearProgressIndicator(
-                  minHeight: 4,
-                  value: ((row.bytesUp + row.bytesDown) / maxB)
-                      .clamp(0.04, 1.0),
-                  backgroundColor: t.surfaceSubtle,
-                  color: t.accent,
+                    const SizedBox(height: 6),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      child: LinearProgressIndicator(
+                        minHeight: 3.5,
+                        value: ((row.bytesUp + row.bytesDown) / maxB)
+                            .clamp(0.04, 1.0),
+                        backgroundColor: t.surface,
+                        color: t.accent,
+                      ),
+                    ),
+                  ],
                 ),
               ),
-              const SizedBox(height: 10),
             ],
         ],
       ),

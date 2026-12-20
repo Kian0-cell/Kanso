@@ -145,87 +145,11 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     final t = context.kanso;
     final state = ref.watch(kansoAppProvider);
     final notifier = ref.read(kansoAppProvider.notifier);
-    final bridgeReady = ref.watch(kansoBridgeProvider).isReady;
-    final isWide = MediaQuery.sizeOf(context).width >= 980;
+    final isWide = MediaQuery.sizeOf(context).width >= 960;
     final isIos = !kIsWeb && Platform.isIOS;
     final showMemCapsule = isIos &&
         state.memBytes != null &&
         state.memBytes! >= 36 * 1024 * 1024;
-
-    final commandHero = _CommandHeroStage(
-      state: state,
-      bridgeReady: bridgeReady,
-      showMemCapsule: showMemCapsule,
-      onToggle: notifier.toggleConnection,
-      onRefreshIp: notifier.refreshIpInfo,
-      onToggleMask: notifier.toggleIpMask,
-      onSelectNode: (node) => unawaited(notifier.selectActiveNode(node)),
-      onOpenNodes: widget.onOpenNodes,
-    );
-
-    final controlDock = _ControlDockBar(
-      state: state,
-      onModeChanged: (m) => unawaited(notifier.setRunMode(m)),
-      onToggleSysProxy: (v) async {
-        final err = await notifier.toggleSystemProxy(v);
-        if (!context.mounted) return;
-        KansoToast.show(
-          context,
-          message: err ??
-              (v
-                  ? '已开启系统代理（127.0.0.1:${state.settings.localMixedPort}）'
-                  : '已恢复并关闭系统代理'),
-          tone: err != null
-              ? KansoStatusKind.error
-              : (v ? KansoStatusKind.good : KansoStatusKind.neutral),
-        );
-      },
-      onToggleTun: (v) {
-        notifier.toggleTunMode(v);
-        KansoToast.show(
-          context,
-          message: v
-              ? 'TUN 模式已标记开启（需管理员运行 xo-helper.exe --install）'
-              : '已关闭虚拟网卡模式',
-          tone: KansoStatusKind.neutral,
-        );
-      },
-      onToggleLan: notifier.toggleLanProxy,
-      onProbeAll: () async {
-        if (state.nodes.isEmpty) {
-          widget.onOpenNodes();
-          return;
-        }
-        await notifier.probeAllNodes(measureSpeed: false);
-        if (!context.mounted) return;
-        final okCnt = ref
-            .read(kansoAppProvider)
-            .nodes
-            .where((n) => n.rttMs != null && !n.isError)
-            .length;
-        KansoToast.show(
-          context,
-          message: '并发测延迟完成：$okCnt / ${state.nodes.length} 可用',
-          tone: okCnt > 0 ? KansoStatusKind.good : KansoStatusKind.warn,
-        );
-      },
-      onHotReload: () async {
-        final err = await notifier.triggerHotReload();
-        if (!context.mounted) return;
-        final latest = ref.read(kansoAppProvider);
-        KansoToast.show(
-          context,
-          message: err ??
-              (latest.connectionState == KansoConnectionVisualState.connected
-                  ? '已热重载（gen ${latest.activeGen} · ${latest.ruleCount} 规则）'
-                  : '核心未启动，启动后将自动应用配置'),
-          tone: err != null ? KansoStatusKind.error : KansoStatusKind.good,
-        );
-      },
-      onOpenEnv: _openLanEnvSheet,
-      onRefreshAll: _refreshAll,
-      onOpenNodes: widget.onOpenNodes,
-    );
 
     final heroCard = _HeroIpCard(
       state: state,
@@ -374,11 +298,83 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     return ListView(
       padding: const EdgeInsets.fromLTRB(
         KansoSpacing.s24,
-        KansoSpacing.s20,
+        KansoSpacing.s8,
         KansoSpacing.s24,
-        104,
+        96,
       ),
       children: <Widget>[
+        // Clean spacious page header (zero debug clutter, zero search box)
+        Row(
+          children: <Widget>[
+            Text(
+              '总览',
+              style: KansoTypography.titlePage(t.textPrimary)
+                  .copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+            ),
+            if (showMemCapsule) ...<Widget>[
+              const SizedBox(width: KansoSpacing.s12),
+              KansoRuleChip(
+                label: '内存 ${formatKansoBytes(state.memBytes)}',
+                tone: KansoStatusKind.warn,
+              ),
+            ],
+            const Spacer(),
+            _DockIconButton(
+              icon: state.testingNodeHashes.isNotEmpty
+                  ? Icons.hourglass_top_rounded
+                  : Icons.speed_rounded,
+              tooltip: '并发测延迟',
+              onTap: () async {
+                if (state.nodes.isEmpty) {
+                  widget.onOpenNodes();
+                  return;
+                }
+                await notifier.probeAllNodes(measureSpeed: false);
+                if (!context.mounted) return;
+                final okCnt = ref
+                    .read(kansoAppProvider)
+                    .nodes
+                    .where((n) => n.rttMs != null && !n.isError)
+                    .length;
+                KansoToast.show(
+                  context,
+                  message: '并发测延迟完成：$okCnt / ${state.nodes.length} 可用',
+                  tone: okCnt > 0 ? KansoStatusKind.good : KansoStatusKind.warn,
+                );
+              },
+            ),
+            const SizedBox(width: 8),
+            _DockIconButton(
+              icon: Icons.terminal_rounded,
+              tooltip: '终端代理变量',
+              onTap: _openLanEnvSheet,
+            ),
+            const SizedBox(width: 8),
+            _DockIconButton(
+              icon: Icons.refresh_rounded,
+              tooltip: '刷新出口 IP、内存与服务连通性',
+              onTap: _refreshAll,
+            ),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: '节点与订阅管理',
+              child: KansoAnimatedPress(
+                onTap: widget.onOpenNodes,
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: t.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.add_rounded, size: 19, color: t.onAccent),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: KansoSpacing.s16),
+
         if (state.lastBannerMessage != null) ...<Widget>[
           KansoInlineBanner(
             message: state.lastBannerMessage!,
@@ -391,58 +387,78 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
         ],
 
         if (isWide) ...<Widget>[
-          // Stage 1: Full-width Asymmetric Command Hero (Exit IP + Speeds + Power)
+          // Band 1: Balanced 3-Card Hero Band (Exit IP + Upload + Download)
           KansoEntranceTransition(
             index: 0,
             motionTier: state.settings.motionTier,
-            child: commandHero,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(flex: 2, child: heroCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: uploadCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: downloadCard),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: KansoSpacing.s12),
+          const SizedBox(height: 14),
 
-          // Stage 2: Floating Control Dock (Mode + SysProxy/TUN/LAN + Actions)
+          // Band 2: Plush Pill Control Strip (Outbound/Mode + SysProxy + TUN)
           KansoEntranceTransition(
             index: 1,
             motionTier: state.settings.motionTier,
-            child: controlDock,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(flex: 2, child: outboundStrip),
+                  const SizedBox(width: 14),
+                  Expanded(child: sysProxyCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: tunCard),
+                ],
+              ),
+            ),
           ),
-          const SizedBox(height: KansoSpacing.s16),
+          const SizedBox(height: 14),
 
-          // Stage 3: Asymmetric 2:1 Split Workspace
+          // Band 3: 4 Equal Tonal Sub-Container Utility Cards
           KansoEntranceTransition(
             index: 2,
             motionTier: state.settings.motionTier,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Expanded(
-                  flex: 2,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      tableCard,
-                      const SizedBox(height: KansoSpacing.s12),
-                      quickActionsCard,
-                    ],
-                  ),
-                ),
-                const SizedBox(width: KansoSpacing.s16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: <Widget>[
-                      serviceCard,
-                      const SizedBox(height: KansoSpacing.s12),
-                      memoryCard,
-                      const SizedBox(height: KansoSpacing.s12),
-                      groupCard,
-                      const SizedBox(height: KansoSpacing.s12),
-                      lanCard,
-                      const SizedBox(height: KansoSpacing.s12),
-                      profileCard,
-                    ],
-                  ),
-                ),
-              ],
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(child: lanCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: profileCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: serviceCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: memoryCard),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+
+          // Band 4: Equal-Height 2 : 1 Live Monitor & Strategy Groups Band
+          KansoEntranceTransition(
+            index: 3,
+            motionTier: state.settings.motionTier,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Expanded(flex: 2, child: tableCard),
+                  const SizedBox(width: 14),
+                  Expanded(child: groupCard),
+                ],
+              ),
             ),
           ),
         ] else ...<Widget>[
@@ -760,12 +776,10 @@ class _SpeedMetricCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: KansoSpacing.s12),
-          Text(
-            rateBps == null ? '—' : formatKansoRate(rateBps),
-            style: KansoTypography.metricHero(t.textPrimary).copyWith(
-              fontSize: 28,
-              fontWeight: FontWeight.w600,
-            ),
+          KansoSplitMetric(
+            formatted: rateBps == null ? '0 B/s' : formatKansoRate(rateBps),
+            valueSize: 30,
+            unitSize: 13,
           ),
           const SizedBox(height: 4),
           Text(
@@ -1271,10 +1285,10 @@ class _MemoryCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Text(
-            total == null ? '—' : formatKansoBytes(total),
-            style: KansoTypography.metricHero(t.textPrimary)
-                .copyWith(fontSize: 22, fontWeight: FontWeight.w600),
+          KansoSplitMetric(
+            formatted: total == null ? '—' : formatKansoBytes(total),
+            valueSize: 24,
+            unitSize: 12.5,
           ),
           const SizedBox(height: 12),
           ClipRRect(
@@ -1428,9 +1442,13 @@ class _LiveConnectionTableCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: KansoSpacing.s12),
-          // Table Headers
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          // Soft Tonal Sub-Surface Table Header Strip
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: t.surfaceSubtle,
+              borderRadius: BorderRadius.circular(8),
+            ),
             child: tab == _LiveTableTab.dns
                 ? Row(
                     children: <Widget>[
@@ -1451,7 +1469,6 @@ class _LiveConnectionTableCard extends StatelessWidget {
                     ],
                   ),
           ),
-          Divider(height: 1, color: t.borderHairline),
           if (isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 42),
@@ -2144,679 +2161,6 @@ class _LanEnvSheet extends StatelessWidget {
   }
 }
 
-// ============================================================================
-// Kanso 2.0 Asymmetric Command Stage & Floating Control Dock
-// ============================================================================
-
-class _CommandHeroStage extends StatefulWidget {
-  const _CommandHeroStage({
-    required this.state,
-    required this.bridgeReady,
-    required this.showMemCapsule,
-    required this.onToggle,
-    required this.onRefreshIp,
-    required this.onToggleMask,
-    required this.onSelectNode,
-    required this.onOpenNodes,
-  });
-
-  final KansoAppState state;
-  final bool bridgeReady;
-  final bool showMemCapsule;
-  final VoidCallback onToggle;
-  final VoidCallback onRefreshIp;
-  final VoidCallback onToggleMask;
-  final ValueChanged<KansoProxyNode> onSelectNode;
-  final VoidCallback onOpenNodes;
-
-  @override
-  State<_CommandHeroStage> createState() => _CommandHeroStageState();
-}
-
-class _CommandHeroStageState extends State<_CommandHeroStage> {
-  final GlobalKey _nodePillKey = GlobalKey();
-  bool _copied = false;
-
-  Future<void> _copyIp(String? ip) async {
-    if (ip == null || ip.isEmpty) return;
-    await Clipboard.setData(ClipboardData(text: ip));
-    if (!mounted) return;
-    setState(() => _copied = true);
-    KansoToast.show(
-      context,
-      message: '已复制出口 IP',
-      tone: KansoStatusKind.good,
-    );
-    Future<void>.delayed(const Duration(milliseconds: 1200), () {
-      if (mounted) setState(() => _copied = false);
-    });
-  }
-
-  void _openNodeMenu() {
-    final nodes = widget.state.nodes;
-    if (nodes.isEmpty) {
-      widget.onOpenNodes();
-      return;
-    }
-    showKansoPopupMenu(
-      context: context,
-      anchorKey: _nodePillKey,
-      actions: <KansoPopupAction>[
-        for (final node in nodes.take(10))
-          KansoPopupAction(
-            icon: node.displayName == widget.state.activeNodeName
-                ? Icons.check_circle_rounded
-                : Icons.public_rounded,
-            label: node.displayName,
-            subtitle:
-                '${node.protocol.toUpperCase()} · ${node.rttMs != null ? '${node.rttMs} ms' : '未测速'}',
-            onTap: () => widget.onSelectNode(node),
-          ),
-        KansoPopupAction(
-          icon: Icons.tune_rounded,
-          label: '管理全部节点',
-          dividerBefore: true,
-          onTap: widget.onOpenNodes,
-        ),
-      ],
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    final state = widget.state;
-    final ip = state.ipInfo;
-    final rawPublic = ip?.publicIp;
-    final shownIp = state.ipMasked
-        ? KansoIpSnapshot.maskIp(rawPublic)
-        : (rawPublic ?? '—');
-
-    final isConnected =
-        state.connectionState == KansoConnectionVisualState.connected;
-    final isConnecting =
-        state.connectionState == KansoConnectionVisualState.connecting;
-    final isError = state.connectionState == KansoConnectionVisualState.error;
-
-    final (statusText, statusColor) = switch (state.connectionState) {
-      KansoConnectionVisualState.connected => ('已连接', t.statusGood),
-      KansoConnectionVisualState.connecting => ('连接中', t.statusWarn),
-      KansoConnectionVisualState.error => ('连接异常', t.statusError),
-      KansoConnectionVisualState.disconnected => ('待机中', t.textTertiary),
-    };
-
-    final geoParts = <String>[
-      if (ip?.locationLabel != null && ip!.locationLabel.isNotEmpty)
-        ip.locationLabel,
-      if ((ip?.isp ?? '').isNotEmpty) ip!.isp!,
-    ];
-
-    String uptimeLabel = '—';
-    final since = state.connectedSince;
-    if (since != null &&
-        state.connectionState == KansoConnectionVisualState.connected) {
-      final d = DateTime.now().difference(since);
-      final hh = d.inHours.toString().padLeft(2, '0');
-      final mm = (d.inMinutes % 60).toString().padLeft(2, '0');
-      final ss = (d.inSeconds % 60).toString().padLeft(2, '0');
-      uptimeLabel = '$hh:$mm:$ss';
-    }
-
-    final hairline = KansoRadii.hairlineWidth(context);
-
-    return AnimatedContainer(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 220),
-      curve: KansoMotion.curveEaseOut,
-      padding: const EdgeInsets.symmetric(
-        horizontal: KansoSpacing.s24,
-        vertical: KansoSpacing.s20,
-      ),
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(KansoRadii.card),
-        border: Border.all(
-          color: isConnected
-              ? t.accent.withValues(alpha: t.isDark ? 0.34 : 0.28)
-              : (isError
-                  ? t.statusError.withValues(alpha: 0.34)
-                  : t.borderHairline),
-          width: hairline,
-        ),
-        boxShadow: !t.isDark
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: t.textPrimary.withValues(alpha: 0.03),
-                  blurRadius: 8,
-                  offset: const Offset(0, 1),
-                ),
-              ]
-            : const <BoxShadow>[],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          // Left: Status, Hero Exit IP, Geo, Active Node Capsule
-          Expanded(
-            flex: 5,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(KansoRadii.pill),
-                        border: Border.all(
-                          color: statusColor.withValues(alpha: 0.28),
-                          width: hairline,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          KansoPulseDot(
-                            size: 6,
-                            active: isConnected || isConnecting,
-                            color: statusColor,
-                            motionTier: state.settings.motionTier,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            statusText,
-                            style: KansoTypography.bodySecondary(statusColor)
-                                .copyWith(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    KansoRuleChip(
-                      label: widget.bridgeReady ? 'Xo 核心' : '独立模式',
-                      tone: widget.bridgeReady
-                          ? KansoStatusKind.good
-                          : KansoStatusKind.neutral,
-                    ),
-                    if (isConnected && state.activeGen > 0)
-                      KansoRuleChip(
-                        label: state.isHotReloading
-                            ? '热重载中…'
-                            : 'gen ${state.activeGen} · ${state.ruleCount} 规则',
-                        tone: state.isHotReloading
-                            ? KansoStatusKind.warn
-                            : KansoStatusKind.neutral,
-                      ),
-                    if (isConnected)
-                      Text(
-                        uptimeLabel,
-                        style: KansoTypography.codeMono(t.textTertiary)
-                            .copyWith(fontSize: 11.5),
-                      ),
-                    if (widget.showMemCapsule)
-                      KansoRuleChip(
-                        label: '内存 ${formatKansoBytes(state.memBytes)}',
-                        tone: KansoStatusKind.warn,
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Flexible(
-                      child: KansoAnimatedPress(
-                        onTap: rawPublic == null ? null : () => _copyIp(rawPublic),
-                        child: Text(
-                          shownIp,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.metricHero(t.textPrimary)
-                              .copyWith(
-                            fontSize: 30,
-                            letterSpacing: -0.6,
-                            height: 1.08,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    KansoAnimatedPress(
-                      onTap: widget.onToggleMask,
-                      child: Padding(
-                        padding: const EdgeInsets.all(4),
-                        child: Icon(
-                          state.ipMasked
-                              ? Icons.visibility_off_outlined
-                              : Icons.visibility_outlined,
-                          size: 16,
-                          color: t.textTertiary,
-                        ),
-                      ),
-                    ),
-                    if (rawPublic != null)
-                      KansoAnimatedPress(
-                        onTap: () => _copyIp(rawPublic),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 180),
-                            child: Icon(
-                              _copied
-                                  ? Icons.check_rounded
-                                  : Icons.copy_rounded,
-                              key: ValueKey<bool>(_copied),
-                              size: 15,
-                              color: _copied ? t.statusGood : t.textTertiary,
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  geoParts.isEmpty ? '点击刷新获取出口归属地' : geoParts.join(' · '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: KansoTypography.bodySecondary(t.textSecondary)
-                      .copyWith(fontSize: 12.5),
-                ),
-                const SizedBox(height: 12),
-                KansoAnimatedPress(
-                  onTap: _openNodeMenu,
-                  child: Container(
-                    key: _nodePillKey,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
-                    ),
-                    decoration: BoxDecoration(
-                      color: t.surfaceSubtle.withValues(alpha: 0.85),
-                      borderRadius: BorderRadius.circular(KansoRadii.pill),
-                      border: Border.all(
-                        color: t.borderHairline,
-                        width: hairline,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        Icon(
-                          Icons.hub_outlined,
-                          size: 14,
-                          color: t.accent,
-                        ),
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 230),
-                          child: Text(
-                            state.activeNodeName ??
-                                (state.nodes.isEmpty ? '点击导入节点' : '选择节点'),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: KansoTypography.bodySecondary(t.textPrimary)
-                                .copyWith(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.keyboard_arrow_down_rounded,
-                          size: 15,
-                          color: t.textTertiary,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-
-          // Divider
-          Container(
-            width: hairline,
-            height: 102,
-            margin: const EdgeInsets.symmetric(horizontal: KansoSpacing.s20),
-            color: t.borderHairline,
-          ),
-
-          // Center: Integrated Live Upload & Download Panels
-          Expanded(
-            flex: 3,
-            child: _HeroSpeedPane(
-              label: '上传',
-              icon: Icons.north_rounded,
-              rateBps: state.upBps,
-              peakBps: state.peakUpBps,
-              totalBytes: state.totalUpBytes,
-              samples: state.speedHistoryUp,
-              tint: t.chartUpload,
-            ),
-          ),
-          const SizedBox(width: KansoSpacing.s16),
-          Expanded(
-            flex: 3,
-            child: _HeroSpeedPane(
-              label: '下载',
-              icon: Icons.south_rounded,
-              rateBps: state.downBps,
-              peakBps: state.peakDownBps,
-              totalBytes: state.totalDownBytes,
-              samples: state.speedHistoryDown,
-              tint: t.chartDownload,
-            ),
-          ),
-          const SizedBox(width: KansoSpacing.s24),
-
-          // Far Right: Sculpted Hero Power Switch
-          KansoPowerSwitch(
-            state: state.connectionState,
-            size: 76,
-            onToggle: widget.onToggle,
-            motionTier: state.settings.motionTier,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeroSpeedPane extends StatelessWidget {
-  const _HeroSpeedPane({
-    required this.label,
-    required this.icon,
-    required this.rateBps,
-    required this.peakBps,
-    required this.totalBytes,
-    required this.samples,
-    required this.tint,
-  });
-
-  final String label;
-  final IconData icon;
-  final int? rateBps;
-  final int peakBps;
-  final int totalBytes;
-  final List<double> samples;
-  final Color tint;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Icon(icon, size: 13, color: tint),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: KansoTypography.bodySecondary(t.textSecondary)
-                  .copyWith(fontSize: 12, fontWeight: FontWeight.w500),
-            ),
-            const Spacer(),
-            Flexible(
-              child: Text(
-                '峰值 ${formatKansoRate(peakBps)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: KansoTypography.codeMono(t.textTertiary)
-                    .copyWith(fontSize: 10.5),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          rateBps == null ? '—' : formatKansoRate(rateBps),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: KansoTypography.metricHero(t.textPrimary).copyWith(
-            fontSize: 22,
-            height: 1.1,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          '累计 ${formatKansoBytes(totalBytes)}',
-          style:
-              KansoTypography.codeMono(t.textTertiary).copyWith(fontSize: 10.5),
-        ),
-        const SizedBox(height: 8),
-        SizedBox(
-          height: 28,
-          child: KansoSparkline(
-            samples: samples,
-            width: double.infinity,
-            height: 28,
-            color: tint,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _ControlDockBar extends StatelessWidget {
-  const _ControlDockBar({
-    required this.state,
-    required this.onModeChanged,
-    required this.onToggleSysProxy,
-    required this.onToggleTun,
-    required this.onToggleLan,
-    required this.onProbeAll,
-    required this.onHotReload,
-    required this.onOpenEnv,
-    required this.onRefreshAll,
-    required this.onOpenNodes,
-  });
-
-  final KansoAppState state;
-  final ValueChanged<KansoRunMode> onModeChanged;
-  final ValueChanged<bool> onToggleSysProxy;
-  final ValueChanged<bool> onToggleTun;
-  final ValueChanged<bool> onToggleLan;
-  final VoidCallback onProbeAll;
-  final VoidCallback onHotReload;
-  final VoidCallback onOpenEnv;
-  final VoidCallback onRefreshAll;
-  final VoidCallback onOpenNodes;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    final hairline = KansoRadii.hairlineWidth(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: t.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: t.borderHairline, width: hairline),
-      ),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        alignment: WrapAlignment.spaceBetween,
-        children: <Widget>[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              SizedBox(
-                width: 210,
-                child: KansoSegmentedPill<KansoRunMode>(
-                  height: 34,
-                  items: const <KansoSegmentItem<KansoRunMode>>[
-                    KansoSegmentItem(value: KansoRunMode.rule, label: '分流'),
-                    KansoSegmentItem(value: KansoRunMode.global, label: '全局'),
-                    KansoSegmentItem(value: KansoRunMode.direct, label: '直连'),
-                  ],
-                  selected: state.runMode,
-                  onChanged: onModeChanged,
-                  motionTier: state.settings.motionTier,
-                ),
-              ),
-              _DockTogglePill(
-                icon: Icons.alt_route_rounded,
-                label: '系统代理 :${state.settings.localMixedPort}',
-                active: state.systemProxyEnabled,
-                onTap: () => onToggleSysProxy(!state.systemProxyEnabled),
-              ),
-              _DockTogglePill(
-                icon: Icons.shield_outlined,
-                label: 'TUN',
-                active: state.settings.useTunMode,
-                onTap: () => onToggleTun(!state.settings.useTunMode),
-              ),
-              _DockTogglePill(
-                icon: Icons.lan_outlined,
-                label: '局域网',
-                active: state.settings.allowLan,
-                onTap: () => onToggleLan(!state.settings.allowLan),
-              ),
-            ],
-          ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: <Widget>[
-              _DockIconButton(
-                icon: state.testingNodeHashes.isNotEmpty
-                    ? Icons.hourglass_top_rounded
-                    : Icons.speed_rounded,
-                tooltip: '并发测延迟',
-                onTap: onProbeAll,
-              ),
-              _DockIconButton(
-                icon: state.isHotReloading
-                    ? Icons.sync_rounded
-                    : Icons.bolt_rounded,
-                tooltip: '无感热重载 (Ctrl+R)',
-                onTap: onHotReload,
-              ),
-              _DockIconButton(
-                icon: Icons.terminal_rounded,
-                tooltip: '终端代理变量',
-                onTap: onOpenEnv,
-              ),
-              _DockIconButton(
-                icon: Icons.refresh_rounded,
-                tooltip: '刷新 IP、内存与连通性',
-                onTap: onRefreshAll,
-              ),
-              KansoAnimatedPress(
-                onTap: onOpenNodes,
-                child: Container(
-                  height: 34,
-                  padding: const EdgeInsets.symmetric(horizontal: 13),
-                  decoration: BoxDecoration(
-                    color: t.accent,
-                    borderRadius: BorderRadius.circular(KansoRadii.pill),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Icon(Icons.add_rounded, size: 16, color: t.onAccent),
-                      const SizedBox(width: 4),
-                      Text(
-                        '节点',
-                        style: KansoTypography.bodySecondary(t.onAccent)
-                            .copyWith(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _DockTogglePill extends StatelessWidget {
-  const _DockTogglePill({
-    required this.icon,
-    required this.label,
-    required this.active,
-    required this.onTap,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool active;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = context.kanso;
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-    return KansoAnimatedPress(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
-        curve: KansoMotion.curveEaseOut,
-        height: 34,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        decoration: BoxDecoration(
-          color: active ? t.accentSoft : t.surfaceSubtle.withValues(alpha: 0.7),
-          borderRadius: BorderRadius.circular(KansoRadii.pill),
-          border: Border.all(
-            color: active
-                ? t.accent.withValues(alpha: 0.45)
-                : t.borderHairline,
-            width: KansoRadii.hairlineWidth(context),
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Icon(
-              icon,
-              size: 14,
-              color: active ? t.accent : t.textSecondary,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: KansoTypography.bodySecondary(
-                active ? t.accent : t.textSecondary,
-              ).copyWith(
-                fontSize: 12,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class _DockIconButton extends StatelessWidget {
   const _DockIconButton({
     required this.icon,
@@ -2836,17 +2180,13 @@ class _DockIconButton extends StatelessWidget {
       child: KansoAnimatedPress(
         onTap: onTap,
         child: Container(
-          width: 34,
-          height: 34,
+          width: 36,
+          height: 36,
           decoration: BoxDecoration(
-            color: t.surfaceSubtle.withValues(alpha: 0.7),
+            color: t.surface,
             shape: BoxShape.circle,
-            border: Border.all(
-              color: t.borderHairline,
-              width: KansoRadii.hairlineWidth(context),
-            ),
           ),
-          child: Icon(icon, size: 16, color: t.textSecondary),
+          child: Icon(icon, size: 17, color: t.textSecondary),
         ),
       ),
     );

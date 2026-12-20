@@ -66,10 +66,6 @@ class KansoSegmentedPill<T> extends StatelessWidget {
       decoration: BoxDecoration(
         color: t.surfaceSubtle,
         borderRadius: BorderRadius.circular(KansoRadii.pill),
-        border: Border.all(
-          color: t.borderHairline,
-          width: KansoRadii.hairlineWidth(context),
-        ),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -88,16 +84,12 @@ class KansoSegmentedPill<T> extends StatelessWidget {
                   width: slotWidth,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: t.surfaceElevated,
+                      color: t.accent,
                       borderRadius: BorderRadius.circular(innerRadius),
-                      border: Border.all(
-                        color: t.glassRim,
-                        width: KansoRadii.hairlineWidth(context),
-                      ),
                       boxShadow: <BoxShadow>[
                         BoxShadow(
-                          color: KansoColors.clearGlassScrim.withValues(alpha: 0.14),
-                          blurRadius: 8,
+                          color: t.accent.withValues(alpha: 0.28),
+                          blurRadius: 10,
                           offset: const Offset(0, 2),
                         ),
                       ],
@@ -196,7 +188,7 @@ class _SegmentButtonState<T> extends State<_SegmentButton<T>> {
               alignment: Alignment.center,
               decoration: widget.useOwnPill && widget.isSelected
                   ? BoxDecoration(
-                      color: t.surface,
+                      color: t.accent,
                       borderRadius: BorderRadius.circular(KansoRadii.pill),
                     )
                   : null,
@@ -208,7 +200,8 @@ class _SegmentButtonState<T> extends State<_SegmentButton<T>> {
                     Icon(
                       widget.item.icon,
                       size: 14,
-                      color: widget.isSelected ? t.textPrimary : t.textSecondary,
+                      color:
+                          widget.isSelected ? t.onAccent : t.textSecondary,
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -219,7 +212,7 @@ class _SegmentButtonState<T> extends State<_SegmentButton<T>> {
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
                       style: KansoTypography.bodySecondary(
-                        widget.isSelected ? t.textPrimary : t.textSecondary,
+                        widget.isSelected ? t.onAccent : t.textSecondary,
                       ).copyWith(
                         fontWeight:
                             widget.isSelected ? FontWeight.w600 : FontWeight.w500,

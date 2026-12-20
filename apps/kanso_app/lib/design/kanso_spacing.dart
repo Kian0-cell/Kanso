@@ -14,8 +14,8 @@ class KansoSpacing {
   static const double s20 = 20;
   static const double s24 = 24;
 
-  static const double sidebarExpanded = 200;
-  static const double sidebarCollapsed = 64;
+  static const double sidebarExpanded = 188;
+  static const double sidebarCollapsed = 74;
   static const double settingsNavWidth = 200;
   static const double settingsFormMaxWidth = 680;
 
@@ -35,10 +35,10 @@ class KansoSpacing {
 class KansoRadii {
   KansoRadii._();
 
-  static const double outer = 18;
-  static const double card = 14;
-  static const double inner = 10;
-  static const double control = 8;
+  static const double outer = 24;
+  static const double card = 20;
+  static const double inner = 14;
+  static const double control = 12;
   static const double pill = 999;
 
   /// Compute an inner radius that stays strictly concentric with [outerRadius].

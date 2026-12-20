@@ -19,7 +19,6 @@ class KansoNodesPage extends ConsumerStatefulWidget {
 }
 
 class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
-  String _query = '';
   String _protoFilter = 'all';
   String _sortBy = 'default';
   final GlobalKey _topAddKey = GlobalKey();
@@ -209,15 +208,11 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
     final state = ref.watch(kansoAppProvider);
     final filteredList = state.nodes
         .where((n) {
-          final matchQuery = _query.isEmpty ||
-              n.displayName.toLowerCase().contains(_query.toLowerCase()) ||
-              n.protocol.toLowerCase().contains(_query.toLowerCase());
-          final matchProto = switch (_protoFilter) {
+          return switch (_protoFilter) {
             'ok' => n.rttMs != null && !n.isError,
             'all' => true,
             _ => n.protocol.toLowerCase() == _protoFilter,
           };
-          return matchQuery && matchProto;
         })
         .toList();
     if (_sortBy == 'rtt') {
@@ -237,23 +232,20 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
         Padding(
           padding: const EdgeInsets.fromLTRB(
             KansoSpacing.s24,
-            KansoSpacing.s20,
+            KansoSpacing.s12,
             KansoSpacing.s24,
             KansoSpacing.s12,
           ),
           child: Row(
             children: <Widget>[
-              Text('节点', style: KansoTypography.titlePage(t.textPrimary)),
+              Text(
+                '节点',
+                style: KansoTypography.titlePage(t.textPrimary)
+                    .copyWith(fontSize: 22, fontWeight: FontWeight.w700),
+              ),
               if (state.nodes.isNotEmpty) ...<Widget>[
                 const SizedBox(width: KansoSpacing.s8),
-                KansoRuleChip(label: '${state.nodes.length} 个'),
-              ],
-              if (state.activeNodeName != null) ...<Widget>[
-                const SizedBox(width: KansoSpacing.s8),
-                KansoRuleChip(
-                  label: '当前：${state.activeNodeName}',
-                  tone: KansoStatusKind.good,
-                ),
+                KansoRuleChip(label: '${state.nodes.length}'),
               ],
               const Spacer(),
               if (state.nodes.isNotEmpty) ...<Widget>[
@@ -272,7 +264,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
               KeyedSubtree(
                 key: _topAddKey,
                 child: KansoActionButton(
-                  label: '导入',
+                  label: '添加配置',
                   icon: Icons.add_rounded,
                   primary: true,
                   onPressed: () => _showImportMenu(_topAddKey),
@@ -281,18 +273,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
             ],
           ),
         ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s24),
-          child: TextField(
-            onChanged: (v) => setState(() => _query = v.trim()),
-            decoration: const InputDecoration(
-              hintText: '搜索节点名称、地区或协议…',
-              prefixIcon: Icon(Icons.search_rounded, size: 17),
-            ),
-          ),
-        ),
-        if (state.nodes.isNotEmpty) ...<Widget>[
-          const SizedBox(height: KansoSpacing.s12),
+        if (state.nodes.length >= 2) ...<Widget>[
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s24),
             child: Wrap(
@@ -313,14 +294,9 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                     selected: _protoFilter == item.$1,
                     onTap: () => setState(() => _protoFilter = item.$1),
                   ),
-                Container(
-                  width: 1,
-                  height: 16,
-                  margin: const EdgeInsets.symmetric(horizontal: 4),
-                  color: t.borderHairline,
-                ),
+                const SizedBox(width: 6),
                 for (final sort in const <(String, String, IconData)>[
-                  ('default', '默认序', Icons.sort_rounded),
+                  ('default', '默认', Icons.sort_rounded),
                   ('rtt', '延迟最低', Icons.bolt_rounded),
                   ('speed', '速率最高', Icons.south_rounded),
                 ])
@@ -413,19 +389,28 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                         },
                         child: Row(
                           children: <Widget>[
-                            AnimatedContainer(
-                              duration: KansoMotion.durationFast,
-                              width: 3,
-                              height: isActiveOutbound ? 34 : 18,
+                            Container(
+                              width: 40,
+                              height: 40,
+                              alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: isActiveOutbound
                                     ? t.accent
-                                    : t.borderHairline,
-                                borderRadius:
-                                    BorderRadius.circular(KansoRadii.pill),
+                                    : t.surfaceSubtle,
+                                borderRadius: BorderRadius.circular(13),
+                              ),
+                              child: Text(
+                                node.protocol.isEmpty
+                                    ? 'X'
+                                    : node.protocol[0].toUpperCase(),
+                                style: KansoTypography.titleSection(
+                                  isActiveOutbound
+                                      ? t.onAccent
+                                      : t.textSecondary,
+                                ).copyWith(fontWeight: FontWeight.w700),
                               ),
                             ),
-                            const SizedBox(width: 12),
+                            const SizedBox(width: 14),
                             Expanded(
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,

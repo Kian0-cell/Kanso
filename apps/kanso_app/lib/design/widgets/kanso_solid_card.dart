@@ -15,7 +15,7 @@ class KansoSolidCard extends StatefulWidget {
     this.borderRadius = KansoRadii.card,
     this.onTap,
     this.subtle = false,
-    this.bordered = true,
+    this.bordered = false,
     this.selected = false,
     this.glowColor,
   });
@@ -48,28 +48,34 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
         ? t.surfaceElevated
         : baseFill;
 
+    final showBorder = widget.selected ||
+        widget.bordered ||
+        (_hovered && widget.onTap != null) ||
+        t.highContrast;
     final borderColor = widget.selected
-        ? t.accent.withValues(alpha: t.isDark ? 0.55 : 0.45)
+        ? t.accent.withValues(alpha: t.isDark ? 0.65 : 0.55)
         : (_hovered && widget.onTap != null
-            ? t.textPrimary.withValues(alpha: t.isDark ? 0.22 : 0.16)
+            ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.22)
             : t.borderHairline);
 
     final shadows = <BoxShadow>[
       if (!t.isDark && !widget.subtle)
         BoxShadow(
-          color: KansoColors.lightTextPrimary.withValues(alpha: 0.03),
-          blurRadius: 8,
-          offset: const Offset(0, 1),
+          color: KansoColors.lightTextPrimary.withValues(
+            alpha: _hovered && widget.onTap != null ? 0.06 : 0.035,
+          ),
+          blurRadius: _hovered && widget.onTap != null ? 18 : 12,
+          offset: const Offset(0, 3),
         ),
     ];
 
     final decoration = BoxDecoration(
       color: fill,
       borderRadius: radius,
-      border: widget.bordered
+      border: showBorder
           ? Border.all(
               color: borderColor,
-              width: widget.selected ? hairline * 1.2 : hairline,
+              width: widget.selected ? hairline * 1.4 : hairline,
             )
           : null,
       boxShadow: shadows,
@@ -97,13 +103,15 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
           widget.onTap?.call();
         },
         child: AnimatedScale(
-          scale: (_pressed && !disableAnim) ? 0.985 : 1.0,
+          scale: disableAnim
+              ? 1.0
+              : (_pressed ? 0.978 : (_hovered ? 1.006 : 1.0)),
           duration: disableAnim
               ? Duration.zero
               : (_pressed
                   ? KansoMotion.durationPress
-                  : const Duration(milliseconds: 180)),
-          curve: KansoMotion.curveEaseOut,
+                  : const Duration(milliseconds: 220)),
+          curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutBack,
           child: AnimatedContainer(
             duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
             curve: KansoMotion.curveEaseOut,

@@ -449,7 +449,7 @@ class KansoSettingsState {
     this.allowLan = false,
     this.globalHotkey = 'Ctrl+Shift+K',
     this.minimizeToTrayOnClose = true,
-    this.sidebarCollapsed = false,
+    this.sidebarCollapsed = true,
   });
 
   final KansoTransportPreset transportPreset;

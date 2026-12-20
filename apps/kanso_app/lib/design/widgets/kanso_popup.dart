@@ -505,7 +505,7 @@ class _KansoToggleSwitchState extends State<KansoToggleSwitch> {
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final enabled = widget.onChanged != null;
     final dur = disableAnim ? Duration.zero : const Duration(milliseconds: 200);
-    final thumbWidth = _pressed && !disableAnim ? 20.0 : 16.0;
+    final thumbWidth = _pressed && !disableAnim ? 22.0 : 18.0;
 
     return Semantics(
       toggled: widget.value,
@@ -537,22 +537,14 @@ class _KansoToggleSwitchState extends State<KansoToggleSwitch> {
             child: AnimatedContainer(
               duration: dur,
               curve: KansoMotion.curveEaseOut,
-              width: 38,
-              height: 22,
-              padding: const EdgeInsets.all(2.5),
+              width: 44,
+              height: 24,
+              padding: const EdgeInsets.all(3),
               decoration: BoxDecoration(
                 color: widget.value
                     ? t.accent
                     : (_hovered ? t.surfaceElevated : t.surfaceSubtle),
                 borderRadius: BorderRadius.circular(KansoRadii.pill),
-                border: Border.all(
-                  color: widget.value
-                      ? t.accent
-                      : (_hovered
-                          ? t.textPrimary.withValues(alpha: 0.24)
-                          : t.borderHairline),
-                  width: KansoRadii.hairlineWidth(context),
-                ),
               ),
               child: AnimatedAlign(
                 duration: dur,
@@ -565,17 +557,10 @@ class _KansoToggleSwitchState extends State<KansoToggleSwitch> {
                       ? Duration.zero
                       : KansoMotion.durationPress,
                   width: thumbWidth,
-                  height: 16,
+                  height: 18,
                   decoration: BoxDecoration(
-                    color: widget.value ? t.onAccent : t.textPrimary,
+                    color: widget.value ? t.onAccent : t.textSecondary,
                     borderRadius: BorderRadius.circular(KansoRadii.pill),
-                    boxShadow: <BoxShadow>[
-                      BoxShadow(
-                        color: KansoColors.clearGlassScrim.withValues(alpha: 0.18),
-                        blurRadius: 3,
-                        offset: const Offset(0, 1),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -616,7 +601,6 @@ class _KansoFilterPillState extends State<KansoFilterPill> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final hairline = KansoRadii.hairlineWidth(context);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
@@ -643,21 +627,13 @@ class _KansoFilterPillState extends State<KansoFilterPill> {
           curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
           child: AnimatedContainer(
             duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
+            height: 30,
+            padding: const EdgeInsets.symmetric(horizontal: 13),
             decoration: BoxDecoration(
               color: widget.selected
-                  ? t.accentSoft
-                  : (_hovered ? t.surfaceElevated : t.surface),
-              borderRadius: BorderRadius.circular(KansoRadii.control),
-              border: Border.all(
-                color: widget.selected
-                    ? t.accent.withValues(alpha: 0.45)
-                    : (_hovered
-                        ? t.textPrimary.withValues(alpha: 0.22)
-                        : t.borderHairline),
-                width: hairline,
-              ),
+                  ? t.accent
+                  : (_hovered ? t.surfaceElevated : t.surfaceSubtle),
+              borderRadius: BorderRadius.circular(KansoRadii.pill),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -666,29 +642,29 @@ class _KansoFilterPillState extends State<KansoFilterPill> {
                   Icon(
                     widget.icon,
                     size: 13,
-                    color: widget.selected ? t.accent : t.textSecondary,
+                    color: widget.selected ? t.onAccent : t.textSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                if (widget.count != null) ...<Widget>[
+                  Text(
+                    '${widget.count}',
+                    style: KansoTypography.codeMono(
+                      widget.selected ? t.onAccent : t.textPrimary,
+                    ).copyWith(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(width: 5),
                 ],
                 Text(
                   widget.label,
                   style: KansoTypography.bodySecondary(
-                    widget.selected ? t.accent : t.textSecondary,
+                    widget.selected ? t.onAccent : t.textSecondary,
                   ).copyWith(
-                    fontSize: 12,
+                    fontSize: 12.5,
                     fontWeight:
                         widget.selected ? FontWeight.w600 : FontWeight.w500,
                   ),
                 ),
-                if (widget.count != null) ...<Widget>[
-                  const SizedBox(width: 5),
-                  Text(
-                    '${widget.count}',
-                    style: KansoTypography.codeMono(
-                      widget.selected ? t.accent : t.textTertiary,
-                    ).copyWith(fontSize: 11),
-                  ),
-                ],
               ],
             ),
           ),
@@ -751,11 +727,9 @@ class _KansoActionButtonState extends State<KansoActionButton> {
         );
       }
       return (
-        _hovered ? t.surfaceElevated : t.surface,
+        _hovered ? t.surfaceElevated : t.surfaceSubtle,
         t.textPrimary,
-        _hovered
-            ? t.textPrimary.withValues(alpha: 0.24)
-            : t.borderHairline,
+        KansoColors.transparent,
       );
     }();
 
@@ -793,10 +767,10 @@ class _KansoActionButtonState extends State<KansoActionButton> {
             child: AnimatedContainer(
               duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
               height: widget.height,
-              padding: const EdgeInsets.symmetric(horizontal: 13),
+              padding: const EdgeInsets.symmetric(horizontal: 15),
               decoration: BoxDecoration(
                 color: bg,
-                borderRadius: BorderRadius.circular(KansoRadii.control),
+                borderRadius: BorderRadius.circular(KansoRadii.pill),
                 border: Border.all(color: border, width: hairline),
               ),
               child: Row(
@@ -830,6 +804,65 @@ class _KansoActionButtonState extends State<KansoActionButton> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Swiss-instrument split numeric readout: oversized bold tabular number +
+/// baseline-aligned muted unit (e.g. `188.8` + ` MiB`, `0` + ` B/s`).
+class KansoSplitMetric extends StatelessWidget {
+  const KansoSplitMetric({
+    super.key,
+    required this.formatted,
+    this.valueSize = 28,
+    this.unitSize = 13,
+    this.valueColor,
+  });
+
+  final String formatted;
+  final double valueSize;
+  final double unitSize;
+  final Color? valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final trimmed = formatted.trim();
+    if (trimmed.isEmpty || trimmed == '—') {
+      return Text(
+        '—',
+        style: KansoTypography.metricHero(valueColor ?? t.textPrimary)
+            .copyWith(fontSize: valueSize),
+      );
+    }
+    final spaceIdx = trimmed.indexOf(' ');
+    final numPart = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
+    final unitPart = spaceIdx > 0 ? trimmed.substring(spaceIdx + 1) : '';
+
+    return RichText(
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      text: TextSpan(
+        children: <InlineSpan>[
+          TextSpan(
+            text: numPart,
+            style: KansoTypography.metricHero(valueColor ?? t.textPrimary)
+                .copyWith(
+              fontSize: valueSize,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.6,
+            ),
+          ),
+          if (unitPart.isNotEmpty)
+            TextSpan(
+              text: ' $unitPart',
+              style: KansoTypography.bodySecondary(t.textSecondary).copyWith(
+                fontSize: unitSize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+        ],
       ),
     );
   }
