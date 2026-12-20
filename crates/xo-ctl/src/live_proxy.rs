@@ -280,8 +280,9 @@ pub struct XoNodeProbeResult {
 /// 1. Builds the real `XoOutbound` from `node_json`.
 /// 2. Dials `www.google.com:443`, completes a real TLS 1.3 handshake (`aws-lc-rs`),
 ///    and sends `GET /generate_204` (catches deadlocks, framing bugs, auth & TLS failures).
-/// 3. When `measure_speed` is `true`, streams up to `25 MiB` (bounded by a 10s sample
-///    window) from `speed.cloudflare.com` to measure real sustained throughput beyond slow-start.
+/// 3. When `measure_speed` is `true`, streams `25 MiB` `keep-alive` chunks from
+///    `speed.cloudflare.com` across a `10s` sustained window (zero artificial speed cap)
+///    to measure true line rate without hitting Cloudflare's per-request `100 MiB` `403` limit.
 #[must_use]
 pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNodeProbeResult {
     let outbound = match validate_node_json(node_json).and_then(|n| build_outbound(&n)) {
@@ -472,7 +473,7 @@ async fn probe_download_speed(
     use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
     use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
 
-    const TARGET_BYTES: usize = 25 * 1024 * 1024;
+    const CHUNK_TARGET_BYTES: usize = 25 * 1024 * 1024;
     const MAX_HEADER_BYTES: usize = 16 * 1024;
     const SAMPLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -495,79 +496,110 @@ async fn probe_download_speed(
         };
         let mut tls = connect_tls(tunnel, &tls_opts).await.map_err(|e| e.to_string())?;
         let req = format!(
-            "GET /__down?bytes={TARGET_BYTES} HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n"
+            "GET /__down?bytes={CHUNK_TARGET_BYTES} HTTP/1.1\r\nHost: speed.cloudflare.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n"
         );
-        tls.stream
-            .write_all(req.as_bytes())
-            .await
-            .map_err(|e| format!("speed write failed: {e}"))?;
-        tls.stream
-            .flush()
-            .await
-            .map_err(|e| format!("speed flush failed: {e}"))?;
-
-        let mut hdr_buf = Vec::with_capacity(1024);
         let mut buf = vec![0u8; 64 * 1024];
-        let mut body_bytes = 0u64;
-        let mut header_end: Option<usize> = None;
+        let mut total_body_bytes = 0u64;
         let mut body_start_time: Option<std::time::Instant> = None;
         let sample_limit = timeout.min(SAMPLE_WINDOW);
 
-        while body_bytes < TARGET_BYTES as u64 {
+        // Stream back-to-back 25 MiB requests over one warm TLS connection until
+        // the 10s sample window completes (never capped to a single 25 MiB transfer).
+        'outer: loop {
             if let Some(st) = body_start_time
                 && st.elapsed() >= sample_limit
             {
                 break;
             }
-            let read_res = tokio::time::timeout(
-                std::time::Duration::from_secs(4),
-                tls.stream.read(&mut buf),
-            )
-            .await;
-            let n = match read_res {
-                Ok(Ok(0)) | Err(_) => break,
-                Ok(Ok(n)) => n,
-                Ok(Err(e)) => {
-                    if body_bytes > 0 {
-                        break;
-                    }
-                    return Err(format!("speed read failed: {e}"));
+            if let Err(e) = tls.stream.write_all(req.as_bytes()).await {
+                if total_body_bytes > 0 {
+                    break;
                 }
-            };
-            let Some(chunk) = buf.get(..n) else {
-                break;
-            };
-            if header_end.is_none() {
-                hdr_buf.extend_from_slice(chunk);
-                if let Some(pos) = find_header_end(&hdr_buf) {
-                    let status = parse_http_status(&hdr_buf);
-                    if !status.is_some_and(|c| (200..300).contains(&c)) {
-                        return Err(match status {
-                            Some(c) => format!("测速端点返回 HTTP {c}"),
-                            None => "测速端点未返回有效 HTTP 头".to_owned(),
-                        });
-                    }
-                    header_end = Some(pos);
-                    body_start_time = Some(std::time::Instant::now());
-                    body_bytes = hdr_buf.len().saturating_sub(pos) as u64;
-                } else if hdr_buf.len() > MAX_HEADER_BYTES {
-                    return Err("测速响应头超出安全上限".to_owned());
+                return Err(format!("speed write failed: {e}"));
+            }
+            if let Err(e) = tls.stream.flush().await {
+                if total_body_bytes > 0 {
+                    break;
                 }
-            } else {
-                body_bytes = body_bytes.saturating_add(n as u64);
+                return Err(format!("speed flush failed: {e}"));
+            }
+
+            let mut hdr_buf = Vec::with_capacity(1024);
+            let mut this_body_bytes = 0u64;
+            let mut expected_len = CHUNK_TARGET_BYTES as u64;
+            let mut header_end: Option<usize> = None;
+
+            while this_body_bytes < expected_len {
+                if let Some(st) = body_start_time
+                    && st.elapsed() >= sample_limit
+                {
+                    break 'outer;
+                }
+                let read_res = tokio::time::timeout(
+                    std::time::Duration::from_secs(4),
+                    tls.stream.read(&mut buf),
+                )
+                .await;
+                let n = match read_res {
+                    Ok(Ok(0)) | Err(_) => break 'outer,
+                    Ok(Ok(n)) => n,
+                    Ok(Err(e)) => {
+                        if total_body_bytes > 0 {
+                            break 'outer;
+                        }
+                        return Err(format!("speed read failed: {e}"));
+                    }
+                };
+                let Some(chunk) = buf.get(..n) else {
+                    break 'outer;
+                };
+                if header_end.is_none() {
+                    hdr_buf.extend_from_slice(chunk);
+                    if let Some(pos) = find_header_end(&hdr_buf) {
+                        let status = parse_http_status(&hdr_buf);
+                        if !status.is_some_and(|c| (200..300).contains(&c)) {
+                            if total_body_bytes > 0 {
+                                break 'outer;
+                            }
+                            return Err(match status {
+                                Some(c) => format!("测速端点返回 HTTP {c}"),
+                                None => "测速端点未返回有效 HTTP 头".to_owned(),
+                            });
+                        }
+                        if let Some(cl) = parse_content_length(hdr_buf.get(..pos).unwrap_or(&[])) {
+                            expected_len = cl;
+                        }
+                        header_end = Some(pos);
+                        if body_start_time.is_none() {
+                            body_start_time = Some(std::time::Instant::now());
+                        }
+                        let initial = hdr_buf.len().saturating_sub(pos) as u64;
+                        this_body_bytes = initial;
+                        total_body_bytes = total_body_bytes.saturating_add(initial);
+                    } else if hdr_buf.len() > MAX_HEADER_BYTES {
+                        if total_body_bytes > 0 {
+                            break 'outer;
+                        }
+                        return Err("测速响应头超出安全上限".to_owned());
+                    }
+                } else {
+                    let add = n as u64;
+                    this_body_bytes = this_body_bytes.saturating_add(add);
+                    total_body_bytes = total_body_bytes.saturating_add(add);
+                }
             }
         }
         let _ = tls.stream.shutdown().await;
 
-        if body_bytes == 0 {
+        if total_body_bytes == 0 {
             return Err("测速下载数据为空".to_owned());
         }
         let elapsed_ms = body_start_time
             .map(|t| t.elapsed().as_millis() as u64)
             .unwrap_or(1)
             .max(1);
-        let bps = body_bytes.saturating_mul(1000) / elapsed_ms;
-        Ok((bps, body_bytes))
+        let bps = total_body_bytes.saturating_mul(1000) / elapsed_ms;
+        Ok((bps, total_body_bytes))
     };
 
     match tokio::time::timeout(timeout, fut).await {
@@ -586,6 +618,19 @@ fn parse_http_status(buf: &[u8]) -> Option<u16> {
     let line_end = buf.windows(2).position(|w| w == b"\r\n").unwrap_or(buf.len());
     let first_line = std::str::from_utf8(buf.get(..line_end)?).ok()?;
     first_line.split_whitespace().nth(1)?.parse::<u16>().ok()
+}
+
+fn parse_content_length(hdr_bytes: &[u8]) -> Option<u64> {
+    let text = std::str::from_utf8(hdr_bytes).ok()?;
+    for line in text.lines() {
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("content-length")
+            && let Ok(val) = v.trim().parse::<u64>()
+        {
+            return Some(val);
+        }
+    }
+    None
 }
 
 /// Read real cumulative counters and recent X-Ray events from the live engine.

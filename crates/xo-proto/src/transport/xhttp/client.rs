@@ -1,16 +1,17 @@
 //! Live async XHTTP (SplitHTTP) client transport over `h2 0.4.21` with
-//! `XMUX` HTTP/2 connection multiplexing, large desktop flow-control windows,
-//! and immediate `Drop` stream cancellation (zero zombie streams).
+//! `XMUX` HTTP/2 connection multiplexing, direct zero-duplex `h2::RecvStream` /
+//! `h2::SendStream` streaming, large desktop flow-control windows, and immediate
+//! `Drop` stream cancellation (zero zombie streams, zero artificial speed caps).
 //!
 //! Supports all three Xray-core modes:
-//! - `stream-one`: single bidirectional `POST /{path}/` stream
-//! - `stream-up`: `GET /{path}/{uuid}` downlink + `POST /{path}/{uuid}` uplink stream
-//! - `packet-up`: `GET /{path}/{uuid}` downlink + sequential `POST /{path}/{uuid}/{seq}` chunks
+//! - `stream-one`: single bidirectional `POST /{path}/` stream (pure direct H2)
+//! - `stream-up`: `GET /{path}/{uuid}` downlink + `POST /{path}/{uuid}` uplink stream (pure direct H2)
+//! - `packet-up`: direct `GET /{path}/{uuid}` downlink + sequential `POST /{path}/{uuid}/{seq}` chunks
 //!
-//! Bridges `h2::SendStream` / `h2::RecvStream` to a standard `AsyncRead + AsyncWrite`
-//! `XoStream` via `tokio::io::duplex` (zero `unsafe`, zero panics).
+//! Zero `unsafe`, zero panics.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -20,7 +21,7 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use http::{HeaderName, HeaderValue, Method, Request};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, DuplexStream, ReadBuf};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, DuplexStream, ReadBuf};
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use xo_core::{XoError, XoXHttpExtra, XoXHttpMode};
@@ -48,15 +49,12 @@ pub struct XoXHttpConfig {
     pub is_reality: bool,
 }
 
+// Used solely for `packet-up` discrete POST chunking (streaming downlink and
+// `stream-one` / `stream-up` bypass duplex entirely via direct `h2` streams).
 #[cfg(not(feature = "ios-low-mem"))]
-const DUPLEX_BUF_BYTES: usize = 8 * 1024 * 1024;
+const PACKET_UP_UPLINK_BUF_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
-const DUPLEX_BUF_BYTES: usize = 64 * 1024;
-
-#[cfg(not(feature = "ios-low-mem"))]
-const CHUNK_BUF_BYTES: usize = 256 * 1024;
-#[cfg(feature = "ios-low-mem")]
-const CHUNK_BUF_BYTES: usize = 16 * 1024;
+const PACKET_UP_UPLINK_BUF_BYTES: usize = 64 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
 const PACKET_UP_CHUNK_BYTES: usize = 1024 * 1024;
@@ -84,12 +82,12 @@ const H2_MAX_SEND_BUF: usize = 4 * 1024 * 1024;
 const H2_MAX_SEND_BUF: usize = 128 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const DEFAULT_XMUX_MAX_CONNS: usize = 8;
+const DEFAULT_XMUX_MAX_CONNS: usize = 32;
 #[cfg(feature = "ios-low-mem")]
 const DEFAULT_XMUX_MAX_CONNS: usize = 2;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const DEFAULT_XMUX_MAX_CONCURRENCY: usize = 64;
+const DEFAULT_XMUX_MAX_CONCURRENCY: usize = 128;
 #[cfg(feature = "ios-low-mem")]
 const DEFAULT_XMUX_MAX_CONCURRENCY: usize = 16;
 
@@ -98,8 +96,8 @@ const DEFAULT_XMUX_MAX_REUSABLE_SECS: u64 = 1800;
 /// Multiplexed HTTP/2 connection pool shared across all requests to an XHTTP outbound.
 ///
 /// Uses singleflight dialing so a burst of concurrent browser requests (e.g. YouTube)
-/// shares one warm TCP+TLS+H2 connection instead of hammering the server with dozens of
-/// fresh handshakes.
+/// shares warm TCP+TLS+H2 connections instead of hammering the server with dozens of
+/// fresh handshakes, while scaling horizontally to multiple TCP sockets under heavy load.
 pub struct XoH2MuxPool {
     entries: Mutex<Vec<MuxEntry>>,
     dial_lock: Mutex<()>,
@@ -172,7 +170,6 @@ impl XoH2MuxPool {
     ) -> Option<(h2::client::SendRequest<Bytes>, bool, MuxLease)> {
         let mut entries = self.entries.lock().await;
         entries.retain(|e| e.is_healthy(max_reusable, max_reuse_times));
-        // Pick the live entry with the fewest active streams that still has room.
         let mut best_idx: Option<usize> = None;
         let mut best_active = usize::MAX;
         for (idx, e) in entries.iter().enumerate() {
@@ -185,7 +182,7 @@ impl XoH2MuxPool {
                 best_idx = Some(idx);
             }
         }
-        // Spread across additional TCP+TLS+H2 connections once an entry carries 4+ active streams.
+        // Spread across additional TCP+TLS+H2 sockets when the least-busy conn carries 4+ streams.
         if let Some(idx) = best_idx {
             let can_spread = entries.len() < max_conns && best_active >= 4;
             if !can_spread && let Some(entry) = entries.get_mut(idx) {
@@ -224,7 +221,6 @@ impl XoH2MuxPool {
             return Ok(reused);
         }
 
-        // Singleflight dial: prevents a thundering herd of 38 fresh TLS+H2 handshakes.
         let _dial_guard = self.dial_lock.lock().await;
         if !force_fresh
             && let Some(reused) = self
@@ -288,13 +284,13 @@ fn resolve_xmux_limits(cfg: &XoXHttpConfig) -> (usize, usize, Duration, u64) {
         .filter(|v| *v > 0)
         .map(|v| v as usize)
         .unwrap_or(DEFAULT_XMUX_MAX_CONNS)
-        .clamp(1, if cfg!(feature = "ios-low-mem") { 2 } else { 32 });
+        .clamp(1, if cfg!(feature = "ios-low-mem") { 2 } else { 64 });
     let max_conc = xmux
         .and_then(|x| parse_range_max(x.max_concurrency.as_deref()))
         .filter(|v| *v > 0)
         .map(|v| v as usize)
         .unwrap_or(DEFAULT_XMUX_MAX_CONCURRENCY)
-        .clamp(1, if cfg!(feature = "ios-low-mem") { 32 } else { 256 });
+        .clamp(1, if cfg!(feature = "ios-low-mem") { 32 } else { 512 });
     let max_secs = xmux
         .and_then(|x| parse_range_max(x.h_max_reusable_secs.as_deref()))
         .filter(|v| *v > 0)
@@ -328,45 +324,256 @@ async fn handshake_h2(
     Ok((h2_send, alive))
 }
 
-/// Duplex bridge stream whose `Drop` immediately cancels the paired HTTP/2 pump tasks
-/// and releases its XMUX active-stream lease (eliminating zombie streams).
-struct XoXHttpBridgeStream {
-    inner: DuplexStream,
+/// Direct zero-duplex `AsyncRead` over an HTTP/2 `ResponseFuture` -> `RecvStream`.
+struct H2RecvReader {
+    resp_fut: Option<h2::client::ResponseFuture>,
+    body: Option<h2::RecvStream>,
+    leftover: Bytes,
+    eof: bool,
+}
+
+impl H2RecvReader {
+    fn new(resp_fut: h2::client::ResponseFuture) -> Self {
+        Self {
+            resp_fut: Some(resp_fut),
+            body: None,
+            leftover: Bytes::new(),
+            eof: false,
+        }
+    }
+
+    fn poll_read_inner(
+        &mut self,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        if buf.remaining() == 0 {
+            return Poll::Ready(Ok(()));
+        }
+
+        loop {
+            if !self.leftover.is_empty() {
+                let take = self.leftover.len().min(buf.remaining());
+                let chunk = self.leftover.split_to(take);
+                buf.put_slice(&chunk);
+                if let Some(body) = self.body.as_mut() {
+                    let _ = body.flow_control().release_capacity(take);
+                }
+                return Poll::Ready(Ok(()));
+            }
+            if self.eof {
+                return Poll::Ready(Ok(()));
+            }
+            if let Some(mut fut) = self.resp_fut.take() {
+                match Pin::new(&mut fut).poll(cx) {
+                    Poll::Pending => {
+                        self.resp_fut = Some(fut);
+                        return Poll::Pending;
+                    }
+                    Poll::Ready(Ok(resp)) => {
+                        if !resp.status().is_success() {
+                            tracing::warn!(
+                                target: "xo::proto",
+                                status = %resp.status(),
+                                "XHTTP server returned non-2xx status"
+                            );
+                            self.eof = true;
+                            return Poll::Ready(Err(io::Error::new(
+                                io::ErrorKind::InvalidData,
+                                format!("XHTTP HTTP {}", resp.status()),
+                            )));
+                        }
+                        self.body = Some(resp.into_body());
+                        continue;
+                    }
+                    Poll::Ready(Err(err)) => {
+                        tracing::debug!(target: "xo::proto", error = %err, "XHTTP response error");
+                        self.eof = true;
+                        return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)));
+                    }
+                }
+            }
+            let Some(body) = self.body.as_mut() else {
+                self.eof = true;
+                return Poll::Ready(Ok(()));
+            };
+            match body.poll_data(cx) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(None) => {
+                    self.eof = true;
+                    self.body = None;
+                    return Poll::Ready(Ok(()));
+                }
+                Poll::Ready(Some(Err(err))) => {
+                    self.eof = true;
+                    self.body = None;
+                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)));
+                }
+                Poll::Ready(Some(Ok(data))) => {
+                    if data.is_empty() {
+                        continue;
+                    }
+                    let take = data.len().min(buf.remaining());
+                    if let Some(head) = data.get(..take) {
+                        buf.put_slice(head);
+                    }
+                    let _ = body.flow_control().release_capacity(take);
+                    if take < data.len() {
+                        self.leftover = data.slice(take..);
+                    }
+                    return Poll::Ready(Ok(()));
+                }
+            }
+        }
+    }
+}
+
+/// Direct zero-duplex `AsyncWrite` over an HTTP/2 `SendStream`.
+struct H2SendWriter {
+    send: h2::SendStream<Bytes>,
+    shutdown_sent: bool,
+}
+
+impl H2SendWriter {
+    fn new(send: h2::SendStream<Bytes>) -> Self {
+        Self {
+            send,
+            shutdown_sent: false,
+        }
+    }
+
+    fn poll_write_inner(&mut self, cx: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        if self.shutdown_sent {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "XHTTP send stream already closed",
+            )));
+        }
+        self.send.reserve_capacity(buf.len());
+        match self.send.poll_capacity(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(None) => Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "XHTTP send stream closed",
+            ))),
+            Poll::Ready(Some(Err(err))) => {
+                Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)))
+            }
+            Poll::Ready(Some(Ok(cap))) => {
+                let take = buf.len().min(cap);
+                let Some(slice) = buf.get(..take) else {
+                    return Poll::Ready(Ok(0));
+                };
+                if let Err(err) = self.send.send_data(Bytes::copy_from_slice(slice), false) {
+                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)));
+                }
+                Poll::Ready(Ok(take))
+            }
+        }
+    }
+
+    fn poll_shutdown_inner(&mut self) -> Poll<io::Result<()>> {
+        if !self.shutdown_sent {
+            self.shutdown_sent = true;
+            let _ = self.send.send_data(Bytes::new(), true);
+        }
+        Poll::Ready(Ok(()))
+    }
+
+    fn cancel_on_drop(&mut self) {
+        if !self.shutdown_sent {
+            self.shutdown_sent = true;
+            self.send.send_reset(h2::Reason::CANCEL);
+        }
+    }
+}
+
+/// Direct bidirectional HTTP/2 stream for `stream-one` and `stream-up`:
+/// zero `tokio::io::duplex`, zero intermediate task hop, zero buffer ceiling.
+struct XoH2DirectStream {
+    reader: H2RecvReader,
+    writer: H2SendWriter,
     cancel: CancellationToken,
     _lease: Option<MuxLease>,
 }
 
-impl Drop for XoXHttpBridgeStream {
+impl Drop for XoH2DirectStream {
     fn drop(&mut self) {
         self.cancel.cancel();
+        self.writer.cancel_on_drop();
     }
 }
 
-impl AsyncRead for XoXHttpBridgeStream {
+impl AsyncRead for XoH2DirectStream {
     fn poll_read(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_read(cx, buf)
+        self.get_mut().reader.poll_read_inner(cx, buf)
     }
 }
 
-impl AsyncWrite for XoXHttpBridgeStream {
+impl AsyncWrite for XoH2DirectStream {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.get_mut().inner).poll_write(cx, buf)
+        self.get_mut().writer.poll_write_inner(cx, buf)
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        self.get_mut().writer.poll_shutdown_inner()
+    }
+}
+
+/// `packet-up` stream: direct zero-duplex `GET` downlink paired with chunked `POST` uplink.
+struct XoPacketUpStream {
+    reader: H2RecvReader,
+    uplink: DuplexStream,
+    cancel: CancellationToken,
+    _lease: Option<MuxLease>,
+}
+
+impl Drop for XoPacketUpStream {
+    fn drop(&mut self) {
+        self.cancel.cancel();
+    }
+}
+
+impl AsyncRead for XoPacketUpStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        self.get_mut().reader.poll_read_inner(cx, buf)
+    }
+}
+
+impl AsyncWrite for XoPacketUpStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.get_mut().uplink).poll_write(cx, buf)
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_flush(cx)
+        Pin::new(&mut self.get_mut().uplink).poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
+        Pin::new(&mut self.get_mut().uplink).poll_shutdown(cx)
     }
 }
 
@@ -468,7 +675,7 @@ pub async fn dial_xhttp_stream(
     dial_xhttp_over_io(secured.stream, &authority, cfg, mode).await
 }
 
-/// Perform HTTP/2 handshake over an already-secured `XoStream` and start the XHTTP pump.
+/// Perform HTTP/2 handshake over an already-secured `XoStream` and start the XHTTP stream.
 pub async fn dial_xhttp_over_io(
     io: Box<dyn XoStream>,
     authority: &str,
@@ -498,9 +705,6 @@ async fn open_xhttp_on_h2(
         .as_ref()
         .map(|e| e.headers.clone())
         .unwrap_or_default();
-
-    let (client_io, bridge_io) = tokio::io::duplex(DUPLEX_BUF_BYTES);
-    let (bridge_rx, bridge_tx) = tokio::io::split(bridge_io);
     let cancel = CancellationToken::new();
 
     match mode {
@@ -540,8 +744,12 @@ async fn open_xhttp_on_h2(
                 }
             };
 
-            spawn_stream_upload(bridge_rx, send_stream, cancel.clone());
-            spawn_response_download(resp_fut, bridge_tx, cancel.clone());
+            Ok(Box::new(XoH2DirectStream {
+                reader: H2RecvReader::new(resp_fut),
+                writer: H2SendWriter::new(send_stream),
+                cancel,
+                _lease: lease,
+            }) as Box<dyn XoStream>)
         }
         XoXHttpMode::StreamUp | XoXHttpMode::Auto => {
             let uuid = match super::generate_session_uuid() {
@@ -653,8 +861,12 @@ async fn open_xhttp_on_h2(
                 }
             });
 
-            spawn_stream_upload(bridge_rx, send_stream, cancel.clone());
-            spawn_response_download(get_resp, bridge_tx, cancel.clone());
+            Ok(Box::new(XoH2DirectStream {
+                reader: H2RecvReader::new(get_resp),
+                writer: H2SendWriter::new(send_stream),
+                cancel,
+                _lease: lease,
+            }) as Box<dyn XoStream>)
         }
         XoXHttpMode::PacketUp => {
             let uuid = match super::generate_session_uuid() {
@@ -692,7 +904,7 @@ async fn open_xhttp_on_h2(
                 }
             };
 
-            spawn_response_download(get_resp, bridge_tx, cancel.clone());
+            let (client_up, bridge_rx) = tokio::io::duplex(PACKET_UP_UPLINK_BUF_BYTES);
             spawn_packet_up_upload(
                 bridge_rx,
                 h2_send,
@@ -704,14 +916,15 @@ async fn open_xhttp_on_h2(
                 max_pad,
                 cancel.clone(),
             );
+
+            Ok(Box::new(XoPacketUpStream {
+                reader: H2RecvReader::new(get_resp),
+                uplink: client_up,
+                cancel,
+                _lease: lease,
+            }) as Box<dyn XoStream>)
         }
     }
-
-    Ok(Box::new(XoXHttpBridgeStream {
-        inner: client_io,
-        cancel,
-        _lease: lease,
-    }) as Box<dyn XoStream>)
 }
 
 fn build_xhttp_req(
@@ -763,121 +976,6 @@ fn build_xhttp_req(
     builder
         .body(())
         .map_err(|e| XoError::TransportError(format!("XHTTP request build: {e}")))
-}
-
-fn spawn_stream_upload<R>(
-    mut reader: R,
-    mut send_stream: h2::SendStream<Bytes>,
-    cancel: CancellationToken,
-) where
-    R: tokio::io::AsyncRead + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let mut buf = vec![0u8; CHUNK_BUF_BYTES];
-        loop {
-            let n = tokio::select! {
-                () = cancel.cancelled() => {
-                    send_stream.send_reset(h2::Reason::CANCEL);
-                    break;
-                }
-                res = reader.read(&mut buf) => match res {
-                    Ok(0) => {
-                        let _ = send_stream.send_data(Bytes::new(), true);
-                        break;
-                    }
-                    Ok(n) => n,
-                    Err(_) => {
-                        send_stream.send_reset(h2::Reason::CANCEL);
-                        break;
-                    }
-                }
-            };
-            let Some(slice) = buf.get(..n) else {
-                break;
-            };
-            let mut offset = 0usize;
-            while offset < slice.len() {
-                let remaining = slice.len().saturating_sub(offset);
-                send_stream.reserve_capacity(remaining);
-                let granted = tokio::select! {
-                    () = cancel.cancelled() => {
-                        send_stream.send_reset(h2::Reason::CANCEL);
-                        return;
-                    }
-                    cap = std::future::poll_fn(|cx| send_stream.poll_capacity(cx)) => match cap {
-                        Some(Ok(c)) if c > 0 => c,
-                        _ => return,
-                    }
-                };
-                let take = remaining.min(granted);
-                let end = offset.saturating_add(take);
-                let Some(chunk) = slice.get(offset..end) else {
-                    return;
-                };
-                if send_stream
-                    .send_data(Bytes::copy_from_slice(chunk), false)
-                    .is_err()
-                {
-                    return;
-                }
-                offset = end;
-            }
-        }
-    });
-}
-
-fn spawn_response_download<W>(
-    resp_fut: h2::client::ResponseFuture,
-    mut writer: W,
-    cancel: CancellationToken,
-) where
-    W: tokio::io::AsyncWrite + Unpin + Send + 'static,
-{
-    tokio::spawn(async move {
-        let resp = tokio::select! {
-            () = cancel.cancelled() => return,
-            res = resp_fut => match res {
-                Ok(r) => r,
-                Err(err) => {
-                    tracing::debug!(target: "xo::proto", error = %err, "XHTTP response error");
-                    let _ = writer.shutdown().await;
-                    return;
-                }
-            }
-        };
-        if !resp.status().is_success() {
-            tracing::warn!(
-                target: "xo::proto",
-                status = %resp.status(),
-                "XHTTP server returned non-2xx status"
-            );
-            let _ = writer.shutdown().await;
-            return;
-        }
-        let mut body = resp.into_body();
-        loop {
-            let frame = tokio::select! {
-                () = cancel.cancelled() => return,
-                f = body.data() => f,
-            };
-            match frame {
-                Some(Ok(data)) => {
-                    let len = data.len();
-                    tokio::select! {
-                        () = cancel.cancelled() => return,
-                        wr = writer.write_all(&data) => {
-                            if wr.is_err() {
-                                break;
-                            }
-                        }
-                    }
-                    let _ = body.flow_control().release_capacity(len);
-                }
-                Some(Err(_)) | None => break,
-            }
-        }
-        let _ = writer.shutdown().await;
-    });
 }
 
 #[allow(clippy::too_many_arguments)]

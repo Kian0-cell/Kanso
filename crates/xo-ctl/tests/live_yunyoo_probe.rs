@@ -211,7 +211,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
             eprintln!("  FAILS({label}): {:?}", fail_samples);
         }
 
-        // Real 25 MiB single-stream download speed test via curl
+        // Real 25 MiB single-stream download via curl (Cloudflare rejects 100 MiB with HTTP 403)
         let proxy = format!("http://127.0.0.1:{port}");
         let dl = std::process::Command::new("curl.exe")
             .args([
@@ -230,7 +230,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_default();
 
-        // Real 4-stream parallel download (4 x 10 MiB = 40 MiB total) to measure aggregate Mbps
+        // Real 4-stream parallel download (4 x 25 MiB = 100 MiB total) to measure sustained Mbps
         let t_par = std::time::Instant::now();
         let mut par_handles = Vec::new();
         for _ in 0..4usize {
@@ -247,7 +247,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
                         "25",
                         "-x",
                         &p,
-                        "https://speed.cloudflare.com/__down?bytes=10485760",
+                        "https://speed.cloudflare.com/__down?bytes=26214400",
                     ])
                     .output();
                 out.ok()
@@ -267,7 +267,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(800));
         let tel = get_live_telemetry();
         eprintln!(
-            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl25m=[{dl}] par4x10m={par_bytes}B/{par_ms}ms ({par_mbps:.2} Mbps) active_after={} total_conns={} up={} down={}",
+            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl=[{dl}] par4x25m={par_bytes}B/{par_ms}ms ({par_mbps:.2} Mbps) active_after={} total_conns={} up={} down={}",
             tel.active_conns, tel.total_conns, tel.bytes_up, tel.bytes_down
         );
         stop_live_proxy();
