@@ -40,6 +40,7 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
   bool _pressed = false;
   late final AnimationController _spinController;
   late final AnimationController _shakeController;
+  late final AnimationController _pulseController;
 
   @override
   void initState() {
@@ -52,13 +53,18 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
       vsync: this,
       duration: const Duration(milliseconds: 360),
     );
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
     _syncSpin();
   }
 
   @override
   void didUpdateWidget(covariant KansoPowerSwitch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.state != widget.state) {
+    if (oldWidget.state != widget.state ||
+        oldWidget.motionTier != widget.motionTier) {
       _syncSpin();
       if (widget.state == KansoConnectionVisualState.error &&
           widget.motionTier != KansoMotionTier.none) {
@@ -74,12 +80,20 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
     } else {
       _spinController.stop();
     }
+    if (widget.state == KansoConnectionVisualState.connected &&
+        widget.motionTier == KansoMotionTier.standard) {
+      _pulseController.repeat();
+    } else {
+      _pulseController.stop();
+      _pulseController.value = 0;
+    }
   }
 
   @override
   void dispose() {
     _spinController.dispose();
     _shakeController.dispose();
+    _pulseController.dispose();
     super.dispose();
   }
 
@@ -117,6 +131,7 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
         animation: Listenable.merge(<Listenable>[
           _shakeController,
           _spinController,
+          _pulseController,
         ]),
         builder: (context, child) {
           final p = _shakeController.value;
@@ -155,6 +170,30 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
                 child: Stack(
                   alignment: Alignment.center,
                   children: <Widget>[
+                    if (widget.state == KansoConnectionVisualState.connected &&
+                        !disableAnim)
+                      AnimatedBuilder(
+                        animation: _pulseController,
+                        builder: (context, _) {
+                          final v = _pulseController.value;
+                          final scale = 1.0 + v * 0.24;
+                          final alpha = (1.0 - v) * 0.28;
+                          return Transform.scale(
+                            scale: scale,
+                            child: Container(
+                              width: widget.size,
+                              height: widget.size,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: t.accent.withValues(alpha: alpha),
+                                  width: 2.0,
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
                     AnimatedContainer(
                       duration: disableAnim
                           ? Duration.zero

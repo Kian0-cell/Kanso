@@ -223,6 +223,153 @@ class _HealthBandPainter extends CustomPainter {
       oldDelegate.points != points || oldDelegate.lineColor != lineColor;
 }
 
+/// Real-time dual-series throughput area chart (`↑ upload` / `↓ download`).
+/// Displays a calm flat baseline when no live samples exist (zero fake spikes).
+class KansoLiveSpeedChart extends StatelessWidget {
+  const KansoLiveSpeedChart({
+    super.key,
+    required this.uploadSamples,
+    required this.downloadSamples,
+    this.height = 128,
+  });
+
+  final List<double> uploadSamples;
+  final List<double> downloadSamples;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return RepaintBoundary(
+      child: SizedBox(
+        height: height,
+        width: double.infinity,
+        child: CustomPaint(
+          painter: _LiveSpeedPainter(
+            upload: uploadSamples,
+            download: downloadSamples,
+            upColor: t.chartUpload,
+            downColor: t.chartDownload,
+            gridColor: t.borderHairline,
+            labelColor: t.textTertiary,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveSpeedPainter extends CustomPainter {
+  const _LiveSpeedPainter({
+    required this.upload,
+    required this.download,
+    required this.upColor,
+    required this.downColor,
+    required this.gridColor,
+    required this.labelColor,
+  });
+
+  final List<double> upload;
+  final List<double> download;
+  final Color upColor;
+  final Color downColor;
+  final Color gridColor;
+  final Color labelColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1.0;
+
+    // 3 crisp horizontal hairline grid guides
+    for (var i = 0; i < 3; i++) {
+      final y = 10.0 + i * ((size.height - 20.0) / 2);
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+    }
+
+    var peak = 0.0;
+    for (final v in upload) {
+      if (v > peak) peak = v;
+    }
+    for (final v in download) {
+      if (v > peak) peak = v;
+    }
+
+    if (peak <= 0 || (upload.length < 2 && download.length < 2)) {
+      final base = Paint()
+        ..color = downColor.withValues(alpha: 0.28)
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round;
+      final y = size.height - 10;
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), base);
+      return;
+    }
+
+    _drawSeries(canvas, size, upload, peak, upColor, fillOpacity: 0.10);
+    _drawSeries(canvas, size, download, peak, downColor, fillOpacity: 0.20);
+  }
+
+  void _drawSeries(
+    Canvas canvas,
+    Size size,
+    List<double> data,
+    double peak,
+    Color color, {
+    required double fillOpacity,
+  }) {
+    if (data.length < 2) return;
+    final line = Path();
+    final area = Path();
+    final plotH = size.height - 20.0;
+    for (var i = 0; i < data.length; i++) {
+      final x = (i / (data.length - 1)) * size.width;
+      final norm = (data[i] / peak).clamp(0.0, 1.0);
+      final y = size.height - 10.0 - norm * plotH;
+      if (i == 0) {
+        line.moveTo(x, y);
+        area.moveTo(x, size.height - 10.0);
+        area.lineTo(x, y);
+      } else {
+        final prevX = ((i - 1) / (data.length - 1)) * size.width;
+        final prevNorm = (data[i - 1] / peak).clamp(0.0, 1.0);
+        final prevY = size.height - 10.0 - prevNorm * plotH;
+        final midX = (prevX + x) / 2;
+        line.cubicTo(midX, prevY, midX, y, x, y);
+        area.cubicTo(midX, prevY, midX, y, x, y);
+      }
+    }
+    area.lineTo(size.width, size.height - 10.0);
+    area.close();
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: <Color>[
+          color.withValues(alpha: fillOpacity),
+          color.withValues(alpha: 0.0),
+        ],
+      ).createShader(Offset.zero & size);
+    canvas.drawPath(area, fillPaint);
+
+    final strokePaint = Paint()
+      ..color = color
+      ..strokeWidth = 2.0
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    canvas.drawPath(line, strokePaint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _LiveSpeedPainter oldDelegate) =>
+      oldDelegate.upload != upload ||
+      oldDelegate.download != download ||
+      oldDelegate.upColor != upColor ||
+      oldDelegate.downColor != downColor;
+}
+
 /// Phase stage descriptor rendered inside [KansoTimelineWaterfall].
 @immutable
 class KansoWaterfallStage {

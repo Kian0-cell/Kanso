@@ -88,12 +88,19 @@ class KansoSegmentedPill<T> extends StatelessWidget {
                   width: slotWidth,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
-                      color: t.surface,
+                      color: t.surfaceElevated,
                       borderRadius: BorderRadius.circular(innerRadius),
                       border: Border.all(
-                        color: t.borderHairline,
+                        color: t.glassRim,
                         width: KansoRadii.hairlineWidth(context),
                       ),
+                      boxShadow: <BoxShadow>[
+                        BoxShadow(
+                          color: KansoColors.clearGlassScrim.withValues(alpha: 0.14),
+                          blurRadius: 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
                   ),
                 ),

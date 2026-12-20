@@ -1,11 +1,13 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/kanso_design.dart';
+import 'kanso_ip_info.dart';
 import 'kanso_models.dart';
 
 /// Backend adapter contract decoupling UI/providers from the generated FRB module
 /// (allowing clean widget tests without requiring the native DLL to be loaded).
 abstract class KansoCoreBridge {
+  bool get isReady;
   Future<List<KansoCapability>> fetchCapabilities();
   Future<({
     String detectedFormat,
@@ -32,6 +34,9 @@ class KansoUnboundBridge implements KansoCoreBridge {
   const KansoUnboundBridge();
 
   @override
+  bool get isReady => false;
+
+  @override
   Future<List<KansoCapability>> fetchCapabilities() async {
     return KansoAppState.defaultCapabilities;
   }
@@ -44,7 +49,7 @@ class KansoUnboundBridge implements KansoCoreBridge {
     int ruleCount,
     List<String> warnings,
   })> importSubscriptionText(String raw) async {
-    throw StateError('xo-ctl 原生桥尚未加载（请在连接 FRB 运行时后导入）');
+    throw StateError('核心服务尚未连接，请确认同目录 xo_ctl.dll 完整后重启应用');
   }
 
   @override
@@ -58,7 +63,7 @@ class KansoUnboundBridge implements KansoCoreBridge {
     String? processName,
     required List<String> overlayRules,
   }) async {
-    throw StateError('xo-ctl 原生桥尚未加载，无法调用 xo-router::evaluate()');
+    throw StateError('核心服务尚未连接，无法调用规则求值器');
   }
 }
 
@@ -175,7 +180,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       );
       return null;
     } catch (e) {
-      final msg = e.toString();
+      final msg = e is StateError ? e.message : e.toString();
       state = state.copyWith(lastBannerMessage: msg);
       return msg;
     }
@@ -208,6 +213,33 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     } catch (e) {
       return e.toString();
     }
+  }
+
+  void toggleIpMask() {
+    state = state.copyWith(ipMasked: !state.ipMasked);
+  }
+
+  Future<void> refreshIpInfo() async {
+    if (state.ipRefreshing) return;
+    state = state.copyWith(ipRefreshing: true);
+    final snap = await KansoIpService.fetch();
+    state = state.copyWith(ipInfo: snap, ipRefreshing: false);
+  }
+
+  void pushRateSample(int upBps, int downBps) {
+    const maxSamples = 60;
+    final nextUp = <double>[...state.speedHistoryUp, upBps.toDouble()];
+    final nextDown = <double>[...state.speedHistoryDown, downBps.toDouble()];
+    state = state.copyWith(
+      upBps: upBps,
+      downBps: downBps,
+      speedHistoryUp: nextUp.length > maxSamples
+          ? nextUp.sublist(nextUp.length - maxSamples)
+          : nextUp,
+      speedHistoryDown: nextDown.length > maxSamples
+          ? nextDown.sublist(nextDown.length - maxSamples)
+          : nextDown,
+    );
   }
 
   void addImportedNodeLocal(KansoProxyNode node) {

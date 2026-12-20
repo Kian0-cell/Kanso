@@ -93,49 +93,11 @@ class KansoToast {
     if (overlay == null) return;
 
     final entry = OverlayEntry(
-      builder: (ctx) {
-        final t = ctx.kanso;
-        return Positioned(
-          top: MediaQuery.paddingOf(ctx).top + KansoSpacing.s16,
-          left: KansoSpacing.s24,
-          right: KansoSpacing.s24,
-          child: IgnorePointer(
-            child: Center(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: t.surfaceElevated,
-                  borderRadius: BorderRadius.circular(KansoRadii.pill),
-                  border: Border.all(
-                    color: t.borderHairline,
-                    width: KansoRadii.hairlineWidth(ctx),
-                  ),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: KansoSpacing.s16,
-                    vertical: KansoSpacing.s8,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      KansoStatusDot(kind: tone),
-                      const SizedBox(width: KansoSpacing.s8),
-                      Flexible(
-                        child: Text(
-                          message,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.bodySecondary(t.textPrimary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+      builder: (ctx) => _KansoToastOverlay(
+        message: message,
+        tone: tone,
+        duration: duration,
+      ),
     );
     _active = entry;
     overlay.insert(entry);
@@ -143,6 +105,117 @@ class KansoToast {
       _active?.remove();
       _active = null;
     });
+  }
+}
+
+class _KansoToastOverlay extends StatefulWidget {
+  const _KansoToastOverlay({
+    required this.message,
+    required this.tone,
+    required this.duration,
+  });
+
+  final String message;
+  final KansoStatusKind tone;
+  final Duration duration;
+
+  @override
+  State<_KansoToastOverlay> createState() => _KansoToastOverlayState();
+}
+
+class _KansoToastOverlayState extends State<_KansoToastOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: KansoMotion.durationTab,
+    );
+    _fade = CurvedAnimation(parent: _ctrl, curve: KansoMotion.curveEaseOut);
+    _slide = Tween<Offset>(
+      begin: const Offset(0, -0.35),
+      end: Offset.zero,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: KansoMotion.curveEaseOut));
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final tint = switch (widget.tone) {
+      KansoStatusKind.good => t.statusGood,
+      KansoStatusKind.warn => t.statusWarn,
+      KansoStatusKind.error => t.statusError,
+      KansoStatusKind.neutral => t.accent,
+    };
+    return Positioned(
+      top: MediaQuery.paddingOf(context).top + KansoSpacing.s16,
+      left: KansoSpacing.s24,
+      right: KansoSpacing.s24,
+      child: IgnorePointer(
+        child: Material(
+          type: MaterialType.transparency,
+          child: Center(
+            child: FadeTransition(
+              opacity: _fade,
+              child: SlideTransition(
+                position: _slide,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: t.surfaceElevated,
+                    borderRadius: BorderRadius.circular(KansoRadii.pill),
+                    border: Border.all(
+                      color: tint.withValues(alpha: 0.35),
+                      width: KansoRadii.hairlineWidth(context),
+                    ),
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: KansoColors.clearGlassScrim.withValues(alpha: 0.25),
+                        blurRadius: 20,
+                        offset: const Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: KansoSpacing.s16,
+                      vertical: KansoSpacing.s8 + 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        KansoStatusDot(kind: widget.tone),
+                        const SizedBox(width: KansoSpacing.s8),
+                        Flexible(
+                          child: Text(
+                            widget.message,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.bodySecondary(t.textPrimary)
+                                .copyWith(decoration: TextDecoration.none),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

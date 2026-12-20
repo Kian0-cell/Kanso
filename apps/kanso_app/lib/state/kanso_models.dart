@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../design/kanso_design.dart';
+import 'kanso_ip_info.dart';
 
 /// Top-level orthogonal run mode (ARCHITECTURE.md §10.2).
 /// Never use bare word "代理" for run mode.
@@ -404,6 +405,11 @@ class KansoAppState {
     this.upBps,
     this.downBps,
     this.todayTotalBytes,
+    this.speedHistoryUp = const <double>[],
+    this.speedHistoryDown = const <double>[],
+    this.ipInfo,
+    this.ipRefreshing = false,
+    this.ipMasked = false,
     this.activeNodeName,
     this.activeNodeRttMs,
     this.nodes = const <KansoProxyNode>[],
@@ -465,6 +471,11 @@ class KansoAppState {
   final int? upBps;
   final int? downBps;
   final int? todayTotalBytes;
+  final List<double> speedHistoryUp;
+  final List<double> speedHistoryDown;
+  final KansoIpSnapshot? ipInfo;
+  final bool ipRefreshing;
+  final bool ipMasked;
   final String? activeNodeName;
   final int? activeNodeRttMs;
   final List<KansoProxyNode> nodes;
@@ -510,6 +521,11 @@ class KansoAppState {
     int? upBps,
     int? downBps,
     int? todayTotalBytes,
+    List<double>? speedHistoryUp,
+    List<double>? speedHistoryDown,
+    KansoIpSnapshot? ipInfo,
+    bool? ipRefreshing,
+    bool? ipMasked,
     String? activeNodeName,
     int? activeNodeRttMs,
     List<KansoProxyNode>? nodes,
@@ -542,6 +558,11 @@ class KansoAppState {
       upBps: upBps ?? this.upBps,
       downBps: downBps ?? this.downBps,
       todayTotalBytes: todayTotalBytes ?? this.todayTotalBytes,
+      speedHistoryUp: speedHistoryUp ?? this.speedHistoryUp,
+      speedHistoryDown: speedHistoryDown ?? this.speedHistoryDown,
+      ipInfo: ipInfo ?? this.ipInfo,
+      ipRefreshing: ipRefreshing ?? this.ipRefreshing,
+      ipMasked: ipMasked ?? this.ipMasked,
       activeNodeName: activeNodeName ?? this.activeNodeName,
       activeNodeRttMs: activeNodeRttMs ?? this.activeNodeRttMs,
       nodes: nodes ?? this.nodes,

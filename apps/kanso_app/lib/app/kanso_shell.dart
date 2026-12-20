@@ -155,6 +155,10 @@ class _KansoShellState extends ConsumerState<KansoShell> {
           _insightsInitialTab = 1;
           _selectedIndex = 2;
         }),
+        onOpenTimeline: () => setState(() {
+          _insightsInitialTab = 0;
+          _selectedIndex = 2;
+        }),
         onOpenNodes: () => _selectIndex(1),
       ),
       const KansoNodesPage(),
@@ -172,7 +176,16 @@ class _KansoShellState extends ConsumerState<KansoShell> {
         for (var i = 0; i < pages.length; i++)
           TickerMode(
             enabled: i == _selectedIndex,
-            child: pages[i],
+            child: AnimatedOpacity(
+              opacity: i == _selectedIndex ? 1.0 : 0.0,
+              duration: KansoMotion.effectiveDuration(
+                context,
+                KansoMotion.durationFast,
+                tier: state.settings.motionTier,
+              ),
+              curve: KansoMotion.curveEaseOut,
+              child: pages[i],
+            ),
           ),
       ],
     );
@@ -328,7 +341,21 @@ class _DesktopSidebar extends StatelessWidget {
                 collapsed ? MainAxisAlignment.center : MainAxisAlignment.start,
             children: <Widget>[
               if (!collapsed) ...<Widget>[
-                const SizedBox(width: 8),
+                const SizedBox(width: 6),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(7),
+                  child: Image.asset(
+                    'assets/icons/kanso_logo_dark.png',
+                    width: 24,
+                    height: 24,
+                    errorBuilder: (_, _, _) => Icon(
+                      Icons.blur_on_rounded,
+                      size: 20,
+                      color: t.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 9),
                 Text('Kanso', style: KansoTypography.titleSection(t.textPrimary)),
                 const Spacer(),
               ],
@@ -374,6 +401,61 @@ class _DesktopSidebar extends StatelessWidget {
             collapsed: collapsed,
             onTap: () => onSelect(4),
           ),
+          if (!collapsed) ...<Widget>[
+            const SizedBox(height: KansoSpacing.s8),
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 10,
+                vertical: 8,
+              ),
+              decoration: BoxDecoration(
+                color: t.surfaceElevated,
+                borderRadius: BorderRadius.circular(KansoRadii.control),
+                border: Border.all(
+                  color: t.borderHairline,
+                  width: KansoRadii.hairlineWidth(context),
+                ),
+              ),
+              child: Row(
+                children: <Widget>[
+                  ClipOval(
+                    child: Image.asset(
+                      'assets/icons/xo_core_badge_dark.png',
+                      width: 22,
+                      height: 22,
+                      errorBuilder: (_, _, _) => Icon(
+                        Icons.memory_rounded,
+                        size: 16,
+                        color: t.accent,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Xo Kernel',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.bodySecondary(t.textPrimary)
+                              .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
+                        ),
+                        Text(
+                          'Pure Rust',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.codeMono(t.textTertiary)
+                              .copyWith(fontSize: 10),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
