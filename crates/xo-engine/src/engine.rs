@@ -14,21 +14,21 @@ use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 use xo_core::{ENGINE_MAX_ACTIVE_CONNS, XoBuiltinAction, XoError, XoPlatform, XoRunMode};
-use xo_dns::XoLiveDnsOracle;
+use xo_dns::{XoCacheLookup, XoDnsResolver, XoLiveDnsOracle};
 use xo_proto::inbound::{
     XoHttpInboundResult, XoSocks5InboundRequest, accept_http, accept_socks5,
     decode_socks5_udp_packet, encode_socks5_udp_packet, send_socks5_reply,
 };
 use xo_proto::inbound::http::send_http_connect_ok;
 use xo_proto::{XoDialContext, XoNetwork, XoOutbound, XoStageTiming, XoTargetAddr};
-use xo_router::{XoNoopTraceSink, XoPacketContext, XoRuleTargetResolved, evaluate};
+use xo_router::{XoDnsOracle, XoNoopTraceSink, XoPacketContext, XoRuleTargetResolved, evaluate};
 
 use crate::pool::XoWarmConnPool;
-use crate::relay::relay_bidirectional;
+use crate::relay::relay_bidirectional_tracked;
 use crate::reload::{XoReloadClosePolicy, reload_snapshot};
 use crate::snapshot::XoRuntimeSnapshot;
 use crate::stats::XoStatsAggregator;
-use crate::xray::{XoEndReason, XoXRayEvent, XoXRayRing};
+use crate::xray::{XoActiveConnSnapshot, XoActiveConnTable, XoDnsEventRing, XoEndReason, XoXRayEvent, XoXRayRing};
 
 /// Configuration for launching `XoEngine`.
 #[derive(Debug, Clone)]
@@ -65,10 +65,14 @@ pub struct XoEngine {
     config: XoEngineConfig,
     snapshot: Arc<ArcSwap<XoRuntimeSnapshot>>,
     xray: Arc<XoXRayRing>,
+    dns_ring: Arc<XoDnsEventRing>,
+    active_table: Arc<XoActiveConnTable>,
     stats: Arc<XoStatsAggregator>,
     pool: Arc<XoWarmConnPool>,
     conn_limit: Arc<Semaphore>,
     active_conns: Arc<AtomicU64>,
+    live_bytes_up: Arc<AtomicU64>,
+    live_bytes_down: Arc<AtomicU64>,
     shutdown: CancellationToken,
 }
 
@@ -81,10 +85,14 @@ impl XoEngine {
             config,
             snapshot: Arc::new(ArcSwap::from(initial)),
             xray: Arc::new(XoXRayRing::default()),
+            dns_ring: Arc::new(XoDnsEventRing::default()),
+            active_table: Arc::new(XoActiveConnTable::new()),
             stats: Arc::new(XoStatsAggregator::new()),
             pool: Arc::new(XoWarmConnPool::default()),
             conn_limit: Arc::new(Semaphore::new(max_conns)),
             active_conns: Arc::new(AtomicU64::new(0)),
+            live_bytes_up: Arc::new(AtomicU64::new(0)),
+            live_bytes_down: Arc::new(AtomicU64::new(0)),
             shutdown: CancellationToken::new(),
         }
     }
@@ -93,6 +101,27 @@ impl XoEngine {
     #[must_use]
     pub fn active_conns(&self) -> u64 {
         self.active_conns.load(Ordering::Relaxed)
+    }
+
+    /// Real-time cumulative `(bytes_up, bytes_down)` updated on every relayed chunk.
+    #[must_use]
+    pub fn live_bytes(&self) -> (u64, u64) {
+        (
+            self.live_bytes_up.load(Ordering::Relaxed),
+            self.live_bytes_down.load(Ordering::Relaxed),
+        )
+    }
+
+    /// Snapshot of currently open relayed connections (up to `limit`, newest first).
+    #[must_use]
+    pub fn active_conn_snapshots(&self, limit: usize) -> Vec<XoActiveConnSnapshot> {
+        self.active_table.snapshot(limit)
+    }
+
+    /// Access the DNS query event ring buffer.
+    #[must_use]
+    pub fn dns_ring(&self) -> Arc<XoDnsEventRing> {
+        Arc::clone(&self.dns_ring)
     }
 
     /// Access the X-Ray ring buffer.
@@ -168,9 +197,13 @@ impl XoEngine {
     fn spawn_socks_loop(&self, listener: TcpListener) {
         let snap_ref = Arc::clone(&self.snapshot);
         let xray = Arc::clone(&self.xray);
+        let dns_ring = Arc::clone(&self.dns_ring);
+        let active_table = Arc::clone(&self.active_table);
         let stats = Arc::clone(&self.stats);
         let sem = Arc::clone(&self.conn_limit);
         let active = Arc::clone(&self.active_conns);
+        let live_up = Arc::clone(&self.live_bytes_up);
+        let live_down = Arc::clone(&self.live_bytes_down);
         let shutdown = self.shutdown.clone();
         let cfg = self.config.clone();
 
@@ -186,13 +219,29 @@ impl XoEngine {
                         };
                         let snap = snap_ref.load_full();
                         let xray = Arc::clone(&xray);
+                        let dns_ring = Arc::clone(&dns_ring);
+                        let active_table = Arc::clone(&active_table);
                         let stats = Arc::clone(&stats);
                         let active = Arc::clone(&active);
+                        let live_up = Arc::clone(&live_up);
+                        let live_down = Arc::clone(&live_down);
                         let cfg = cfg.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
                             let _guard = ActiveConnGuard::new(active);
-                            handle_socks5_conn(stream, peer, snap, xray, stats, cfg).await;
+                            handle_socks5_conn(
+                                stream,
+                                peer,
+                                snap,
+                                xray,
+                                dns_ring,
+                                active_table,
+                                stats,
+                                live_up,
+                                live_down,
+                                cfg,
+                            )
+                            .await;
                         });
                     }
                 }
@@ -203,9 +252,13 @@ impl XoEngine {
     fn spawn_http_loop(&self, listener: TcpListener) {
         let snap_ref = Arc::clone(&self.snapshot);
         let xray = Arc::clone(&self.xray);
+        let dns_ring = Arc::clone(&self.dns_ring);
+        let active_table = Arc::clone(&self.active_table);
         let stats = Arc::clone(&self.stats);
         let sem = Arc::clone(&self.conn_limit);
         let active = Arc::clone(&self.active_conns);
+        let live_up = Arc::clone(&self.live_bytes_up);
+        let live_down = Arc::clone(&self.live_bytes_down);
         let shutdown = self.shutdown.clone();
         let cfg = self.config.clone();
 
@@ -221,13 +274,29 @@ impl XoEngine {
                         };
                         let snap = snap_ref.load_full();
                         let xray = Arc::clone(&xray);
+                        let dns_ring = Arc::clone(&dns_ring);
+                        let active_table = Arc::clone(&active_table);
                         let stats = Arc::clone(&stats);
                         let active = Arc::clone(&active);
+                        let live_up = Arc::clone(&live_up);
+                        let live_down = Arc::clone(&live_down);
                         let cfg = cfg.clone();
                         tokio::spawn(async move {
                             let _permit = permit;
                             let _guard = ActiveConnGuard::new(active);
-                            handle_http_conn(stream, peer, snap, xray, stats, cfg).await;
+                            handle_http_conn(
+                                stream,
+                                peer,
+                                snap,
+                                xray,
+                                dns_ring,
+                                active_table,
+                                stats,
+                                live_up,
+                                live_down,
+                                cfg,
+                            )
+                            .await;
                         });
                     }
                 }
@@ -249,13 +318,78 @@ impl Drop for ActiveConnGuard {
     }
 }
 
+struct XoRecordingDnsOracle<'a> {
+    inner: XoLiveDnsOracle,
+    dns: Arc<XoDnsResolver>,
+    ring: &'a XoDnsEventRing,
+    total_dns_us: u64,
+    any_failed: bool,
+}
+
+impl XoDnsOracle for XoRecordingDnsOracle<'_> {
+    fn resolve_ips(&mut self, host: &str) -> Result<Vec<IpAddr>, XoError> {
+        let now = Instant::now();
+        let cache_hit = !matches!(self.dns.cache().get(host, now), XoCacheLookup::Miss);
+        let t0 = Instant::now();
+        let res = self.inner.resolve_ips(host);
+        let latency_us = t0.elapsed().as_micros() as u64;
+        self.total_dns_us = self.total_dns_us.saturating_add(latency_us);
+        match &res {
+            Ok(ips) => {
+                let summary = ips
+                    .iter()
+                    .take(2)
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                self.ring.record(
+                    host.to_ascii_lowercase(),
+                    "A/AAAA",
+                    cache_hit,
+                    latency_us,
+                    if summary.is_empty() { "empty".into() } else { summary },
+                    false,
+                );
+            }
+            Err(e) => {
+                self.any_failed = true;
+                self.ring.record(
+                    host.to_ascii_lowercase(),
+                    "A/AAAA",
+                    cache_hit,
+                    latency_us,
+                    e.code().to_owned(),
+                    true,
+                );
+            }
+        }
+        res
+    }
+
+    fn resolve_count(&self) -> usize {
+        self.inner.resolve_count()
+    }
+}
+
+struct XoRouteChoice {
+    outbound: Arc<dyn XoOutbound>,
+    rule_id: Option<u32>,
+    action: String,
+    t_route_us: u64,
+    dns_queries: usize,
+    t_dns_us: u64,
+    dns_failed: bool,
+    is_reject: bool,
+}
+
 fn select_outbound(
     snap: &XoRuntimeSnapshot,
+    dns_ring: &XoDnsEventRing,
     target: &XoTargetAddr,
     network: &str,
     platform: XoPlatform,
     global_bypass_private: bool,
-) -> (Arc<dyn XoOutbound>, Option<u32>, String, u64, usize, bool) {
+) -> XoRouteChoice {
     let t_route_start = Instant::now();
     let host_raw = target.host_string();
     let mut dst_ip = target.as_socket_addr().map(|sa| sa.ip());
@@ -271,36 +405,42 @@ fn select_outbound(
 
     match snap.run_mode {
         XoRunMode::Direct => {
-            return (
-                Arc::clone(&snap.direct),
-                None,
-                "DIRECT".into(),
-                t_route_start.elapsed().as_micros() as u64,
-                0,
-                false,
-            );
+            return XoRouteChoice {
+                outbound: Arc::clone(&snap.direct),
+                rule_id: None,
+                action: "DIRECT".into(),
+                t_route_us: t_route_start.elapsed().as_micros() as u64,
+                dns_queries: 0,
+                t_dns_us: 0,
+                dns_failed: false,
+                is_reject: false,
+            };
         }
         XoRunMode::Global => {
             if global_bypass_private
                 && xo_proto::is_private_or_loopback_host(&effective_host)
             {
-                return (
-                    Arc::clone(&snap.direct),
-                    None,
-                    "DIRECT".into(),
-                    t_route_start.elapsed().as_micros() as u64,
-                    0,
-                    false,
-                );
+                return XoRouteChoice {
+                    outbound: Arc::clone(&snap.direct),
+                    rule_id: None,
+                    action: "DIRECT".into(),
+                    t_route_us: t_route_start.elapsed().as_micros() as u64,
+                    dns_queries: 0,
+                    t_dns_us: 0,
+                    dns_failed: false,
+                    is_reject: false,
+                };
             }
-            return (
-                Arc::clone(&snap.default_proxy),
-                None,
-                "PROXY".into(),
-                t_route_start.elapsed().as_micros() as u64,
-                0,
-                false,
-            );
+            return XoRouteChoice {
+                outbound: Arc::clone(&snap.default_proxy),
+                rule_id: None,
+                action: "PROXY".into(),
+                t_route_us: t_route_start.elapsed().as_micros() as u64,
+                dns_queries: 0,
+                t_dns_us: 0,
+                dns_failed: false,
+                is_reject: false,
+            };
         }
         XoRunMode::Rule => {}
     }
@@ -321,7 +461,13 @@ fn select_outbound(
     };
 
     let rt_handle = tokio::runtime::Handle::current();
-    let mut oracle = XoLiveDnsOracle::new(Arc::clone(&snap.dns), rt_handle);
+    let mut oracle = XoRecordingDnsOracle {
+        inner: XoLiveDnsOracle::new(Arc::clone(&snap.dns), rt_handle),
+        dns: Arc::clone(&snap.dns),
+        ring: dns_ring,
+        total_dns_us: 0,
+        any_failed: false,
+    };
     let mut trace = XoNoopTraceSink;
     let dec = evaluate(&snap.rules, &ctx, &mut oracle, &mut trace);
     let route_us = t_route_start.elapsed().as_micros() as u64;
@@ -354,22 +500,29 @@ fn select_outbound(
         }
     };
 
-    (
+    XoRouteChoice {
         outbound,
-        dec.matched_rule_id,
-        action_label,
-        route_us,
-        dec.dns_queries,
+        rule_id: dec.matched_rule_id,
+        action: action_label,
+        t_route_us: route_us,
+        dns_queries: dec.dns_queries,
+        t_dns_us: oracle.total_dns_us,
+        dns_failed: oracle.any_failed,
         is_reject,
-    )
+    }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_socks5_conn(
     mut client: TcpStream,
     peer: SocketAddr,
     snap: Arc<XoRuntimeSnapshot>,
     xray: Arc<XoXRayRing>,
+    dns_ring: Arc<XoDnsEventRing>,
+    active_table: Arc<XoActiveConnTable>,
     stats: Arc<XoStatsAggregator>,
+    live_up: Arc<AtomicU64>,
+    live_down: Arc<AtomicU64>,
     cfg: XoEngineConfig,
 ) {
     let start = Instant::now();
@@ -384,8 +537,9 @@ async fn handle_socks5_conn(
 
     match req {
         XoSocks5InboundRequest::Connect { target } => {
-            let (outbound, rule_id, action, t_route_us, dns_queries, is_reject) = select_outbound(
+            let choice = select_outbound(
                 &snap,
+                &dns_ring,
                 &target,
                 "tcp",
                 cfg.platform,
@@ -394,28 +548,37 @@ async fn handle_socks5_conn(
             let event_id = xray.next_event_id();
             let domain = target.host_string();
 
-            if is_reject {
+            if choice.is_reject {
                 let _ = send_socks5_reply(
                     &mut client,
                     0x02,
                     SocketAddr::from(([0, 0, 0, 0], 0)),
                 )
                 .await;
-                stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, true);
+                stats.record(
+                    "tcp",
+                    &domain,
+                    choice.outbound.label(),
+                    &choice.action,
+                    &choice.action,
+                    0,
+                    0,
+                    true,
+                );
                 xray.push(XoXRayEvent {
                     event_id,
                     compile_gen: snap.compile_gen,
-                    rule_id,
+                    rule_id: choice.rule_id,
                     inbound_proto: "socks5-tcp".into(),
                     target_display: target.to_string(),
-                    outbound_label: outbound.label().into(),
-                    action,
+                    outbound_label: choice.outbound.label().into(),
+                    action: choice.action,
                     sniffed: false,
-                    dns_triggered: dns_queries > 0,
-                    dns_failed: false,
+                    dns_triggered: choice.dns_queries > 0,
+                    dns_failed: choice.dns_failed,
                     t_accept_us,
-                    t_dns_us: 0,
-                    t_route_us,
+                    t_dns_us: choice.t_dns_us,
+                    t_route_us: choice.t_route_us,
                     t_handshake_us: 0,
                     t_ttfb_us: 0,
                     t_end_us: start.elapsed().as_micros() as u64,
@@ -437,13 +600,13 @@ async fn handle_socks5_conn(
                 cancel: snap.generation_cancel.clone(),
                 timing: XoStageTiming::default(),
             };
-            let remote = match outbound.dial_tcp(&mut dctx).await {
+            let remote = match choice.outbound.dial_tcp(&mut dctx).await {
                 Ok(s) => s,
                 Err(e) => {
                     warn!(
                         target: "xo::engine",
                         target = %target,
-                        outbound = outbound.label(),
+                        outbound = choice.outbound.label(),
                         code = e.code(),
                         error = %e,
                         "SOCKS5 dial failed"
@@ -459,21 +622,30 @@ async fn handle_socks5_conn(
                     } else {
                         XoEndReason::ErrorCode
                     };
-                    stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, false);
+                    stats.record(
+                        "tcp",
+                        &domain,
+                        choice.outbound.label(),
+                        &choice.action,
+                        &choice.action,
+                        0,
+                        0,
+                        false,
+                    );
                     xray.push(XoXRayEvent {
                         event_id,
                         compile_gen: snap.compile_gen,
-                        rule_id,
+                        rule_id: choice.rule_id,
                         inbound_proto: "socks5-tcp".into(),
                         target_display: target.to_string(),
-                        outbound_label: outbound.label().into(),
-                        action,
+                        outbound_label: choice.outbound.label().into(),
+                        action: choice.action,
                         sniffed: false,
-                        dns_triggered: dns_queries > 0,
-                        dns_failed: false,
+                        dns_triggered: choice.dns_queries > 0,
+                        dns_failed: choice.dns_failed,
                         t_accept_us,
-                        t_dns_us: 0,
-                        t_route_us,
+                        t_dns_us: choice.t_dns_us,
+                        t_route_us: choice.t_route_us,
                         t_handshake_us: t_hs.elapsed().as_micros() as u64,
                         t_ttfb_us: 0,
                         t_end_us: start.elapsed().as_micros() as u64,
@@ -493,20 +665,36 @@ async fn handle_socks5_conn(
                 return;
             }
 
-            let relay = relay_bidirectional(
+            let conn_guard = active_table.register(
+                event_id,
+                snap.compile_gen,
+                choice.rule_id,
+                "socks5-tcp".into(),
+                target.to_string(),
+                choice.outbound.label().into(),
+                choice.action.clone(),
+                t_handshake_us,
+                0,
+            );
+            let relay = relay_bidirectional_tracked(
                 client,
                 remote,
                 snap.generation_cancel.clone(),
                 cfg.idle_timeout,
+                Some(live_up),
+                Some(live_down),
+                Some(Arc::clone(&conn_guard.bytes_up)),
+                Some(Arc::clone(&conn_guard.bytes_down)),
             )
             .await;
+            drop(conn_guard);
 
             stats.record(
                 "tcp",
                 &domain,
-                outbound.label(),
-                &action,
-                &action,
+                choice.outbound.label(),
+                &choice.action,
+                &choice.action,
                 relay.bytes_up,
                 relay.bytes_down,
                 false,
@@ -514,17 +702,17 @@ async fn handle_socks5_conn(
             xray.push(XoXRayEvent {
                 event_id,
                 compile_gen: snap.compile_gen,
-                rule_id,
+                rule_id: choice.rule_id,
                 inbound_proto: "socks5-tcp".into(),
                 target_display: target.to_string(),
-                outbound_label: outbound.label().into(),
-                action,
+                outbound_label: choice.outbound.label().into(),
+                action: choice.action,
                 sniffed: false,
-                dns_triggered: dns_queries > 0,
-                dns_failed: false,
+                dns_triggered: choice.dns_queries > 0,
+                dns_failed: choice.dns_failed,
                 t_accept_us,
-                t_dns_us: 0,
-                t_route_us,
+                t_dns_us: choice.t_dns_us,
+                t_route_us: choice.t_route_us,
                 t_handshake_us,
                 t_ttfb_us: relay.t_ttfb_us,
                 t_end_us: start.elapsed().as_micros() as u64,
@@ -534,7 +722,7 @@ async fn handle_socks5_conn(
             });
         }
         XoSocks5InboundRequest::UdpAssociate { client_hint: _ } => {
-            handle_socks5_udp_associate(client, peer, snap, stats, cfg).await;
+            handle_socks5_udp_associate(client, peer, snap, stats, live_up, live_down, cfg).await;
         }
     }
 }
@@ -544,6 +732,8 @@ async fn handle_socks5_udp_associate(
     peer: SocketAddr,
     snap: Arc<XoRuntimeSnapshot>,
     stats: Arc<XoStatsAggregator>,
+    live_up: Arc<AtomicU64>,
+    live_down: Arc<AtomicU64>,
     cfg: XoEngineConfig,
 ) {
     let bind_ip: IpAddr = if peer.is_ipv6() {
@@ -594,6 +784,7 @@ async fn handle_socks5_udp_associate(
                     && relay.send_to(&pkt.payload, &pkt.addr).await.is_ok()
                 {
                     stats.record("udp", &pkt.addr.host_string(), "DIRECT", "DIRECT", "DIRECT", pkt.payload.len() as u64, 0, false);
+                    live_up.fetch_add(pkt.payload.len() as u64, Ordering::Relaxed);
                 }
             }
             res = relay.recv_from(&mut out_buf) => {
@@ -604,18 +795,24 @@ async fn handle_socks5_udp_associate(
                 {
                     let _ = local_udp.send_to(&encoded, cli).await;
                     stats.record("udp", &remote_src.host_string(), "DIRECT", "DIRECT", "DIRECT", 0, n as u64, false);
+                    live_down.fetch_add(n as u64, Ordering::Relaxed);
                 }
             }
         }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_http_conn(
     mut client: TcpStream,
     peer: SocketAddr,
     snap: Arc<XoRuntimeSnapshot>,
     xray: Arc<XoXRayRing>,
+    dns_ring: Arc<XoDnsEventRing>,
+    active_table: Arc<XoActiveConnTable>,
     stats: Arc<XoStatsAggregator>,
+    live_up: Arc<AtomicU64>,
+    live_down: Arc<AtomicU64>,
     cfg: XoEngineConfig,
 ) {
     let start = Instant::now();
@@ -636,8 +833,9 @@ async fn handle_http_conn(
         } => (target, false, rewritten_request),
     };
 
-    let (outbound, rule_id, action, t_route_us, dns_queries, is_reject) = select_outbound(
+    let choice = select_outbound(
         &snap,
+        &dns_ring,
         &target,
         "tcp",
         cfg.platform,
@@ -645,26 +843,36 @@ async fn handle_http_conn(
     );
     let event_id = xray.next_event_id();
     let domain = target.host_string();
+    let inbound_proto = if is_connect { "http-connect" } else { "http" };
 
-    if is_reject {
+    if choice.is_reject {
         let _ = client
             .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             .await;
-        stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, true);
+        stats.record(
+            "tcp",
+            &domain,
+            choice.outbound.label(),
+            &choice.action,
+            &choice.action,
+            0,
+            0,
+            true,
+        );
         xray.push(XoXRayEvent {
             event_id,
             compile_gen: snap.compile_gen,
-            rule_id,
-            inbound_proto: if is_connect { "http-connect".into() } else { "http".into() },
+            rule_id: choice.rule_id,
+            inbound_proto: inbound_proto.into(),
             target_display: target.to_string(),
-            outbound_label: outbound.label().into(),
-            action,
+            outbound_label: choice.outbound.label().into(),
+            action: choice.action,
             sniffed: false,
-            dns_triggered: dns_queries > 0,
-            dns_failed: false,
+            dns_triggered: choice.dns_queries > 0,
+            dns_failed: choice.dns_failed,
             t_accept_us,
-            t_dns_us: 0,
-            t_route_us,
+            t_dns_us: choice.t_dns_us,
+            t_route_us: choice.t_route_us,
             t_handshake_us: 0,
             t_ttfb_us: 0,
             t_end_us: start.elapsed().as_micros() as u64,
@@ -684,13 +892,13 @@ async fn handle_http_conn(
         cancel: snap.generation_cancel.clone(),
         timing: XoStageTiming::default(),
     };
-    let mut remote = match outbound.dial_tcp(&mut dctx).await {
+    let mut remote = match choice.outbound.dial_tcp(&mut dctx).await {
         Ok(s) => s,
         Err(e) => {
             warn!(
                 target: "xo::engine",
                 target = %target,
-                outbound = outbound.label(),
+                outbound = choice.outbound.label(),
                 code = e.code(),
                 error = %e,
                 "HTTP proxy dial failed"
@@ -703,21 +911,30 @@ async fn handle_http_conn(
             } else {
                 XoEndReason::ErrorCode
             };
-            stats.record("tcp", &domain, outbound.label(), &action, &action, 0, 0, false);
+            stats.record(
+                "tcp",
+                &domain,
+                choice.outbound.label(),
+                &choice.action,
+                &choice.action,
+                0,
+                0,
+                false,
+            );
             xray.push(XoXRayEvent {
                 event_id,
                 compile_gen: snap.compile_gen,
-                rule_id,
-                inbound_proto: if is_connect { "http-connect".into() } else { "http".into() },
+                rule_id: choice.rule_id,
+                inbound_proto: inbound_proto.into(),
                 target_display: target.to_string(),
-                outbound_label: outbound.label().into(),
-                action,
+                outbound_label: choice.outbound.label().into(),
+                action: choice.action,
                 sniffed: false,
-                dns_triggered: dns_queries > 0,
-                dns_failed: false,
+                dns_triggered: choice.dns_queries > 0,
+                dns_failed: choice.dns_failed,
                 t_accept_us,
-                t_dns_us: 0,
-                t_route_us,
+                t_dns_us: choice.t_dns_us,
+                t_route_us: choice.t_route_us,
                 t_handshake_us: t_hs.elapsed().as_micros() as u64,
                 t_ttfb_us: 0,
                 t_end_us: start.elapsed().as_micros() as u64,
@@ -733,46 +950,67 @@ async fn handle_http_conn(
     if is_connect && send_http_connect_ok(&mut client).await.is_err() {
         return;
     }
-    if !initial_bytes.is_empty() && remote.write_all(&initial_bytes).await.is_err() {
-        return;
+    let init_len = initial_bytes.len() as u64;
+    if !initial_bytes.is_empty() {
+        if remote.write_all(&initial_bytes).await.is_err() {
+            return;
+        }
+        live_up.fetch_add(init_len, Ordering::Relaxed);
     }
 
-    let relay = relay_bidirectional(
+    let conn_guard = active_table.register(
+        event_id,
+        snap.compile_gen,
+        choice.rule_id,
+        inbound_proto.into(),
+        target.to_string(),
+        choice.outbound.label().into(),
+        choice.action.clone(),
+        t_handshake_us,
+        init_len,
+    );
+    let relay = relay_bidirectional_tracked(
         client,
         remote,
         snap.generation_cancel.clone(),
         cfg.idle_timeout,
+        Some(live_up),
+        Some(live_down),
+        Some(Arc::clone(&conn_guard.bytes_up)),
+        Some(Arc::clone(&conn_guard.bytes_down)),
     )
     .await;
+    drop(conn_guard);
 
+    let total_up = relay.bytes_up.saturating_add(init_len);
     stats.record(
         "tcp",
         &domain,
-        outbound.label(),
-        &action,
-        &action,
-        relay.bytes_up.saturating_add(initial_bytes.len() as u64),
+        choice.outbound.label(),
+        &choice.action,
+        &choice.action,
+        total_up,
         relay.bytes_down,
         false,
     );
     xray.push(XoXRayEvent {
         event_id,
         compile_gen: snap.compile_gen,
-        rule_id,
-        inbound_proto: if is_connect { "http-connect".into() } else { "http".into() },
+        rule_id: choice.rule_id,
+        inbound_proto: inbound_proto.into(),
         target_display: target.to_string(),
-        outbound_label: outbound.label().into(),
-        action,
+        outbound_label: choice.outbound.label().into(),
+        action: choice.action,
         sniffed: false,
-        dns_triggered: dns_queries > 0,
-        dns_failed: false,
+        dns_triggered: choice.dns_queries > 0,
+        dns_failed: choice.dns_failed,
         t_accept_us,
-        t_dns_us: 0,
-        t_route_us,
+        t_dns_us: choice.t_dns_us,
+        t_route_us: choice.t_route_us,
         t_handshake_us,
         t_ttfb_us: relay.t_ttfb_us,
         t_end_us: start.elapsed().as_micros() as u64,
-        bytes_up: relay.bytes_up.saturating_add(initial_bytes.len() as u64),
+        bytes_up: total_up,
         bytes_down: relay.bytes_down,
         end_reason: relay.end_reason,
     });

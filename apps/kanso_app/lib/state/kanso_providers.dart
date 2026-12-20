@@ -11,29 +11,43 @@ import 'kanso_local_store.dart';
 import 'kanso_models.dart';
 import 'kanso_service_probe.dart';
 
-/// Real-time counters read from the running embedded `XoEngine`.
+/// Real-time counters, live connections, DNS events, and hourly buckets read from `XoEngine`.
 class KansoLiveTelemetrySnapshot {
   const KansoLiveTelemetrySnapshot({
     this.running = false,
     this.httpPort = 0,
     this.socksPort = 0,
     this.activeNodeName,
+    this.compileGen = 0,
+    this.ruleCount = 0,
     this.bytesUp = 0,
     this.bytesDown = 0,
     this.totalConns = 0,
     this.activeConns = 0,
+    this.dnsTotalQueries = 0,
+    this.dnsCacheHits = 0,
+    this.activeConnList = const <KansoActiveConn>[],
     this.recentEvents = const <KansoTimelineRow>[],
+    this.recentDns = const <KansoDnsEvent>[],
+    this.hourlyBuckets = const <KansoHourlyBucket>[],
   });
 
   final bool running;
   final int httpPort;
   final int socksPort;
   final String? activeNodeName;
+  final int compileGen;
+  final int ruleCount;
   final int bytesUp;
   final int bytesDown;
   final int totalConns;
   final int activeConns;
+  final int dnsTotalQueries;
+  final int dnsCacheHits;
+  final List<KansoActiveConn> activeConnList;
   final List<KansoTimelineRow> recentEvents;
+  final List<KansoDnsEvent> recentDns;
+  final List<KansoHourlyBucket> hourlyBuckets;
 }
 
 /// Backend adapter contract decoupling UI/providers from the generated FRB module
@@ -57,17 +71,33 @@ abstract class KansoCoreBridge {
   Future<({
     int httpPort,
     int socksPort,
+    int compileGen,
+    int ruleCount,
     String nodeName,
     String protocol,
     String encryption,
     String security,
     String transport,
+    List<String> warnings,
   })> startProxy({
     required String nodeJson,
     required String runMode,
+    String rulePreset = 'bypass-cn',
+    List<String> overrideRules = const <String>[],
     required int httpPort,
     required int socksPort,
     required bool allowLan,
+  });
+  Future<({
+    int compileGen,
+    int ruleCount,
+    String nodeName,
+    List<String> warnings,
+  })> hotReloadProxy({
+    required String nodeJson,
+    required String runMode,
+    required String rulePreset,
+    required List<String> overrideRules,
   });
   Future<void> stopProxy();
   KansoLiveTelemetrySnapshot getProxyTelemetry();
@@ -133,19 +163,39 @@ class KansoUnboundBridge implements KansoCoreBridge {
   Future<({
     int httpPort,
     int socksPort,
+    int compileGen,
+    int ruleCount,
     String nodeName,
     String protocol,
     String encryption,
     String security,
     String transport,
+    List<String> warnings,
   })> startProxy({
     required String nodeJson,
     required String runMode,
+    String rulePreset = 'bypass-cn',
+    List<String> overrideRules = const <String>[],
     required int httpPort,
     required int socksPort,
     required bool allowLan,
   }) async {
     throw StateError('核心服务尚未连接，无法启动代理内核');
+  }
+
+  @override
+  Future<({
+    int compileGen,
+    int ruleCount,
+    String nodeName,
+    List<String> warnings,
+  })> hotReloadProxy({
+    required String nodeJson,
+    required String runMode,
+    required String rulePreset,
+    required List<String> overrideRules,
+  }) async {
+    throw StateError('核心服务尚未连接，无法热重载');
   }
 
   @override
@@ -245,17 +295,30 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _persist();
   }
 
+  String _presetWire(KansoRulePreset preset) => switch (preset) {
+        KansoRulePreset.bypassCn => 'bypass-cn',
+        KansoRulePreset.allowlist => 'allowlist',
+        KansoRulePreset.upstream => 'upstream',
+        KansoRulePreset.purifyOnly => 'purify-only',
+      };
+
+  List<String> _overrideLines() =>
+      state.overrideRules.map((r) => r.ruleText).toList(growable: false);
+
   Future<void> setRunMode(KansoRunMode mode) async {
     state = state.copyWith(runMode: mode);
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
-      await _restartWithActiveNode();
+      await triggerHotReload();
     }
   }
 
-  void setRulePreset(KansoRulePreset preset) {
+  Future<void> setRulePreset(KansoRulePreset preset) async {
     state = state.copyWith(rulePreset: preset);
     _persist();
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      await triggerHotReload();
+    }
   }
 
   String _modeWire(KansoRunMode mode) => switch (mode) {
@@ -299,6 +362,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final started = await bridge.startProxy(
         nodeJson: node.nodeJson,
         runMode: _modeWire(state.runMode),
+        rulePreset: _presetWire(state.rulePreset),
+        overrideRules: _overrideLines(),
         httpPort: httpPort,
         socksPort: socksPort,
         allowLan: state.settings.allowLan,
@@ -319,8 +384,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       state = state.copyWith(
         connectionState: KansoConnectionVisualState.connected,
         activeNodeName: started.nodeName,
+        activeGen: started.compileGen,
+        ruleCount: started.ruleCount,
         connectedSince: DateTime.now(),
         systemProxyEnabled: sysProxyOn,
+        lastImportWarnings: started.warnings,
         clearBanner: true,
       );
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -346,20 +414,67 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  /// Zero-downtime `ArcSwap` hot reload of active node, mode, rule preset, and overrides.
+  /// Returns a toast-ready error message on failure, or `null` on success.
+  Future<String?> triggerHotReload() async {
+    final node = activeNode;
+    if (node == null || node.nodeJson.isEmpty) {
+      return '当前无可用节点可重载';
+    }
+    final bridge = ref.read(kansoBridgeProvider);
+    if (!bridge.isReady ||
+        state.connectionState != KansoConnectionVisualState.connected) {
+      return null;
+    }
+    state = state.copyWith(isHotReloading: true);
+    try {
+      final res = await bridge.hotReloadProxy(
+        nodeJson: node.nodeJson,
+        runMode: _modeWire(state.runMode),
+        rulePreset: _presetWire(state.rulePreset),
+        overrideRules: _overrideLines(),
+      );
+      state = state.copyWith(
+        isHotReloading: false,
+        activeGen: res.compileGen,
+        ruleCount: res.ruleCount,
+        activeNodeName: res.nodeName,
+        lastImportWarnings: res.warnings,
+        clearBanner: true,
+      );
+      if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        final httpPort = state.settings.localMixedPort;
+        unawaited(refreshIpInfo(proxyPortOverride: httpPort));
+        unawaited(probeServices(proxyPortOverride: httpPort));
+      }
+      return null;
+    } catch (_) {
+      state = state.copyWith(isHotReloading: false);
+      await _restartWithActiveNode();
+      return state.lastBannerMessage;
+    }
+  }
+
   Future<void> _restartWithActiveNode() async {
     final node = activeNode;
     if (node == null || node.nodeJson.isEmpty) return;
     final bridge = ref.read(kansoBridgeProvider);
     final httpPort = state.settings.localMixedPort;
     try {
-      await bridge.startProxy(
+      final started = await bridge.startProxy(
         nodeJson: node.nodeJson,
         runMode: _modeWire(state.runMode),
+        rulePreset: _presetWire(state.rulePreset),
+        overrideRules: _overrideLines(),
         httpPort: httpPort,
         socksPort: httpPort + 1,
         allowLan: state.settings.allowLan,
       );
-      state = state.copyWith(clearBanner: true);
+      state = state.copyWith(
+        activeGen: started.compileGen,
+        ruleCount: started.ruleCount,
+        clearBanner: true,
+      );
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         unawaited(refreshIpInfo(proxyPortOverride: httpPort));
         unawaited(probeServices(proxyPortOverride: httpPort));
@@ -389,6 +504,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       upBps: 0,
       downBps: 0,
       activeConns: 0,
+      activeConnList: const <KansoActiveConn>[],
+      isHotReloading: false,
       clearConnectedSince: true,
     );
     if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -412,6 +529,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final nextUp = <double>[...state.speedHistoryUp, deltaUp.toDouble()];
       final nextDown = <double>[...state.speedHistoryDown, deltaDown.toDouble()];
       state = state.copyWith(
+        activeGen: t.compileGen > 0 ? t.compileGen : state.activeGen,
+        ruleCount: t.ruleCount > 0 ? t.ruleCount : state.ruleCount,
         upBps: deltaUp,
         downBps: deltaDown,
         peakUpBps: deltaUp > state.peakUpBps ? deltaUp : state.peakUpBps,
@@ -421,7 +540,12 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         totalDownBytes: t.bytesDown,
         todayTotalBytes: t.bytesUp + t.bytesDown,
         activeConns: t.activeConns,
+        activeConnList: t.activeConnList,
         timelineEvents: t.recentEvents,
+        dnsQueries: t.recentDns,
+        dnsTotalQueries: t.dnsTotalQueries,
+        dnsCacheHits: t.dnsCacheHits,
+        hourlyBuckets: t.hourlyBuckets,
         speedHistoryUp: nextUp.length > maxSamples
             ? nextUp.sublist(nextUp.length - maxSamples)
             : nextUp,
@@ -436,7 +560,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(activeNodeName: node.displayName, clearBanner: true);
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
-      await _restartWithActiveNode();
+      await triggerHotReload();
     }
   }
 
@@ -461,7 +585,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _persist();
       if (wasActive &&
           state.connectionState == KansoConnectionVisualState.connected) {
-        await _restartWithActiveNode();
+        await triggerHotReload();
       }
       return null;
     } catch (e) {
@@ -507,6 +631,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       overrideRules: <KansoOverrideRuleItem>[...state.overrideRules, item],
     );
     _persist();
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      unawaited(triggerHotReload());
+    }
   }
 
   void moveOverrideRule(String id, KansoOverrideLane targetLane) {
@@ -515,6 +642,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         .toList(growable: false);
     state = state.copyWith(overrideRules: next);
     _persist();
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      unawaited(triggerHotReload());
+    }
   }
 
   void removeOverrideRule(String id) {
@@ -523,6 +653,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           state.overrideRules.where((r) => r.id != id).toList(growable: false),
     );
     _persist();
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      unawaited(triggerHotReload());
+    }
   }
 
   void setStatsFilter({KansoStatsWindow? window, KansoStatsDimension? dim}) {
@@ -867,11 +1000,28 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     );
   }
 
-  Future<void> probeAllNodes({bool measureSpeed = false}) async {
+  Future<void> probeAllNodes({
+    bool measureSpeed = false,
+    int concurrency = 4,
+  }) async {
     final snapshot = List<KansoProxyNode>.from(state.nodes);
-    for (final n in snapshot) {
-      await probeNode(n, measureSpeed: measureSpeed);
+    if (snapshot.isEmpty) return;
+    final workerCount = measureSpeed ? 1 : concurrency.clamp(1, 6);
+    var nextIdx = 0;
+    Future<void> runWorker() async {
+      while (true) {
+        final idx = nextIdx++;
+        if (idx >= snapshot.length) return;
+        await probeNode(snapshot[idx], measureSpeed: measureSpeed);
+      }
     }
+
+    await Future.wait(
+      List<Future<void>>.generate(
+        workerCount < snapshot.length ? workerCount : snapshot.length,
+        (_) => runWorker(),
+      ),
+    );
   }
 }
 

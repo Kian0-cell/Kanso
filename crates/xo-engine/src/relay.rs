@@ -1,5 +1,7 @@
 //! Bounded-buffer bidirectional stream relay recording exact bytes, TTFB, and cancellation.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -24,7 +26,7 @@ pub struct XoRelayResult {
 }
 
 /// Relay bytes bidirectionally between `client` and `remote` using bounded buffers
-/// (`32 KiB` standard / `8 KiB` `ios-low-mem`) while respecting `cancel` and `idle_timeout`.
+/// (`ENGINE_RELAY_BUF_BYTES`) while respecting `cancel` and `idle_timeout`.
 pub async fn relay_bidirectional<C, R>(
     client: C,
     remote: R,
@@ -35,9 +37,36 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
     R: AsyncRead + AsyncWrite + Unpin,
 {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    relay_bidirectional_tracked(
+        client,
+        remote,
+        cancel,
+        idle_timeout,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+}
 
+/// Relay bytes bidirectionally while streaming real-time byte increments into
+/// optional global and per-connection atomic counters (zero extra allocations).
+#[allow(clippy::too_many_arguments)]
+pub async fn relay_bidirectional_tracked<C, R>(
+    client: C,
+    remote: R,
+    cancel: CancellationToken,
+    idle_timeout: Duration,
+    global_up: Option<Arc<AtomicU64>>,
+    global_down: Option<Arc<AtomicU64>>,
+    conn_up: Option<Arc<AtomicU64>>,
+    conn_down: Option<Arc<AtomicU64>>,
+) -> XoRelayResult
+where
+    C: AsyncRead + AsyncWrite + Unpin,
+    R: AsyncRead + AsyncWrite + Unpin,
+{
     const HALF_CLOSE_GRACE: Duration = Duration::from_secs(15);
 
     let start = Instant::now();
@@ -84,7 +113,14 @@ where
                                     up_cancel.cancel();
                                     return (total, XoEndReason::Reset);
                                 }
-                                total = total.saturating_add(n as u64);
+                                let add = n as u64;
+                                total = total.saturating_add(add);
+                                if let Some(ref g) = global_up {
+                                    g.fetch_add(add, Ordering::Relaxed);
+                                }
+                                if let Some(ref c) = conn_up {
+                                    c.fetch_add(add, Ordering::Relaxed);
+                                }
                             }
                         }
                     }
@@ -135,7 +171,14 @@ where
                                     down_cancel.cancel();
                                     return (total, ttfb_us, XoEndReason::Reset);
                                 }
-                                total = total.saturating_add(n as u64);
+                                let add = n as u64;
+                                total = total.saturating_add(add);
+                                if let Some(ref g) = global_down {
+                                    g.fetch_add(add, Ordering::Relaxed);
+                                }
+                                if let Some(ref c) = conn_down {
+                                    c.fetch_add(add, Ordering::Relaxed);
+                                }
                             }
                         }
                     }

@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `node_ir_to_dto`, `parse_preset`, `parse_profile_auto`, `require_paths`, `storage_info_of`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `XoFrbRateTickDto`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 // These functions are ignored (category: IgnoreBecauseExplicitAttribute): `to_frb_status`, `update_status`
 
 /// Create a shared FRB session state handle.
@@ -210,10 +210,45 @@ Future<XoFrbProxyStartDto> frbStartProxy({
   allowLan: allowLan,
 );
 
+/// Start (or restart) the embedded `XoEngine` proxy with explicit rule preset
+/// and user override rules compiled into the initial `XORULE` snapshot.
+Future<XoFrbProxyStartDto> frbStartProxyEx({
+  required String nodeJson,
+  required String runMode,
+  required String rulePreset,
+  required List<String> overrideRules,
+  required int httpPort,
+  required int socksPort,
+  required bool allowLan,
+}) => RustLib.instance.api.crateFrbApiFrbStartProxyEx(
+  nodeJson: nodeJson,
+  runMode: runMode,
+  rulePreset: rulePreset,
+  overrideRules: overrideRules,
+  httpPort: httpPort,
+  socksPort: socksPort,
+  allowLan: allowLan,
+);
+
+/// Zero-downtime `ArcSwap` hot-reload of node, run mode, rule preset, and overrides
+/// without rebinding local proxy ports or dropping unaffected connections.
+Future<XoFrbProxyReloadDto> frbReloadProxy({
+  required String nodeJson,
+  required String runMode,
+  required String rulePreset,
+  required List<String> overrideRules,
+}) => RustLib.instance.api.crateFrbApiFrbReloadProxy(
+  nodeJson: nodeJson,
+  runMode: runMode,
+  rulePreset: rulePreset,
+  overrideRules: overrideRules,
+);
+
 /// Stop the embedded `XoEngine` proxy listener cleanly.
 Future<void> frbStopProxy() => RustLib.instance.api.crateFrbApiFrbStopProxy();
 
-/// Query real live counters and recent connection events from `XoEngine`.
+/// Query real live counters, active connections, DNS queries, hourly buckets,
+/// and recent X-Ray events from `XoEngine`.
 XoFrbProxyTelemetryDto frbGetProxyTelemetry() =>
     RustLib.instance.api.crateFrbApiFrbGetProxyTelemetry();
 
@@ -238,6 +273,66 @@ abstract class XoFrbSessionState implements RustOpaqueInterface {
 
   /// Snapshot current DTO synchronously.
   Future<XoFrbStatusDto> statusDto();
+}
+
+/// Currently open live connection row with real-time byte counters.
+class XoFrbActiveConnDto {
+  final BigInt connId;
+  final BigInt compileGen;
+  final int? ruleId;
+  final String inboundProto;
+  final String targetDisplay;
+  final String outboundLabel;
+  final String action;
+  final BigInt bytesUp;
+  final BigInt bytesDown;
+  final BigInt tHandshakeUs;
+  final BigInt startedUnixMs;
+
+  const XoFrbActiveConnDto({
+    required this.connId,
+    required this.compileGen,
+    this.ruleId,
+    required this.inboundProto,
+    required this.targetDisplay,
+    required this.outboundLabel,
+    required this.action,
+    required this.bytesUp,
+    required this.bytesDown,
+    required this.tHandshakeUs,
+    required this.startedUnixMs,
+  });
+
+  @override
+  int get hashCode =>
+      connId.hashCode ^
+      compileGen.hashCode ^
+      ruleId.hashCode ^
+      inboundProto.hashCode ^
+      targetDisplay.hashCode ^
+      outboundLabel.hashCode ^
+      action.hashCode ^
+      bytesUp.hashCode ^
+      bytesDown.hashCode ^
+      tHandshakeUs.hashCode ^
+      startedUnixMs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XoFrbActiveConnDto &&
+          runtimeType == other.runtimeType &&
+          connId == other.connId &&
+          compileGen == other.compileGen &&
+          ruleId == other.ruleId &&
+          inboundProto == other.inboundProto &&
+          targetDisplay == other.targetDisplay &&
+          outboundLabel == other.outboundLabel &&
+          action == other.action &&
+          bytesUp == other.bytesUp &&
+          bytesDown == other.bytesDown &&
+          tHandshakeUs == other.tHandshakeUs &&
+          startedUnixMs == other.startedUnixMs;
 }
 
 /// Full capability matrix reported to Flutter `kanso_app`.
@@ -386,6 +481,54 @@ class XoFrbDiffSummaryDto {
           rulesUnchanged == other.rulesUnchanged;
 }
 
+/// Real DNS query record emitted by `XoEngine`.
+class XoFrbDnsEventDto {
+  final BigInt eventId;
+  final BigInt tsUnixMs;
+  final String domain;
+  final String qtype;
+  final bool cacheHit;
+  final BigInt latencyUs;
+  final String resultSummary;
+  final bool failed;
+
+  const XoFrbDnsEventDto({
+    required this.eventId,
+    required this.tsUnixMs,
+    required this.domain,
+    required this.qtype,
+    required this.cacheHit,
+    required this.latencyUs,
+    required this.resultSummary,
+    required this.failed,
+  });
+
+  @override
+  int get hashCode =>
+      eventId.hashCode ^
+      tsUnixMs.hashCode ^
+      domain.hashCode ^
+      qtype.hashCode ^
+      cacheHit.hashCode ^
+      latencyUs.hashCode ^
+      resultSummary.hashCode ^
+      failed.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XoFrbDnsEventDto &&
+          runtimeType == other.runtimeType &&
+          eventId == other.eventId &&
+          tsUnixMs == other.tsUnixMs &&
+          domain == other.domain &&
+          qtype == other.qtype &&
+          cacheHit == other.cacheHit &&
+          latencyUs == other.latencyUs &&
+          resultSummary == other.resultSummary &&
+          failed == other.failed;
+}
+
 /// Structured error envelope surfaced cleanly across `flutter_rust_bridge`.
 class XoFrbErrorDto implements FrbException {
   /// Stable machine-readable `XoError::code()` (e.g. `XO_SHARED_SQLITE_FORBIDDEN`).
@@ -406,6 +549,42 @@ class XoFrbErrorDto implements FrbException {
           runtimeType == other.runtimeType &&
           code == other.code &&
           message == other.message;
+}
+
+/// Aggregated hourly traffic bucket emitted by `XoStatsAggregator`.
+class XoFrbHourlyBucketDto {
+  final BigInt hourBucket;
+  final BigInt bytesUp;
+  final BigInt bytesDown;
+  final BigInt connCount;
+  final BigInt blockedCount;
+
+  const XoFrbHourlyBucketDto({
+    required this.hourBucket,
+    required this.bytesUp,
+    required this.bytesDown,
+    required this.connCount,
+    required this.blockedCount,
+  });
+
+  @override
+  int get hashCode =>
+      hourBucket.hashCode ^
+      bytesUp.hashCode ^
+      bytesDown.hashCode ^
+      connCount.hashCode ^
+      blockedCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XoFrbHourlyBucketDto &&
+          runtimeType == other.runtimeType &&
+          hourBucket == other.hourBucket &&
+          bytesUp == other.bytesUp &&
+          bytesDown == other.bytesDown &&
+          connCount == other.connCount &&
+          blockedCount == other.blockedCount;
 }
 
 /// Subscription/URI import result with redacted warnings.
@@ -498,37 +677,58 @@ class XoFrbLatencySampleDto {
 /// Single recent live connection event from `XoEngine` X-Ray ring.
 class XoFrbLiveEventDto {
   final BigInt eventId;
+  final BigInt compileGen;
+  final int? ruleId;
   final String inboundProto;
   final String targetDisplay;
   final String outboundLabel;
   final String action;
   final BigInt bytesUp;
   final BigInt bytesDown;
+  final BigInt tDnsUs;
+  final BigInt tRouteUs;
   final BigInt tHandshakeUs;
+  final BigInt tTtfbUs;
+  final BigInt tEndUs;
+  final bool dnsFailed;
   final String endReason;
 
   const XoFrbLiveEventDto({
     required this.eventId,
+    required this.compileGen,
+    this.ruleId,
     required this.inboundProto,
     required this.targetDisplay,
     required this.outboundLabel,
     required this.action,
     required this.bytesUp,
     required this.bytesDown,
+    required this.tDnsUs,
+    required this.tRouteUs,
     required this.tHandshakeUs,
+    required this.tTtfbUs,
+    required this.tEndUs,
+    required this.dnsFailed,
     required this.endReason,
   });
 
   @override
   int get hashCode =>
       eventId.hashCode ^
+      compileGen.hashCode ^
+      ruleId.hashCode ^
       inboundProto.hashCode ^
       targetDisplay.hashCode ^
       outboundLabel.hashCode ^
       action.hashCode ^
       bytesUp.hashCode ^
       bytesDown.hashCode ^
+      tDnsUs.hashCode ^
+      tRouteUs.hashCode ^
       tHandshakeUs.hashCode ^
+      tTtfbUs.hashCode ^
+      tEndUs.hashCode ^
+      dnsFailed.hashCode ^
       endReason.hashCode;
 
   @override
@@ -537,13 +737,20 @@ class XoFrbLiveEventDto {
       other is XoFrbLiveEventDto &&
           runtimeType == other.runtimeType &&
           eventId == other.eventId &&
+          compileGen == other.compileGen &&
+          ruleId == other.ruleId &&
           inboundProto == other.inboundProto &&
           targetDisplay == other.targetDisplay &&
           outboundLabel == other.outboundLabel &&
           action == other.action &&
           bytesUp == other.bytesUp &&
           bytesDown == other.bytesDown &&
+          tDnsUs == other.tDnsUs &&
+          tRouteUs == other.tRouteUs &&
           tHandshakeUs == other.tHandshakeUs &&
+          tTtfbUs == other.tTtfbUs &&
+          tEndUs == other.tEndUs &&
+          dnsFailed == other.dnsFailed &&
           endReason == other.endReason;
 }
 
@@ -737,35 +944,92 @@ class XoFrbProxyNodeDto {
           nodeJson == other.nodeJson;
 }
 
-/// Live embedded proxy launch result.
-class XoFrbProxyStartDto {
-  final int httpPort;
-  final int socksPort;
+/// Zero-downtime `ArcSwap` hot-reload result.
+class XoFrbProxyReloadDto {
+  final BigInt compileGen;
+  final BigInt ruleCount;
   final String nodeName;
   final String protocol;
   final String encryption;
   final String security;
   final String transport;
+  final List<String> warnings;
 
-  const XoFrbProxyStartDto({
-    required this.httpPort,
-    required this.socksPort,
+  const XoFrbProxyReloadDto({
+    required this.compileGen,
+    required this.ruleCount,
     required this.nodeName,
     required this.protocol,
     required this.encryption,
     required this.security,
     required this.transport,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      compileGen.hashCode ^
+      ruleCount.hashCode ^
+      nodeName.hashCode ^
+      protocol.hashCode ^
+      encryption.hashCode ^
+      security.hashCode ^
+      transport.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is XoFrbProxyReloadDto &&
+          runtimeType == other.runtimeType &&
+          compileGen == other.compileGen &&
+          ruleCount == other.ruleCount &&
+          nodeName == other.nodeName &&
+          protocol == other.protocol &&
+          encryption == other.encryption &&
+          security == other.security &&
+          transport == other.transport &&
+          warnings == other.warnings;
+}
+
+/// Live embedded proxy launch result.
+class XoFrbProxyStartDto {
+  final int httpPort;
+  final int socksPort;
+  final BigInt compileGen;
+  final BigInt ruleCount;
+  final String nodeName;
+  final String protocol;
+  final String encryption;
+  final String security;
+  final String transport;
+  final List<String> warnings;
+
+  const XoFrbProxyStartDto({
+    required this.httpPort,
+    required this.socksPort,
+    required this.compileGen,
+    required this.ruleCount,
+    required this.nodeName,
+    required this.protocol,
+    required this.encryption,
+    required this.security,
+    required this.transport,
+    required this.warnings,
   });
 
   @override
   int get hashCode =>
       httpPort.hashCode ^
       socksPort.hashCode ^
+      compileGen.hashCode ^
+      ruleCount.hashCode ^
       nodeName.hashCode ^
       protocol.hashCode ^
       encryption.hashCode ^
       security.hashCode ^
-      transport.hashCode;
+      transport.hashCode ^
+      warnings.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -774,11 +1038,14 @@ class XoFrbProxyStartDto {
           runtimeType == other.runtimeType &&
           httpPort == other.httpPort &&
           socksPort == other.socksPort &&
+          compileGen == other.compileGen &&
+          ruleCount == other.ruleCount &&
           nodeName == other.nodeName &&
           protocol == other.protocol &&
           encryption == other.encryption &&
           security == other.security &&
-          transport == other.transport;
+          transport == other.transport &&
+          warnings == other.warnings;
 }
 
 /// Real live telemetry counters read from the running `XoEngine`.
@@ -787,22 +1054,38 @@ class XoFrbProxyTelemetryDto {
   final int httpPort;
   final int socksPort;
   final String? activeNodeName;
+  final BigInt compileGen;
+  final BigInt ruleCount;
+  final BigInt startedUnixMs;
   final BigInt bytesUp;
   final BigInt bytesDown;
   final BigInt totalConns;
   final BigInt activeConns;
+  final BigInt dnsTotalQueries;
+  final BigInt dnsCacheHits;
+  final List<XoFrbActiveConnDto> activeConnList;
   final List<XoFrbLiveEventDto> recentEvents;
+  final List<XoFrbDnsEventDto> recentDns;
+  final List<XoFrbHourlyBucketDto> hourlyBuckets;
 
   const XoFrbProxyTelemetryDto({
     required this.running,
     required this.httpPort,
     required this.socksPort,
     this.activeNodeName,
+    required this.compileGen,
+    required this.ruleCount,
+    required this.startedUnixMs,
     required this.bytesUp,
     required this.bytesDown,
     required this.totalConns,
     required this.activeConns,
+    required this.dnsTotalQueries,
+    required this.dnsCacheHits,
+    required this.activeConnList,
     required this.recentEvents,
+    required this.recentDns,
+    required this.hourlyBuckets,
   });
 
   @override
@@ -811,11 +1094,19 @@ class XoFrbProxyTelemetryDto {
       httpPort.hashCode ^
       socksPort.hashCode ^
       activeNodeName.hashCode ^
+      compileGen.hashCode ^
+      ruleCount.hashCode ^
+      startedUnixMs.hashCode ^
       bytesUp.hashCode ^
       bytesDown.hashCode ^
       totalConns.hashCode ^
       activeConns.hashCode ^
-      recentEvents.hashCode;
+      dnsTotalQueries.hashCode ^
+      dnsCacheHits.hashCode ^
+      activeConnList.hashCode ^
+      recentEvents.hashCode ^
+      recentDns.hashCode ^
+      hourlyBuckets.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -826,11 +1117,19 @@ class XoFrbProxyTelemetryDto {
           httpPort == other.httpPort &&
           socksPort == other.socksPort &&
           activeNodeName == other.activeNodeName &&
+          compileGen == other.compileGen &&
+          ruleCount == other.ruleCount &&
+          startedUnixMs == other.startedUnixMs &&
           bytesUp == other.bytesUp &&
           bytesDown == other.bytesDown &&
           totalConns == other.totalConns &&
           activeConns == other.activeConns &&
-          recentEvents == other.recentEvents;
+          dnsTotalQueries == other.dnsTotalQueries &&
+          dnsCacheHits == other.dnsCacheHits &&
+          activeConnList == other.activeConnList &&
+          recentEvents == other.recentEvents &&
+          recentDns == other.recentDns &&
+          hourlyBuckets == other.hourlyBuckets;
 }
 
 /// Request payload for direct `xo-router::evaluate()` + What-If simulation.

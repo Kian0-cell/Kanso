@@ -198,6 +198,78 @@ class KansoProxyGroup {
   final String? selectedMember;
 }
 
+/// Real-time active connection row exposed by `XoEngine`.
+@immutable
+class KansoActiveConn {
+  const KansoActiveConn({
+    required this.connId,
+    required this.compileGen,
+    this.ruleId,
+    required this.inboundProto,
+    required this.targetDisplay,
+    required this.outboundLabel,
+    required this.action,
+    required this.bytesUp,
+    required this.bytesDown,
+    required this.handshakeUs,
+    required this.startedUnixMs,
+  });
+
+  final int connId;
+  final int compileGen;
+  final int? ruleId;
+  final String inboundProto;
+  final String targetDisplay;
+  final String outboundLabel;
+  final String action;
+  final int bytesUp;
+  final int bytesDown;
+  final int handshakeUs;
+  final int startedUnixMs;
+}
+
+/// Real DNS query metadata record emitted by `XoEngine`.
+@immutable
+class KansoDnsEvent {
+  const KansoDnsEvent({
+    required this.eventId,
+    required this.tsUnixMs,
+    required this.domain,
+    required this.qtype,
+    required this.cacheHit,
+    required this.latencyUs,
+    required this.resultSummary,
+    required this.failed,
+  });
+
+  final int eventId;
+  final int tsUnixMs;
+  final String domain;
+  final String qtype;
+  final bool cacheHit;
+  final int latencyUs;
+  final String resultSummary;
+  final bool failed;
+}
+
+/// Hourly traffic bucket aggregated inside `XoStatsAggregator`.
+@immutable
+class KansoHourlyBucket {
+  const KansoHourlyBucket({
+    required this.hourBucket,
+    required this.bytesUp,
+    required this.bytesDown,
+    required this.connCount,
+    required this.blockedCount,
+  });
+
+  final int hourBucket;
+  final int bytesUp;
+  final int bytesDown;
+  final int connCount;
+  final int blockedCount;
+}
+
 /// Timeline event row enriched strictly by `(compile_gen, rule_id)`.
 @immutable
 class KansoTimelineRow {
@@ -477,7 +549,9 @@ class KansoAppState {
     this.runMode = KansoRunMode.rule,
     this.rulePreset = KansoRulePreset.bypassCn,
     this.activeGen = 0,
+    this.ruleCount = 0,
     this.activeConns = 0,
+    this.activeConnList = const <KansoActiveConn>[],
     this.udpSessions = 0,
     this.memBytes,
     this.memAvailableBytes,
@@ -497,7 +571,11 @@ class KansoAppState {
     this.systemProxyEnabled = false,
     this.appRssBytes,
     this.serviceProbes = KansoTelemetryService.defaultTargets,
-    this.dnsQueries = const <KansoTimelineRow>[],
+    this.dnsQueries = const <KansoDnsEvent>[],
+    this.dnsTotalQueries = 0,
+    this.dnsCacheHits = 0,
+    this.hourlyBuckets = const <KansoHourlyBucket>[],
+    this.isHotReloading = false,
     this.activeNodeName,
     this.activeNodeRttMs,
     this.nodes = const <KansoProxyNode>[],
@@ -553,7 +631,9 @@ class KansoAppState {
   final KansoRunMode runMode;
   final KansoRulePreset rulePreset;
   final int activeGen;
+  final int ruleCount;
   final int activeConns;
+  final List<KansoActiveConn> activeConnList;
   final int udpSessions;
   final int? memBytes;
   final int? memAvailableBytes;
@@ -573,7 +653,11 @@ class KansoAppState {
   final bool systemProxyEnabled;
   final int? appRssBytes;
   final List<KansoServiceProbeResult> serviceProbes;
-  final List<KansoTimelineRow> dnsQueries;
+  final List<KansoDnsEvent> dnsQueries;
+  final int dnsTotalQueries;
+  final int dnsCacheHits;
+  final List<KansoHourlyBucket> hourlyBuckets;
+  final bool isHotReloading;
   final String? activeNodeName;
   final int? activeNodeRttMs;
   final List<KansoProxyNode> nodes;
@@ -613,7 +697,9 @@ class KansoAppState {
     KansoRunMode? runMode,
     KansoRulePreset? rulePreset,
     int? activeGen,
+    int? ruleCount,
     int? activeConns,
+    List<KansoActiveConn>? activeConnList,
     int? udpSessions,
     int? memBytes,
     int? memAvailableBytes,
@@ -634,7 +720,11 @@ class KansoAppState {
     bool? systemProxyEnabled,
     int? appRssBytes,
     List<KansoServiceProbeResult>? serviceProbes,
-    List<KansoTimelineRow>? dnsQueries,
+    List<KansoDnsEvent>? dnsQueries,
+    int? dnsTotalQueries,
+    int? dnsCacheHits,
+    List<KansoHourlyBucket>? hourlyBuckets,
+    bool? isHotReloading,
     String? activeNodeName,
     int? activeNodeRttMs,
     List<KansoProxyNode>? nodes,
@@ -661,7 +751,9 @@ class KansoAppState {
       runMode: runMode ?? this.runMode,
       rulePreset: rulePreset ?? this.rulePreset,
       activeGen: activeGen ?? this.activeGen,
+      ruleCount: ruleCount ?? this.ruleCount,
       activeConns: activeConns ?? this.activeConns,
+      activeConnList: activeConnList ?? this.activeConnList,
       udpSessions: udpSessions ?? this.udpSessions,
       memBytes: memBytes ?? this.memBytes,
       memAvailableBytes: memAvailableBytes ?? this.memAvailableBytes,
@@ -684,6 +776,10 @@ class KansoAppState {
       appRssBytes: appRssBytes ?? this.appRssBytes,
       serviceProbes: serviceProbes ?? this.serviceProbes,
       dnsQueries: dnsQueries ?? this.dnsQueries,
+      dnsTotalQueries: dnsTotalQueries ?? this.dnsTotalQueries,
+      dnsCacheHits: dnsCacheHits ?? this.dnsCacheHits,
+      hourlyBuckets: hourlyBuckets ?? this.hourlyBuckets,
+      isHotReloading: isHotReloading ?? this.isHotReloading,
       activeNodeName: activeNodeName ?? this.activeNodeName,
       activeNodeRttMs: activeNodeRttMs ?? this.activeNodeRttMs,
       nodes: nodes ?? this.nodes,

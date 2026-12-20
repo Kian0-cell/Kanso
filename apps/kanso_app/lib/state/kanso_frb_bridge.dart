@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
+import '../design/kanso_design.dart';
 import '../src/rust/frb_api.dart';
 import '../src/rust/frb_generated.dart';
 import 'kanso_models.dart';
@@ -140,22 +141,29 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
   Future<({
     int httpPort,
     int socksPort,
+    int compileGen,
+    int ruleCount,
     String nodeName,
     String protocol,
     String encryption,
     String security,
     String transport,
+    List<String> warnings,
   })> startProxy({
     required String nodeJson,
     required String runMode,
+    String rulePreset = 'bypass-cn',
+    List<String> overrideRules = const <String>[],
     required int httpPort,
     required int socksPort,
     required bool allowLan,
   }) async {
     try {
-      final res = await frbStartProxy(
+      final res = await frbStartProxyEx(
         nodeJson: nodeJson,
         runMode: runMode,
+        rulePreset: rulePreset,
+        overrideRules: overrideRules,
         httpPort: httpPort,
         socksPort: socksPort,
         allowLan: allowLan,
@@ -163,11 +171,44 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
       return (
         httpPort: res.httpPort,
         socksPort: res.socksPort,
+        compileGen: res.compileGen.toInt(),
+        ruleCount: res.ruleCount.toInt(),
         nodeName: res.nodeName,
         protocol: res.protocol,
         encryption: res.encryption,
         security: res.security,
         transport: res.transport,
+        warnings: res.warnings,
+      );
+    } on XoFrbErrorDto catch (e) {
+      throw StateError('${e.code}: ${e.message}');
+    }
+  }
+
+  @override
+  Future<({
+    int compileGen,
+    int ruleCount,
+    String nodeName,
+    List<String> warnings,
+  })> hotReloadProxy({
+    required String nodeJson,
+    required String runMode,
+    required String rulePreset,
+    required List<String> overrideRules,
+  }) async {
+    try {
+      final res = await frbReloadProxy(
+        nodeJson: nodeJson,
+        runMode: runMode,
+        rulePreset: rulePreset,
+        overrideRules: overrideRules,
+      );
+      return (
+        compileGen: res.compileGen.toInt(),
+        ruleCount: res.ruleCount.toInt(),
+        nodeName: res.nodeName,
+        warnings: res.warnings,
       );
     } on XoFrbErrorDto catch (e) {
       throw StateError('${e.code}: ${e.message}');
@@ -180,21 +221,44 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
   @override
   KansoLiveTelemetrySnapshot getProxyTelemetry() {
     final t = frbGetProxyTelemetry();
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
     return KansoLiveTelemetrySnapshot(
       running: t.running,
       httpPort: t.httpPort,
       socksPort: t.socksPort,
       activeNodeName: t.activeNodeName,
+      compileGen: t.compileGen.toInt(),
+      ruleCount: t.ruleCount.toInt(),
       bytesUp: t.bytesUp.toInt(),
       bytesDown: t.bytesDown.toInt(),
       totalConns: t.totalConns.toInt(),
       activeConns: t.activeConns.toInt(),
+      dnsTotalQueries: t.dnsTotalQueries.toInt(),
+      dnsCacheHits: t.dnsCacheHits.toInt(),
+      activeConnList: t.activeConnList
+          .map(
+            (c) => KansoActiveConn(
+              connId: c.connId.toInt(),
+              compileGen: c.compileGen.toInt(),
+              ruleId: c.ruleId,
+              inboundProto: c.inboundProto,
+              targetDisplay: c.targetDisplay,
+              outboundLabel: c.outboundLabel,
+              action: c.action,
+              bytesUp: c.bytesUp.toInt(),
+              bytesDown: c.bytesDown.toInt(),
+              handshakeUs: c.tHandshakeUs.toInt(),
+              startedUnixMs: c.startedUnixMs.toInt(),
+            ),
+          )
+          .toList(growable: false),
       recentEvents: t.recentEvents
           .map(
             (ev) => KansoTimelineRow(
               eventId: ev.eventId.toInt(),
-              compileGen: 1,
-              tsUnixMs: DateTime.now().millisecondsSinceEpoch,
+              compileGen: ev.compileGen.toInt(),
+              ruleId: ev.ruleId,
+              tsUnixMs: nowMs,
               inboundProto: ev.inboundProto,
               targetDisplay: ev.targetDisplay,
               outboundLabel: ev.outboundLabel,
@@ -202,6 +266,58 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
               bytesUp: ev.bytesUp.toInt(),
               bytesDown: ev.bytesDown.toInt(),
               endReason: ev.endReason,
+              stages: <KansoWaterfallStage>[
+                if (ev.tRouteUs.toInt() > 0)
+                  KansoWaterfallStage(
+                    label: '规则匹配',
+                    durationMicros: ev.tRouteUs.toInt(),
+                  ),
+                if (ev.tDnsUs.toInt() > 0)
+                  KansoWaterfallStage(
+                    label: 'DNS 解析',
+                    durationMicros: ev.tDnsUs.toInt(),
+                  ),
+                if (ev.tHandshakeUs.toInt() > 0)
+                  KansoWaterfallStage(
+                    label: '连接握手',
+                    durationMicros: ev.tHandshakeUs.toInt(),
+                  ),
+                if (ev.tTtfbUs.toInt() > 0)
+                  KansoWaterfallStage(
+                    label: '首字节',
+                    durationMicros: ev.tTtfbUs.toInt(),
+                  ),
+                if (ev.tEndUs.toInt() > 0)
+                  KansoWaterfallStage(
+                    label: '总耗时',
+                    durationMicros: ev.tEndUs.toInt(),
+                  ),
+              ],
+            ),
+          )
+          .toList(growable: false),
+      recentDns: t.recentDns
+          .map(
+            (d) => KansoDnsEvent(
+              eventId: d.eventId.toInt(),
+              tsUnixMs: d.tsUnixMs.toInt(),
+              domain: d.domain,
+              qtype: d.qtype,
+              cacheHit: d.cacheHit,
+              latencyUs: d.latencyUs.toInt(),
+              resultSummary: d.resultSummary,
+              failed: d.failed,
+            ),
+          )
+          .toList(growable: false),
+      hourlyBuckets: t.hourlyBuckets
+          .map(
+            (h) => KansoHourlyBucket(
+              hourBucket: h.hourBucket.toInt(),
+              bytesUp: h.bytesUp.toInt(),
+              bytesDown: h.bytesDown.toInt(),
+              connCount: h.connCount.toInt(),
+              blockedCount: h.blockedCount.toInt(),
             ),
           )
           .toList(growable: false),

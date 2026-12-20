@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
@@ -12,6 +13,7 @@ import '../features/insights/kanso_insights_page.dart';
 import '../features/nodes/kanso_nodes_page.dart';
 import '../features/overview/kanso_overview_page.dart';
 import '../features/settings/kanso_settings_page.dart';
+import '../state/kanso_models.dart';
 import '../state/kanso_providers.dart';
 
 /// Adaptive 4+1 navigation shell (ARCHITECTURE.md §10.2).
@@ -98,46 +100,33 @@ class _KansoShellState extends ConsumerState<KansoShell> {
   void _openQuickCommandPalette() {
     KansoInsetSheet.show<void>(
       context,
-      title: '快速指令 (Ctrl+K)',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          ListTile(
-            leading: const Icon(Icons.dashboard_outlined),
-            title: const Text('前往 总览'),
-            onTap: () {
-              Navigator.of(context).pop();
-              _selectIndex(0);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.dns_outlined),
-            title: const Text('前往 节点'),
-            onTap: () {
-              Navigator.of(context).pop();
-              _selectIndex(1);
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.insights_outlined),
-            title: const Text('前往 洞察 / 规则模拟'),
-            onTap: () {
-              Navigator.of(context).pop();
-              setState(() {
-                _insightsInitialTab = 2;
-                _selectedIndex = 2;
-              });
-            },
-          ),
-          ListTile(
-            leading: const Icon(Icons.settings_outlined),
-            title: const Text('打开 设置'),
-            onTap: () {
-              Navigator.of(context).pop();
-              _selectIndex(4);
-            },
-          ),
-        ],
+      title: '快速指令',
+      child: _CommandPaletteSheet(
+        onNavigate: (idx, {int? insightsTab}) {
+          Navigator.of(context).pop();
+          if (insightsTab != null) {
+            setState(() {
+              _insightsInitialTab = insightsTab;
+              _selectedIndex = 2;
+            });
+          } else {
+            _selectIndex(idx);
+          }
+        },
+        onHotReload: () async {
+          Navigator.of(context).pop();
+          final err = await ref.read(kansoAppProvider.notifier).triggerHotReload();
+          if (!mounted) return;
+          final st = ref.read(kansoAppProvider);
+          KansoToast.show(
+            context,
+            message: err ??
+                (st.connectionState == KansoConnectionVisualState.connected
+                    ? '已完成无感热重载（gen ${st.activeGen} · ${st.ruleCount} 条规则）'
+                    : '核心未启动，启动后将应用最新规则'),
+            tone: err != null ? KansoStatusKind.error : KansoStatusKind.good,
+          );
+        },
       ),
     );
   }
@@ -226,10 +215,25 @@ class _KansoShellState extends ConsumerState<KansoShell> {
           ),
           _ReloadIntent: CallbackAction<_ReloadIntent>(
             onInvoke: (_) {
-              KansoToast.show(
-                context,
-                message: '已请求核对配置版本 (gen ${state.activeGen})',
-              );
+              unawaited(() async {
+                final err = await notifier.triggerHotReload();
+                if (!context.mounted) return;
+                final latest = ref.read(kansoAppProvider);
+                KansoToast.show(
+                  context,
+                  message: err ??
+                      (latest.connectionState ==
+                              KansoConnectionVisualState.connected
+                          ? '已热重载快照（gen ${latest.activeGen} · ${latest.ruleCount} 条规则）'
+                          : '核心未启动，暂无活跃快照可重载'),
+                  tone: err != null
+                      ? KansoStatusKind.error
+                      : (latest.connectionState ==
+                              KansoConnectionVisualState.connected
+                          ? KansoStatusKind.good
+                          : KansoStatusKind.neutral),
+                );
+              }());
               return null;
             },
           ),
@@ -257,6 +261,10 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                                 collapsed: state.settings.sidebarCollapsed,
                                 selectedIndex: _selectedIndex,
                                 destinations: _primaryDestinations,
+                                connectionState: state.connectionState,
+                                activeGen: state.activeGen,
+                                ruleCount: state.ruleCount,
+                                downBps: state.downBps,
                                 onSelect: _selectIndex,
                                 onToggleCollapse: () => notifier.updateSettings(
                                   (s) => s.copyWith(
@@ -319,6 +327,10 @@ class _DesktopSidebar extends StatelessWidget {
     required this.collapsed,
     required this.selectedIndex,
     required this.destinations,
+    required this.connectionState,
+    required this.activeGen,
+    required this.ruleCount,
+    required this.downBps,
     required this.onSelect,
     required this.onToggleCollapse,
     this.onOpenTrayMode,
@@ -327,6 +339,10 @@ class _DesktopSidebar extends StatelessWidget {
   final bool collapsed;
   final int selectedIndex;
   final List<KansoBarDestination> destinations;
+  final KansoConnectionVisualState connectionState;
+  final int activeGen;
+  final int ruleCount;
+  final int? downBps;
   final ValueChanged<int> onSelect;
   final VoidCallback onToggleCollapse;
   final VoidCallback? onOpenTrayMode;
@@ -437,57 +453,93 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           if (!collapsed) ...<Widget>[
             const SizedBox(height: KansoSpacing.s8),
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 8,
-              ),
-              decoration: BoxDecoration(
-                color: t.surfaceElevated,
-                borderRadius: BorderRadius.circular(KansoRadii.control),
-                border: Border.all(
-                  color: t.borderHairline,
-                  width: KansoRadii.hairlineWidth(context),
+            Tooltip(
+              message: connectionState == KansoConnectionVisualState.connected
+                  ? 'Xo 内核运行中 · gen $activeGen · $ruleCount 条规则'
+                  : 'Xo 纯 Rust 代理内核',
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
                 ),
-              ),
-              child: Row(
-                children: <Widget>[
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(6),
-                    child: Image.asset(
-                      'assets/icons/xo_core_badge_dark.png',
-                      width: 22,
-                      height: 22,
-                      errorBuilder: (_, _, _) => Icon(
-                        Icons.memory_rounded,
-                        size: 16,
-                        color: t.accent,
+                decoration: BoxDecoration(
+                  color: t.surfaceElevated,
+                  borderRadius: BorderRadius.circular(KansoRadii.control),
+                  border: Border.all(
+                    color: connectionState ==
+                            KansoConnectionVisualState.connected
+                        ? t.accent.withValues(alpha: 0.35)
+                        : t.borderHairline,
+                    width: KansoRadii.hairlineWidth(context),
+                  ),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(6),
+                      child: Image.asset(
+                        'assets/icons/xo_core_badge_dark.png',
+                        width: 22,
+                        height: 22,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.memory_rounded,
+                          size: 16,
+                          color: t.accent,
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: <Widget>[
-                        Text(
-                          'Xo Kernel',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.bodySecondary(t.textPrimary)
-                              .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
-                        ),
-                        Text(
-                          'Pure Rust',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.codeMono(t.textTertiary)
-                              .copyWith(fontSize: 10),
-                        ),
-                      ],
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Row(
+                            children: <Widget>[
+                              Text(
+                                'Xo Kernel',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style:
+                                    KansoTypography.bodySecondary(t.textPrimary)
+                                        .copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const SizedBox(width: 5),
+                              KansoStatusDot(
+                                kind: switch (connectionState) {
+                                  KansoConnectionVisualState.connected =>
+                                    KansoStatusKind.good,
+                                  KansoConnectionVisualState.connecting =>
+                                    KansoStatusKind.warn,
+                                  KansoConnectionVisualState.error =>
+                                    KansoStatusKind.error,
+                                  KansoConnectionVisualState.disconnected =>
+                                    KansoStatusKind.neutral,
+                                },
+                              ),
+                            ],
+                          ),
+                          Text(
+                            connectionState ==
+                                    KansoConnectionVisualState.connected
+                                ? 'gen $activeGen · ↓ ${formatKansoRate(downBps)}'
+                                : 'Pure Rust · 待机',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.codeMono(
+                              connectionState ==
+                                      KansoConnectionVisualState.connected
+                                  ? t.accent
+                                  : t.textTertiary,
+                            ).copyWith(fontSize: 10),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ] else ...<Widget>[
@@ -550,6 +602,17 @@ class _SidebarItem extends StatelessWidget {
               child: Row(
                 mainAxisSize: collapsed ? MainAxisSize.min : MainAxisSize.max,
                 children: <Widget>[
+                  if (!collapsed)
+                    AnimatedContainer(
+                      duration: KansoMotion.durationFast,
+                      width: 3,
+                      height: selected ? 18 : 0,
+                      margin: const EdgeInsets.only(right: 8),
+                      decoration: BoxDecoration(
+                        color: selected ? t.accent : KansoColors.transparent,
+                        borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      ),
+                    ),
                   Icon(
                     icon,
                     size: 18,
@@ -767,4 +830,204 @@ class _PaletteIntent extends Intent {
 
 class _ReloadIntent extends Intent {
   const _ReloadIntent();
+}
+
+class _CommandPaletteSheet extends ConsumerStatefulWidget {
+  const _CommandPaletteSheet({
+    required this.onNavigate,
+    required this.onHotReload,
+  });
+
+  final void Function(int idx, {int? insightsTab}) onNavigate;
+  final Future<void> Function() onHotReload;
+
+  @override
+  ConsumerState<_CommandPaletteSheet> createState() =>
+      _CommandPaletteSheetState();
+}
+
+class _CommandPaletteSheetState extends ConsumerState<_CommandPaletteSheet> {
+  final _queryCtrl = TextEditingController();
+  String _q = '';
+
+  @override
+  void dispose() {
+    _queryCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final state = ref.watch(kansoAppProvider);
+    final notifier = ref.read(kansoAppProvider.notifier);
+    final lower = _q.trim().toLowerCase();
+
+    final actions = <({
+      IconData icon,
+      String title,
+      String subtitle,
+      VoidCallback onTap,
+    })>[
+      (
+        icon: Icons.power_settings_new_rounded,
+        title: state.connectionState == KansoConnectionVisualState.connected
+            ? '断开代理'
+            : '启动代理',
+        subtitle: state.activeNodeName ?? '需先导入可用节点',
+        onTap: () {
+          Navigator.of(context).pop();
+          unawaited(notifier.toggleConnection());
+        },
+      ),
+      (
+        icon: Icons.sync_rounded,
+        title: '热重载规则与节点 (Ctrl+R)',
+        subtitle: '无感切换 ArcSwap 快照（不断开现有连接）',
+        onTap: () => unawaited(widget.onHotReload()),
+      ),
+      (
+        icon: Icons.speed_rounded,
+        title: '并发测延迟（全部节点）',
+        subtitle: '4 路并发 TLS 1.3 端到端探测',
+        onTap: () {
+          Navigator.of(context).pop();
+          unawaited(notifier.probeAllNodes(measureSpeed: false));
+        },
+      ),
+      (
+        icon: Icons.refresh_rounded,
+        title: '刷新出口 IP 与连通性',
+        subtitle: '重测公网出口、Google 与 GitHub',
+        onTap: () {
+          Navigator.of(context).pop();
+          unawaited(notifier.refreshIpInfo());
+          unawaited(notifier.probeServices());
+        },
+      ),
+      for (final mode in KansoRunMode.values)
+        (
+          icon: Icons.alt_route_rounded,
+          title: '切换模式：${mode.label}',
+          subtitle: state.runMode == mode ? '当前已启用' : '实时热切换',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(notifier.setRunMode(mode));
+          },
+        ),
+      for (final n in state.nodes.take(8))
+        (
+          icon: Icons.public_rounded,
+          title: '切换节点：${n.displayName}',
+          subtitle: '${n.protocol} · ${n.transport}',
+          onTap: () {
+            Navigator.of(context).pop();
+            unawaited(notifier.selectActiveNode(n));
+          },
+        ),
+      (
+        icon: Icons.dashboard_outlined,
+        title: '前往 仪表盘',
+        subtitle: 'Ctrl+1',
+        onTap: () => widget.onNavigate(0),
+      ),
+      (
+        icon: Icons.dns_outlined,
+        title: '前往 节点',
+        subtitle: 'Ctrl+2',
+        onTap: () => widget.onNavigate(1),
+      ),
+      (
+        icon: Icons.insights_outlined,
+        title: '前往 洞察 / 规则模拟',
+        subtitle: 'Ctrl+3',
+        onTap: () => widget.onNavigate(2, insightsTab: 2),
+      ),
+      (
+        icon: Icons.extension_outlined,
+        title: '前往 扩展 / 覆写规则',
+        subtitle: 'Ctrl+4',
+        onTap: () => widget.onNavigate(3),
+      ),
+      (
+        icon: Icons.settings_outlined,
+        title: '打开 设置',
+        subtitle: 'Ctrl+,',
+        onTap: () => widget.onNavigate(4),
+      ),
+    ];
+
+    final filtered = lower.isEmpty
+        ? actions
+        : actions
+            .where(
+              (a) =>
+                  a.title.toLowerCase().contains(lower) ||
+                  a.subtitle.toLowerCase().contains(lower),
+            )
+            .toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        TextField(
+          controller: _queryCtrl,
+          autofocus: true,
+          onChanged: (v) => setState(() => _q = v),
+          decoration: InputDecoration(
+            hintText: '搜索命令、模式或节点名称…',
+            prefixIcon: const Icon(Icons.search_rounded, size: 18),
+            isDense: true,
+            filled: true,
+            fillColor: t.surfaceSubtle,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(KansoRadii.control),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 340),
+          child: filtered.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      '未找到匹配指令',
+                      style: KansoTypography.bodySecondary(t.textTertiary),
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: filtered.length,
+                  itemBuilder: (_, i) {
+                    final item = filtered[i];
+                    return ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(KansoRadii.control),
+                      ),
+                      leading: Icon(item.icon, size: 18, color: t.accent),
+                      title: Text(
+                        item.title,
+                        style: KansoTypography.bodyPrimary(t.textPrimary)
+                            .copyWith(fontSize: 13.5),
+                      ),
+                      subtitle: Text(
+                        item.subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.bodySecondary(t.textTertiary)
+                            .copyWith(fontSize: 11.5),
+                      ),
+                      onTap: item.onTap,
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
 }

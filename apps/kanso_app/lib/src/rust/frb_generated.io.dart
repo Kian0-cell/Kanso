@@ -90,7 +90,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List dco_decode_list_prim_u_8_strict(dynamic raw);
 
   @protected
+  List<XoFrbActiveConnDto> dco_decode_list_xo_frb_active_conn_dto(dynamic raw);
+
+  @protected
   List<XoFrbCapabilityStatus> dco_decode_list_xo_frb_capability_status(
+    dynamic raw,
+  );
+
+  @protected
+  List<XoFrbDnsEventDto> dco_decode_list_xo_frb_dns_event_dto(dynamic raw);
+
+  @protected
+  List<XoFrbHourlyBucketDto> dco_decode_list_xo_frb_hourly_bucket_dto(
     dynamic raw,
   );
 
@@ -147,6 +158,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt dco_decode_usize(dynamic raw);
 
   @protected
+  XoFrbActiveConnDto dco_decode_xo_frb_active_conn_dto(dynamic raw);
+
+  @protected
   XoFrbCapabilitiesDto dco_decode_xo_frb_capabilities_dto(dynamic raw);
 
   @protected
@@ -159,7 +173,13 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   XoFrbDiffSummaryDto dco_decode_xo_frb_diff_summary_dto(dynamic raw);
 
   @protected
+  XoFrbDnsEventDto dco_decode_xo_frb_dns_event_dto(dynamic raw);
+
+  @protected
   XoFrbErrorDto dco_decode_xo_frb_error_dto(dynamic raw);
+
+  @protected
+  XoFrbHourlyBucketDto dco_decode_xo_frb_hourly_bucket_dto(dynamic raw);
 
   @protected
   XoFrbImportSummaryDto dco_decode_xo_frb_import_summary_dto(dynamic raw);
@@ -184,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XoFrbProxyNodeDto dco_decode_xo_frb_proxy_node_dto(dynamic raw);
+
+  @protected
+  XoFrbProxyReloadDto dco_decode_xo_frb_proxy_reload_dto(dynamic raw);
 
   @protected
   XoFrbProxyStartDto dco_decode_xo_frb_proxy_start_dto(dynamic raw);
@@ -283,7 +306,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   Uint8List sse_decode_list_prim_u_8_strict(SseDeserializer deserializer);
 
   @protected
+  List<XoFrbActiveConnDto> sse_decode_list_xo_frb_active_conn_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<XoFrbCapabilityStatus> sse_decode_list_xo_frb_capability_status(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<XoFrbDnsEventDto> sse_decode_list_xo_frb_dns_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<XoFrbHourlyBucketDto> sse_decode_list_xo_frb_hourly_bucket_dto(
     SseDeserializer deserializer,
   );
 
@@ -346,6 +384,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
+  XoFrbActiveConnDto sse_decode_xo_frb_active_conn_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   XoFrbCapabilitiesDto sse_decode_xo_frb_capabilities_dto(
     SseDeserializer deserializer,
   );
@@ -366,7 +409,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  XoFrbDnsEventDto sse_decode_xo_frb_dns_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   XoFrbErrorDto sse_decode_xo_frb_error_dto(SseDeserializer deserializer);
+
+  @protected
+  XoFrbHourlyBucketDto sse_decode_xo_frb_hourly_bucket_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   XoFrbImportSummaryDto sse_decode_xo_frb_import_summary_dto(
@@ -405,6 +458,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XoFrbProxyNodeDto sse_decode_xo_frb_proxy_node_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XoFrbProxyReloadDto sse_decode_xo_frb_proxy_reload_dto(
     SseDeserializer deserializer,
   );
 
@@ -530,8 +588,26 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_xo_frb_active_conn_dto(
+    List<XoFrbActiveConnDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_xo_frb_capability_status(
     List<XoFrbCapabilityStatus> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_xo_frb_dns_event_dto(
+    List<XoFrbDnsEventDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_xo_frb_hourly_bucket_dto(
+    List<XoFrbHourlyBucketDto> self,
     SseSerializer serializer,
   );
 
@@ -602,6 +678,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_usize(BigInt self, SseSerializer serializer);
 
   @protected
+  void sse_encode_xo_frb_active_conn_dto(
+    XoFrbActiveConnDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_xo_frb_capabilities_dto(
     XoFrbCapabilitiesDto self,
     SseSerializer serializer,
@@ -626,8 +708,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_xo_frb_dns_event_dto(
+    XoFrbDnsEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_xo_frb_error_dto(
     XoFrbErrorDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xo_frb_hourly_bucket_dto(
+    XoFrbHourlyBucketDto self,
     SseSerializer serializer,
   );
 
@@ -676,6 +770,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_xo_frb_proxy_node_dto(
     XoFrbProxyNodeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xo_frb_proxy_reload_dto(
+    XoFrbProxyReloadDto self,
     SseSerializer serializer,
   );
 

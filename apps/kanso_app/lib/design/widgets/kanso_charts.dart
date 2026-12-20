@@ -67,23 +67,48 @@ class _SparklinePainter extends CustomPainter {
     }
     final span = (maxV - minV) <= 0.001 ? 1.0 : (maxV - minV);
     final path = Path();
+    final area = Path();
+    var lastX = 0.0;
+    var lastY = size.height / 2;
     for (var i = 0; i < samples.length; i++) {
       final x = (i / (samples.length - 1)) * size.width;
       final norm = (samples[i] - minV) / span;
-      final y = size.height - 2 - norm * (size.height - 4);
+      final y = size.height - 2 - norm * (size.height - 5);
       if (i == 0) {
         path.moveTo(x, y);
+        area.moveTo(x, size.height);
+        area.lineTo(x, y);
       } else {
-        path.lineTo(x, y);
+        final midX = (lastX + x) / 2;
+        path.cubicTo(midX, lastY, midX, y, x, y);
+        area.cubicTo(midX, lastY, midX, y, x, y);
       }
+      lastX = x;
+      lastY = y;
     }
+    area.lineTo(size.width, size.height);
+    area.close();
+
+    canvas.drawPath(
+      area,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            lineColor.withValues(alpha: 0.18),
+            lineColor.withValues(alpha: 0.0),
+          ],
+        ).createShader(Offset.zero & size),
+    );
     final paint = Paint()
       ..color = lineColor
-      ..strokeWidth = 1.5
+      ..strokeWidth = 1.6
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(path, paint);
+    canvas.drawCircle(Offset(lastX, lastY), 2.1, Paint()..color = lineColor);
   }
 
   @override
@@ -282,10 +307,17 @@ class _LiveSpeedPainter extends CustomPainter {
       ..color = gridColor
       ..strokeWidth = 1.0;
 
-    // 3 crisp horizontal hairline grid guides
+    // 3 dashed horizontal hairline grid guides
     for (var i = 0; i < 3; i++) {
       final y = 10.0 + i * ((size.height - 20.0) / 2);
-      canvas.drawLine(Offset(0, y), Offset(size.width, y), gridPaint);
+      const dashW = 4.0;
+      const gapW = 4.0;
+      var x = 0.0;
+      while (x < size.width) {
+        final endX = (x + dashW) < size.width ? (x + dashW) : size.width;
+        canvas.drawLine(Offset(x, y), Offset(endX, y), gridPaint);
+        x += dashW + gapW;
+      }
     }
 
     var peak = 0.0;
@@ -306,8 +338,8 @@ class _LiveSpeedPainter extends CustomPainter {
       return;
     }
 
-    _drawSeries(canvas, size, upload, peak, upColor, fillOpacity: 0.10);
-    _drawSeries(canvas, size, download, peak, downColor, fillOpacity: 0.20);
+    _drawSeries(canvas, size, upload, peak, upColor, fillOpacity: 0.14);
+    _drawSeries(canvas, size, download, peak, downColor, fillOpacity: 0.28);
   }
 
   void _drawSeries(
@@ -322,6 +354,8 @@ class _LiveSpeedPainter extends CustomPainter {
     final line = Path();
     final area = Path();
     final plotH = size.height - 20.0;
+    var lastX = 0.0;
+    var lastY = size.height - 10.0;
     for (var i = 0; i < data.length; i++) {
       final x = (i / (data.length - 1)) * size.width;
       final norm = (data[i] / peak).clamp(0.0, 1.0);
@@ -338,6 +372,8 @@ class _LiveSpeedPainter extends CustomPainter {
         line.cubicTo(midX, prevY, midX, y, x, y);
         area.cubicTo(midX, prevY, midX, y, x, y);
       }
+      lastX = x;
+      lastY = y;
     }
     area.lineTo(size.width, size.height - 10.0);
     area.close();
@@ -360,6 +396,18 @@ class _LiveSpeedPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
     canvas.drawPath(line, strokePaint);
+
+    // Subtle live endpoint halo dot.
+    canvas.drawCircle(
+      Offset(lastX, lastY),
+      5.5,
+      Paint()..color = color.withValues(alpha: 0.22),
+    );
+    canvas.drawCircle(
+      Offset(lastX, lastY),
+      2.6,
+      Paint()..color = color,
+    );
   }
 
   @override

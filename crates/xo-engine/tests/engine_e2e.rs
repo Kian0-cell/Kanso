@@ -234,6 +234,14 @@ async fn atomic_hot_reload_keep_existing_and_close_matching_zero_gen_skew() {
     long_conn.read_exact(&mut b1).await.unwrap();
     assert_eq!(&b1, b"ping1");
 
+    // Verify real-time in-flight counters & active connection registry BEFORE close!
+    let (live_up, live_down) = engine.live_bytes();
+    assert!(live_up >= 5 && live_down >= 5);
+    let active_list = engine.active_conn_snapshots(16);
+    assert_eq!(active_list.len(), 1);
+    assert_eq!(active_list[0].compile_gen, 1);
+    assert!(active_list[0].bytes_up >= 5 && active_list[0].bytes_down >= 5);
+
     // Hot-reload gen 1 -> 2 (KeepExisting): old stream MUST survive, new conn MUST be rejected!
     let snap2 = Arc::new(XoRuntimeSnapshot::new(
         2,

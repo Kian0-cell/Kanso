@@ -146,7 +146,22 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
         104,
       ),
       children: <Widget>[
-        Text('规则预设', style: KansoTypography.bodySecondary(t.textSecondary)),
+        Row(
+          children: <Widget>[
+            Text('规则预设', style: KansoTypography.bodySecondary(t.textSecondary)),
+            const Spacer(),
+            if (state.connectionState == KansoConnectionVisualState.connected &&
+                state.activeGen > 0)
+              KansoRuleChip(
+                label: state.isHotReloading
+                    ? '热重载中…'
+                    : 'gen ${state.activeGen} · ${state.ruleCount} 条已编译规则',
+                tone: state.isHotReloading
+                    ? KansoStatusKind.warn
+                    : KansoStatusKind.good,
+              ),
+          ],
+        ),
         const SizedBox(height: KansoSpacing.s8),
         Wrap(
           spacing: 8,
@@ -156,7 +171,9 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
               ChoiceChip(
                 selected: state.rulePreset == preset,
                 label: Text(preset.label),
-                onSelected: (_) => notifier.setRulePreset(preset),
+                onSelected: (_) {
+                  notifier.setRulePreset(preset);
+                },
               ),
           ],
         ),

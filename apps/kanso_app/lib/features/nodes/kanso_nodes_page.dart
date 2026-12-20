@@ -20,6 +20,8 @@ class KansoNodesPage extends ConsumerStatefulWidget {
 
 class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   String _query = '';
+  String _protoFilter = 'all';
+  String _sortBy = 'default';
   KansoProxyNode? _selectedNode;
   final GlobalKey _topAddKey = GlobalKey();
   final GlobalKey _emptyAddKey = GlobalKey();
@@ -206,14 +208,29 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final state = ref.watch(kansoAppProvider);
-    final filtered = state.nodes
-        .where(
-          (n) =>
-              _query.isEmpty ||
+    final filteredList = state.nodes
+        .where((n) {
+          final matchQuery = _query.isEmpty ||
               n.displayName.toLowerCase().contains(_query.toLowerCase()) ||
-              n.protocol.toLowerCase().contains(_query.toLowerCase()),
-        )
-        .toList(growable: false);
+              n.protocol.toLowerCase().contains(_query.toLowerCase());
+          final matchProto = switch (_protoFilter) {
+            'ok' => n.rttMs != null && !n.isError,
+            'all' => true,
+            _ => n.protocol.toLowerCase() == _protoFilter,
+          };
+          return matchQuery && matchProto;
+        })
+        .toList();
+    if (_sortBy == 'rtt') {
+      filteredList.sort((a, b) {
+        final av = (a.isError || a.rttMs == null) ? 1 << 30 : a.rttMs!;
+        final bv = (b.isError || b.rttMs == null) ? 1 << 30 : b.rttMs!;
+        return av.compareTo(bv);
+      });
+    } else if (_sortBy == 'speed') {
+      filteredList.sort((a, b) => (b.downBps ?? -1).compareTo(a.downBps ?? -1));
+    }
+    final filtered = filteredList;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -246,7 +263,9 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                         )
                       : const Icon(Icons.network_ping_rounded, size: 17),
                   label: Text(
-                    state.testingNodeHashes.isNotEmpty ? '测速中...' : '测延迟',
+                    state.testingNodeHashes.isNotEmpty
+                        ? '测速中 (${state.testingNodeHashes.length})...'
+                        : '测延迟',
                   ),
                 ),
                 const SizedBox(width: KansoSpacing.s8),
@@ -277,6 +296,47 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
             ),
           ),
         ),
+        if (state.nodes.isNotEmpty) ...<Widget>[
+          const SizedBox(height: KansoSpacing.s8),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: KansoSpacing.s20),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: <Widget>[
+                for (final item in const <(String, String)>[
+                  ('all', '全部'),
+                  ('ok', '可用'),
+                  ('vless', 'VLESS'),
+                  ('hysteria2', 'Hy2'),
+                  ('shadowsocks', 'SS'),
+                  ('trojan', 'Trojan'),
+                ])
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    label: Text(item.$2),
+                    selected: _protoFilter == item.$1,
+                    onSelected: (_) => setState(() => _protoFilter = item.$1),
+                  ),
+                const SizedBox(width: 6),
+                for (final sort in const <(String, String)>[
+                  ('default', '默认'),
+                  ('rtt', '延迟优先'),
+                  ('speed', '速率优先'),
+                ])
+                  ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: _sortBy == sort.$1
+                        ? Icon(Icons.check_rounded, size: 14, color: t.accent)
+                        : null,
+                    label: Text(sort.$2),
+                    onPressed: () => setState(() => _sortBy = sort.$1),
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: KansoSpacing.s12),
         Expanded(
           child: filtered.isEmpty
@@ -1078,7 +1138,7 @@ class _NodeProbeSheetState extends ConsumerState<_NodeProbeSheet> {
           value: node.downBps != null ? formatKansoRate(node.downBps) : '—',
           sub: node.speedBytes > 0
               ? '实测采样 ${formatKansoBytes(node.speedBytes)}（speed.cloudflare.com）'
-              : '点击「下载测速」发起 10s 持续流采样（无限速）',
+              : '点击「下载测速」发起 4 路并发 10s 持续流采样（无限速）',
         ),
         if (node.sparkline.isNotEmpty) ...<Widget>[
           const SizedBox(height: KansoSpacing.s12),

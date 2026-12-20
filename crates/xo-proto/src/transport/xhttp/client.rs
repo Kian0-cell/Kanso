@@ -230,6 +230,40 @@ impl XoH2MuxPool {
             return Ok(reused);
         }
 
+        // Enforce `max_conns` strictly so bursts never exceed pool limits.
+        if !force_fresh && max_conns > 0 {
+            let mut entries = self.entries.lock().await;
+            entries.retain(|e| e.is_healthy(max_reusable, max_reuse_times));
+            if entries.len() >= max_conns {
+                let mut best_idx: Option<usize> = None;
+                let mut best_active = usize::MAX;
+                for (idx, e) in entries.iter().enumerate() {
+                    if !e.alive.load(Ordering::Acquire) {
+                        continue;
+                    }
+                    let active = e.active_streams.load(Ordering::Acquire);
+                    if active < best_active {
+                        best_active = active;
+                        best_idx = Some(idx);
+                    }
+                }
+                if let Some(idx) = best_idx
+                    && let Some(entry) = entries.get_mut(idx)
+                {
+                    entry.active_streams.fetch_add(1, Ordering::AcqRel);
+                    entry.total_used = entry.total_used.saturating_add(1);
+                    return Ok((
+                        entry.sender.clone(),
+                        entry.is_tls_h2,
+                        MuxLease {
+                            active_streams: Arc::clone(&entry.active_streams),
+                            alive: Arc::clone(&entry.alive),
+                        },
+                    ));
+                }
+            }
+        }
+
         let raw = transport.dial(endpoint, ctx).await?;
         let secured = security.wrap(raw, authority).await?;
         let is_tls_h2 = secured

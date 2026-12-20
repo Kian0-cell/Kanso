@@ -166,18 +166,37 @@ pub struct XoFrbProxyNodeDto {
 pub struct XoFrbProxyStartDto {
     pub http_port: u16,
     pub socks_port: u16,
+    pub compile_gen: u64,
+    pub rule_count: usize,
     pub node_name: String,
     pub protocol: String,
     pub encryption: String,
     pub security: String,
     pub transport: String,
+    pub warnings: Vec<String>,
 }
 
-/// Single recent live connection event from `XoEngine` X-Ray ring.
+/// Zero-downtime `ArcSwap` hot-reload result.
 #[cfg(feature = "frb")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct XoFrbLiveEventDto {
-    pub event_id: u64,
+pub struct XoFrbProxyReloadDto {
+    pub compile_gen: u64,
+    pub rule_count: usize,
+    pub node_name: String,
+    pub protocol: String,
+    pub encryption: String,
+    pub security: String,
+    pub transport: String,
+    pub warnings: Vec<String>,
+}
+
+/// Currently open live connection row with real-time byte counters.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbActiveConnDto {
+    pub conn_id: u64,
+    pub compile_gen: u64,
+    pub rule_id: Option<u32>,
     pub inbound_proto: String,
     pub target_display: String,
     pub outbound_label: String,
@@ -185,6 +204,53 @@ pub struct XoFrbLiveEventDto {
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub t_handshake_us: u64,
+    pub started_unix_ms: u64,
+}
+
+/// Real DNS query record emitted by `XoEngine`.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbDnsEventDto {
+    pub event_id: u64,
+    pub ts_unix_ms: u64,
+    pub domain: String,
+    pub qtype: String,
+    pub cache_hit: bool,
+    pub latency_us: u64,
+    pub result_summary: String,
+    pub failed: bool,
+}
+
+/// Aggregated hourly traffic bucket emitted by `XoStatsAggregator`.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbHourlyBucketDto {
+    pub hour_bucket: u64,
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    pub conn_count: u64,
+    pub blocked_count: u64,
+}
+
+/// Single recent live connection event from `XoEngine` X-Ray ring.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbLiveEventDto {
+    pub event_id: u64,
+    pub compile_gen: u64,
+    pub rule_id: Option<u32>,
+    pub inbound_proto: String,
+    pub target_display: String,
+    pub outbound_label: String,
+    pub action: String,
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    pub t_dns_us: u64,
+    pub t_route_us: u64,
+    pub t_handshake_us: u64,
+    pub t_ttfb_us: u64,
+    pub t_end_us: u64,
+    pub dns_failed: bool,
     pub end_reason: String,
 }
 
@@ -196,11 +262,19 @@ pub struct XoFrbProxyTelemetryDto {
     pub http_port: u16,
     pub socks_port: u16,
     pub active_node_name: Option<String>,
+    pub compile_gen: u64,
+    pub rule_count: usize,
+    pub started_unix_ms: u64,
     pub bytes_up: u64,
     pub bytes_down: u64,
     pub total_conns: u64,
     pub active_conns: u64,
+    pub dns_total_queries: u64,
+    pub dns_cache_hits: u64,
+    pub active_conn_list: Vec<XoFrbActiveConnDto>,
     pub recent_events: Vec<XoFrbLiveEventDto>,
+    pub recent_dns: Vec<XoFrbDnsEventDto>,
+    pub hourly_buckets: Vec<XoFrbHourlyBucketDto>,
 }
 
 /// Result of a real end-to-end node latency / download speed probe.
@@ -976,9 +1050,34 @@ pub fn frb_start_proxy(
     socks_port: u16,
     allow_lan: bool,
 ) -> Result<XoFrbProxyStartDto, XoFrbErrorDto> {
-    let res = crate::live_proxy::start_live_proxy(
+    frb_start_proxy_ex(
+        node_json,
+        run_mode,
+        "bypass-cn".into(),
+        Vec::new(),
+        http_port,
+        socks_port,
+        allow_lan,
+    )
+}
+
+/// Start (or restart) the embedded `XoEngine` proxy with explicit rule preset
+/// and user override rules compiled into the initial `XORULE` snapshot.
+#[cfg(feature = "frb")]
+pub fn frb_start_proxy_ex(
+    node_json: String,
+    run_mode: String,
+    rule_preset: String,
+    override_rules: Vec<String>,
+    http_port: u16,
+    socks_port: u16,
+    allow_lan: bool,
+) -> Result<XoFrbProxyStartDto, XoFrbErrorDto> {
+    let res = crate::live_proxy::start_live_proxy_ex(
         &node_json,
         &run_mode,
+        &rule_preset,
+        &override_rules,
         http_port,
         socks_port,
         allow_lan,
@@ -986,11 +1085,41 @@ pub fn frb_start_proxy(
     Ok(XoFrbProxyStartDto {
         http_port: res.http_port,
         socks_port: res.socks_port,
+        compile_gen: res.compile_gen,
+        rule_count: res.rule_count,
         node_name: res.node_name,
         protocol: res.protocol,
         encryption: res.encryption,
         security: res.security,
         transport: res.transport,
+        warnings: res.warnings,
+    })
+}
+
+/// Zero-downtime `ArcSwap` hot-reload of node, run mode, rule preset, and overrides
+/// without rebinding local proxy ports or dropping unaffected connections.
+#[cfg(feature = "frb")]
+pub fn frb_reload_proxy(
+    node_json: String,
+    run_mode: String,
+    rule_preset: String,
+    override_rules: Vec<String>,
+) -> Result<XoFrbProxyReloadDto, XoFrbErrorDto> {
+    let res = crate::live_proxy::reload_live_proxy(
+        &node_json,
+        &run_mode,
+        &rule_preset,
+        &override_rules,
+    )?;
+    Ok(XoFrbProxyReloadDto {
+        compile_gen: res.compile_gen,
+        rule_count: res.rule_count,
+        node_name: res.node_name,
+        protocol: res.protocol,
+        encryption: res.encryption,
+        security: res.security,
+        transport: res.transport,
+        warnings: res.warnings,
     })
 }
 
@@ -1000,7 +1129,8 @@ pub fn frb_stop_proxy() {
     crate::live_proxy::stop_live_proxy();
 }
 
-/// Query real live counters and recent connection events from `XoEngine`.
+/// Query real live counters, active connections, DNS queries, hourly buckets,
+/// and recent X-Ray events from `XoEngine`.
 #[cfg(feature = "frb")]
 #[frb(sync)]
 #[must_use]
@@ -1011,23 +1141,77 @@ pub fn frb_get_proxy_telemetry() -> XoFrbProxyTelemetryDto {
         http_port: t.http_port,
         socks_port: t.socks_port,
         active_node_name: t.active_node_name,
+        compile_gen: t.compile_gen,
+        rule_count: t.rule_count,
+        started_unix_ms: t.started_unix_ms,
         bytes_up: t.bytes_up,
         bytes_down: t.bytes_down,
         total_conns: t.total_conns,
         active_conns: t.active_conns,
+        dns_total_queries: t.dns_total_queries,
+        dns_cache_hits: t.dns_cache_hits,
+        active_conn_list: t
+            .active_conn_list
+            .into_iter()
+            .map(|c| XoFrbActiveConnDto {
+                conn_id: c.conn_id,
+                compile_gen: c.compile_gen,
+                rule_id: c.rule_id,
+                inbound_proto: c.inbound_proto,
+                target_display: c.target_display,
+                outbound_label: c.outbound_label,
+                action: c.action,
+                bytes_up: c.bytes_up,
+                bytes_down: c.bytes_down,
+                t_handshake_us: c.t_handshake_us,
+                started_unix_ms: c.started_unix_ms,
+            })
+            .collect(),
         recent_events: t
             .recent_events
             .into_iter()
             .map(|ev| XoFrbLiveEventDto {
                 event_id: ev.event_id,
+                compile_gen: ev.compile_gen,
+                rule_id: ev.rule_id,
                 inbound_proto: ev.inbound_proto,
                 target_display: ev.target_display,
                 outbound_label: ev.outbound_label,
                 action: ev.action,
                 bytes_up: ev.bytes_up,
                 bytes_down: ev.bytes_down,
+                t_dns_us: ev.t_dns_us,
+                t_route_us: ev.t_route_us,
                 t_handshake_us: ev.t_handshake_us,
+                t_ttfb_us: ev.t_ttfb_us,
+                t_end_us: ev.t_end_us,
+                dns_failed: ev.dns_failed,
                 end_reason: ev.end_reason,
+            })
+            .collect(),
+        recent_dns: t
+            .recent_dns
+            .into_iter()
+            .map(|d| XoFrbDnsEventDto {
+                event_id: d.event_id,
+                ts_unix_ms: d.ts_unix_ms,
+                domain: d.domain,
+                qtype: d.qtype,
+                cache_hit: d.cache_hit,
+                latency_us: d.latency_us,
+                result_summary: d.result_summary,
+                failed: d.failed,
+            })
+            .collect(),
+        hourly_buckets: t
+            .hourly_buckets
+            .into_iter()
+            .map(|h| XoFrbHourlyBucketDto {
+                hour_bucket: h.hour_bucket,
+                bytes_up: h.bytes_up,
+                bytes_down: h.bytes_down,
+                conn_count: h.conn_count,
+                blocked_count: h.blocked_count,
             })
             .collect(),
     }

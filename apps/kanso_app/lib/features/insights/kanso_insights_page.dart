@@ -125,10 +125,8 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
     final t = context.kanso;
     final isWide = MediaQuery.sizeOf(context).width >= 1020;
 
-    final sourceRows = _streamKind == _StreamKind.connections
-        ? state.timelineEvents
-        : state.dnsQueries;
-    final filtered = sourceRows.where((e) {
+    final isDnsStream = _streamKind == _StreamKind.dns;
+    final filteredConns = state.timelineEvents.where((e) {
       final act = e.action.toUpperCase();
       return switch (_actionFilter) {
         _ActionFilter.all => true,
@@ -137,6 +135,10 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
         _ActionFilter.reject => act == 'REJECT',
       };
     }).toList(growable: false);
+    final filteredDns = state.dnsQueries;
+    final dnsCacheRate = state.dnsTotalQueries > 0
+        ? '${((state.dnsCacheHits / state.dnsTotalQueries) * 100).toStringAsFixed(0)}%'
+        : '—';
 
     final proxyCount = state.timelineEvents
         .where((e) => e.action.toUpperCase() == 'PROXY')
@@ -183,103 +185,187 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
           height: 34,
         ),
         const SizedBox(height: KansoSpacing.s8),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: <Widget>[
-            _SubtleDimTab(
-              label: '全部 ${sourceRows.length}',
-              selected: _actionFilter == _ActionFilter.all,
-              onTap: () => setState(() => _actionFilter = _ActionFilter.all),
-            ),
-            _SubtleDimTab(
-              label: '代理',
-              selected: _actionFilter == _ActionFilter.proxy,
-              onTap: () => setState(() => _actionFilter = _ActionFilter.proxy),
-            ),
-            _SubtleDimTab(
-              label: '直连',
-              selected: _actionFilter == _ActionFilter.direct,
-              onTap: () => setState(() => _actionFilter = _ActionFilter.direct),
-            ),
-            _SubtleDimTab(
-              label: '拦截',
-              selected: _actionFilter == _ActionFilter.reject,
-              onTap: () => setState(() => _actionFilter = _ActionFilter.reject),
-            ),
-          ],
-        ),
+        if (!isDnsStream)
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              _SubtleDimTab(
+                label: '全部 ${state.timelineEvents.length}',
+                selected: _actionFilter == _ActionFilter.all,
+                onTap: () => setState(() => _actionFilter = _ActionFilter.all),
+              ),
+              _SubtleDimTab(
+                label: '代理',
+                selected: _actionFilter == _ActionFilter.proxy,
+                onTap: () => setState(() => _actionFilter = _ActionFilter.proxy),
+              ),
+              _SubtleDimTab(
+                label: '直连',
+                selected: _actionFilter == _ActionFilter.direct,
+                onTap: () => setState(() => _actionFilter = _ActionFilter.direct),
+              ),
+              _SubtleDimTab(
+                label: '拦截',
+                selected: _actionFilter == _ActionFilter.reject,
+                onTap: () => setState(() => _actionFilter = _ActionFilter.reject),
+              ),
+            ],
+          )
+        else
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: <Widget>[
+              KansoRuleChip(label: '共 ${state.dnsTotalQueries} 次'),
+              KansoRuleChip(
+                label: '缓存命中 $dnsCacheRate',
+                tone: KansoStatusKind.good,
+              ),
+            ],
+          ),
         const SizedBox(height: KansoSpacing.s12),
         Expanded(
-          child: filtered.isEmpty
-              ? const KansoSolidCard(
-                  padding: EdgeInsets.all(24),
-                  child: Center(
-                    child: KansoEmptyState(
-                      icon: Icons.timeline_rounded,
-                      title: '暂无记录',
-                      description: '产生真实请求后，连接与规则命中会按时间实时呈现。',
-                    ),
-                  ),
-                )
-              : ListView.separated(
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: KansoSpacing.s8),
-                  itemBuilder: (ctx, i) {
-                    final e = filtered[i];
-                    final isSel = _selectedEvent?.eventId == e.eventId;
-                    return KansoAnimatedPress(
-                      onTap: () => setState(() => _selectedEvent = e),
-                      child: KansoSolidCard(
-                        padding: const EdgeInsets.all(KansoSpacing.s12),
-                        bordered: true,
-                        subtle: isSel,
-                        child: Row(
-                          children: <Widget>[
-                            KansoRuleChip(
-                              label: e.action,
-                              tone: e.action == 'REJECT'
-                                  ? KansoStatusKind.error
-                                  : (e.action == 'DIRECT'
-                                      ? KansoStatusKind.good
-                                      : KansoStatusKind.neutral),
-                            ),
-                            const SizedBox(width: KansoSpacing.s8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Text(
-                                    e.targetDisplay,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: KansoTypography.bodyPrimary(
-                                      t.textPrimary,
-                                    ).copyWith(fontSize: 13),
-                                  ),
-                                  Text(
-                                    e.outboundLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: KansoTypography.bodySecondary(
-                                      t.textTertiary,
-                                    ).copyWith(fontSize: 11),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Text(
-                              formatKansoBytes(e.bytesUp + e.bytesDown),
-                              style: KansoTypography.codeMono(t.textSecondary)
-                                  .copyWith(fontSize: 11.5),
-                            ),
-                          ],
+          child: isDnsStream
+              ? (filteredDns.isEmpty
+                  ? const KansoSolidCard(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: KansoEmptyState(
+                          icon: Icons.dns_outlined,
+                          title: '暂无 DNS 查询记录',
+                          description: '分流模式下触发规则 DNS 解析后将在此实时显示。',
                         ),
                       ),
-                    );
-                  },
-                ),
+                    )
+                  : ListView.separated(
+                      itemCount: filteredDns.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: KansoSpacing.s8),
+                      itemBuilder: (ctx, i) {
+                        final d = filteredDns[i];
+                        return KansoSolidCard(
+                          padding: const EdgeInsets.all(KansoSpacing.s12),
+                          child: Row(
+                            children: <Widget>[
+                              KansoRuleChip(
+                                label: d.cacheHit ? '缓存' : '上游',
+                                tone: d.failed
+                                    ? KansoStatusKind.error
+                                    : (d.cacheHit
+                                        ? KansoStatusKind.good
+                                        : KansoStatusKind.neutral),
+                              ),
+                              const SizedBox(width: KansoSpacing.s8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    Text(
+                                      d.domain,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: KansoTypography.codeMono(
+                                        t.textPrimary,
+                                      ).copyWith(fontSize: 12.5),
+                                    ),
+                                    Text(
+                                      d.resultSummary,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: KansoTypography.codeMono(
+                                        d.failed
+                                            ? t.statusError
+                                            : t.textTertiary,
+                                      ).copyWith(fontSize: 11),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Text(
+                                d.latencyUs >= 1000
+                                    ? '${(d.latencyUs / 1000).toStringAsFixed(1)} ms'
+                                    : '${d.latencyUs} µs',
+                                style: KansoTypography.codeMono(t.textSecondary)
+                                    .copyWith(fontSize: 11.5),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ))
+              : (filteredConns.isEmpty
+                  ? const KansoSolidCard(
+                      padding: EdgeInsets.all(24),
+                      child: Center(
+                        child: KansoEmptyState(
+                          icon: Icons.timeline_rounded,
+                          title: '暂无记录',
+                          description: '产生真实请求后，连接与规则命中会按时间实时呈现。',
+                        ),
+                      ),
+                    )
+                  : ListView.separated(
+                      itemCount: filteredConns.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: KansoSpacing.s8),
+                      itemBuilder: (ctx, i) {
+                        final e = filteredConns[i];
+                        final isSel = _selectedEvent?.eventId == e.eventId;
+                        return KansoAnimatedPress(
+                          onTap: () => setState(() => _selectedEvent = e),
+                          child: KansoSolidCard(
+                            padding: const EdgeInsets.all(KansoSpacing.s12),
+                            bordered: true,
+                            subtle: isSel,
+                            selected: isSel,
+                            child: Row(
+                              children: <Widget>[
+                                KansoRuleChip(
+                                  label: e.action,
+                                  tone: e.action == 'REJECT'
+                                      ? KansoStatusKind.error
+                                      : (e.action == 'DIRECT'
+                                          ? KansoStatusKind.good
+                                          : KansoStatusKind.neutral),
+                                ),
+                                const SizedBox(width: KansoSpacing.s8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: <Widget>[
+                                      Text(
+                                        e.targetDisplay,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: KansoTypography.bodyPrimary(
+                                          t.textPrimary,
+                                        ).copyWith(fontSize: 13),
+                                      ),
+                                      Text(
+                                        e.outboundLabel,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: KansoTypography.bodySecondary(
+                                          t.textTertiary,
+                                        ).copyWith(fontSize: 11),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Text(
+                                  formatKansoBytes(e.bytesUp + e.bytesDown),
+                                  style: KansoTypography.codeMono(
+                                    t.textSecondary,
+                                  ).copyWith(fontSize: 11.5),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                    )),
         ),
       ],
     );
@@ -334,8 +420,8 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                   Expanded(
                     child: _MiniKpi(
                       label: 'DNS 查询',
-                      value: '${state.dnsQueries.length}',
-                      sub: '实时记录',
+                      value: '${state.dnsTotalQueries}',
+                      sub: '缓存命中 $dnsCacheRate',
                     ),
                   ),
                   const SizedBox(width: 8),
@@ -370,18 +456,16 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                             .copyWith(fontSize: 12.5, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 10),
-                      Text(
-                        state.downBps == null
-                            ? '—'
-                            : formatKansoRate(state.downBps),
-                        style: KansoTypography.metricHero(t.textPrimary)
-                            .copyWith(fontSize: 22),
+                      KansoLiveSpeedChart(
+                        uploadSamples: state.speedHistoryUp,
+                        downloadSamples: state.speedHistoryDown,
+                        height: 64,
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '↓ ${formatKansoBytes(state.totalDownBytes)}   ↑ ${formatKansoBytes(state.totalUpBytes)}',
+                        '${state.downBps == null ? '—' : formatKansoRate(state.downBps)}   ·   ↓ ${formatKansoBytes(state.totalDownBytes)}   ↑ ${formatKansoBytes(state.totalUpBytes)}',
                         style: KansoTypography.codeMono(t.textTertiary)
-                            .copyWith(fontSize: 11.5),
+                            .copyWith(fontSize: 11),
                       ),
                     ],
                   ),
@@ -710,9 +794,10 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 ],
               );
 
+              final hasLiveBuckets = state.hourlyBuckets.isNotEmpty;
               final rightChart = SizedBox(
                 height: 170,
-                child: (rep == null || rep.entries.isEmpty)
+                child: (rep == null || rep.entries.isEmpty) && !hasLiveBuckets
                     ? Center(
                         child: Text(
                           '暂无分时段统计柱图',
@@ -724,22 +809,44 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                           gridData: const FlGridData(show: false),
                           borderData: FlBorderData(show: false),
                           titlesData: const FlTitlesData(show: false),
-                          barGroups: <BarChartGroupData>[
-                            for (var i = 0; i < rep.entries.length; i++)
-                              BarChartGroupData(
-                                x: i,
-                                barRods: <BarChartRodData>[
-                                  BarChartRodData(
-                                    toY: (rep.entries[i].bytesUp +
-                                            rep.entries[i].bytesDown)
-                                        .toDouble(),
-                                    color: t.chartDownload,
-                                    width: 16,
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
+                          barGroups: (rep != null && rep.entries.isNotEmpty)
+                              ? <BarChartGroupData>[
+                                  for (var i = 0; i < rep.entries.length; i++)
+                                    BarChartGroupData(
+                                      x: i,
+                                      barRods: <BarChartRodData>[
+                                        BarChartRodData(
+                                          toY: (rep.entries[i].bytesUp +
+                                                  rep.entries[i].bytesDown)
+                                              .toDouble(),
+                                          color: t.chartDownload,
+                                          width: 16,
+                                          borderRadius:
+                                              BorderRadius.circular(5),
+                                        ),
+                                      ],
+                                    ),
+                                ]
+                              : <BarChartGroupData>[
+                                  for (var i = 0;
+                                      i < state.hourlyBuckets.length;
+                                      i++)
+                                    BarChartGroupData(
+                                      x: i,
+                                      barRods: <BarChartRodData>[
+                                        BarChartRodData(
+                                          toY: (state.hourlyBuckets[i].bytesUp +
+                                                  state.hourlyBuckets[i]
+                                                      .bytesDown)
+                                              .toDouble(),
+                                          color: t.chartDownload,
+                                          width: 18,
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                      ],
+                                    ),
                                 ],
-                              ),
-                          ],
                         ),
                       ),
               );

@@ -210,6 +210,25 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
                               : ring,
                           width: KansoRadii.hairlineWidth(context),
                         ),
+                        boxShadow: widget.state ==
+                                KansoConnectionVisualState.connected
+                            ? <BoxShadow>[
+                                BoxShadow(
+                                  color: t.accent.withValues(alpha: 0.36),
+                                  blurRadius: 20,
+                                  spreadRadius: -2,
+                                ),
+                              ]
+                            : widget.state == KansoConnectionVisualState.error
+                                ? <BoxShadow>[
+                                    BoxShadow(
+                                      color:
+                                          t.statusError.withValues(alpha: 0.28),
+                                      blurRadius: 16,
+                                      spreadRadius: -2,
+                                    ),
+                                  ]
+                                : const <BoxShadow>[],
                       ),
                       child: Icon(
                         Icons.power_settings_new_rounded,

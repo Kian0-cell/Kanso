@@ -116,7 +116,8 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
 
     final outboundStrip = _OutboundStripCard(
       state: state,
-      onModeChanged: notifier.setRunMode,
+      onModeChanged: (m) => unawaited(notifier.setRunMode(m)),
+      onSelectNode: (n) => unawaited(notifier.selectActiveNode(n)),
     );
     final sysProxyCard = _QuickSwitchCard(
       icon: Icons.alt_route_rounded,
@@ -181,6 +182,7 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       tab: _tableTab,
       onTabChanged: (tab) => setState(() => _tableTab = tab),
       activeConns: state.activeConns,
+      activeConnList: state.activeConnList,
       recentEvents: state.timelineEvents,
       dnsQueries: state.dnsQueries,
       onOpenAll: widget.onOpenTimeline,
@@ -209,6 +211,18 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
                   ? KansoStatusKind.good
                   : KansoStatusKind.neutral,
             ),
+            if (state.connectionState == KansoConnectionVisualState.connected &&
+                state.activeGen > 0) ...<Widget>[
+              const SizedBox(width: KansoSpacing.s8),
+              KansoRuleChip(
+                label: state.isHotReloading
+                    ? '热重载中…'
+                    : 'gen ${state.activeGen} · ${state.ruleCount} 规则',
+                tone: state.isHotReloading
+                    ? KansoStatusKind.warn
+                    : KansoStatusKind.neutral,
+              ),
+            ],
             if (showMemCapsule) ...<Widget>[
               const SizedBox(width: KansoSpacing.s8),
               KansoRuleChip(
@@ -407,6 +421,11 @@ class _HeroIpCard extends StatelessWidget {
 
     return KansoSolidCard(
       padding: const EdgeInsets.all(KansoSpacing.s20),
+      glowColor: state.connectionState == KansoConnectionVisualState.connected
+          ? t.accent
+          : (state.connectionState == KansoConnectionVisualState.error
+              ? t.statusError
+              : null),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: <Widget>[
@@ -621,11 +640,16 @@ class _SpeedMetricCard extends StatelessWidget {
                 style: KansoTypography.bodySecondary(t.textSecondary)
                     .copyWith(fontSize: 13, fontWeight: FontWeight.w500),
               ),
-              const Spacer(),
-              Text(
-                '峰值 ${formatKansoRate(peakBps)}',
-                style: KansoTypography.codeMono(t.textTertiary)
-                    .copyWith(fontSize: 11),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  '峰值 ${formatKansoRate(peakBps)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: KansoTypography.codeMono(t.textTertiary)
+                      .copyWith(fontSize: 11),
+                ),
               ),
             ],
           ),
@@ -647,7 +671,7 @@ class _SpeedMetricCard extends StatelessWidget {
           KansoSparkline(
             samples: samples,
             width: double.infinity,
-            height: 28,
+            height: 36,
             color: tint,
           ),
         ],
@@ -657,13 +681,16 @@ class _SpeedMetricCard extends StatelessWidget {
 }
 
 class _OutboundStripCard extends StatelessWidget {
-  const _OutboundStripCard({
+  _OutboundStripCard({
     required this.state,
     required this.onModeChanged,
+    required this.onSelectNode,
   });
 
   final KansoAppState state;
   final ValueChanged<KansoRunMode> onModeChanged;
+  final ValueChanged<KansoProxyNode> onSelectNode;
+  final GlobalKey _nodeAnchorKey = GlobalKey();
 
   @override
   Widget build(BuildContext context) {
@@ -696,13 +723,54 @@ class _OutboundStripCard extends StatelessWidget {
             style: KansoTypography.bodySecondary(t.textPrimary)
                 .copyWith(fontWeight: FontWeight.w600),
           ),
-          const SizedBox(width: 10),
+          const SizedBox(width: 8),
           Expanded(
-            child: Text(
-              desc,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: KansoTypography.bodySecondary(t.textTertiary),
+            child: InkWell(
+              key: _nodeAnchorKey,
+              borderRadius: BorderRadius.circular(8),
+              onTap: state.nodes.isEmpty
+                  ? null
+                  : () => showKansoPopupMenu(
+                        context: context,
+                        anchorKey: _nodeAnchorKey,
+                        actions: <KansoPopupAction>[
+                          for (final n in state.nodes.take(16))
+                            KansoPopupAction(
+                              icon: n.displayName == active?.displayName
+                                  ? Icons.check_circle_rounded
+                                  : Icons.public_rounded,
+                              label: n.displayName,
+                              subtitle:
+                                  '${n.protocol} · ${n.transport}${n.rttMs != null ? ' · ${n.rttMs} ms' : ''}',
+                              onTap: () => onSelectNode(n),
+                            ),
+                        ],
+                      ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        desc,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.bodySecondary(
+                          active != null ? t.textPrimary : t.textTertiary,
+                        ),
+                      ),
+                    ),
+                    if (state.nodes.length > 1) ...<Widget>[
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.unfold_more_rounded,
+                        size: 14,
+                        color: t.textTertiary,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
             ),
           ),
           const SizedBox(width: 12),
@@ -1134,6 +1202,7 @@ class _LiveConnectionTableCard extends StatelessWidget {
     required this.tab,
     required this.onTabChanged,
     required this.activeConns,
+    required this.activeConnList,
     required this.recentEvents,
     required this.dnsQueries,
     required this.onOpenAll,
@@ -1142,17 +1211,66 @@ class _LiveConnectionTableCard extends StatelessWidget {
   final _LiveTableTab tab;
   final ValueChanged<_LiveTableTab> onTabChanged;
   final int activeConns;
+  final List<KansoActiveConn> activeConnList;
   final List<KansoTimelineRow> recentEvents;
-  final List<KansoTimelineRow> dnsQueries;
+  final List<KansoDnsEvent> dnsQueries;
   final VoidCallback onOpenAll;
+
+  void _openEventDetail(BuildContext context, KansoTimelineRow row) {
+    final t = context.kanso;
+    KansoInsetSheet.show<void>(
+      context,
+      title: row.targetDisplay,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: <Widget>[
+              KansoRuleChip(
+                label: row.action,
+                tone: row.action == 'REJECT'
+                    ? KansoStatusKind.error
+                    : (row.action == 'DIRECT'
+                        ? KansoStatusKind.good
+                        : KansoStatusKind.neutral),
+              ),
+              KansoRuleChip(label: row.inboundProto),
+              KansoRuleChip(label: 'gen ${row.compileGen}'),
+              if (row.ruleId != null)
+                KansoRuleChip(label: 'rule #${row.ruleId}'),
+              KansoRuleChip(
+                label: row.endReason,
+                tone: row.endReason == 'normal'
+                    ? KansoStatusKind.good
+                    : KansoStatusKind.warn,
+              ),
+            ],
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          Text(
+            '出口：${row.outboundLabel}   ·   ↓ ${formatKansoBytes(row.bytesDown)}   ↑ ${formatKansoBytes(row.bytesUp)}',
+            style: KansoTypography.codeMono(t.textSecondary)
+                .copyWith(fontSize: 12),
+          ),
+          const SizedBox(height: KansoSpacing.s16),
+          KansoTimelineWaterfall(stages: row.stages),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
-    final rows = switch (tab) {
-      _LiveTableTab.active => recentEvents.take(6).toList(growable: false),
-      _LiveTableTab.recent => recentEvents.take(6).toList(growable: false),
-      _LiveTableTab.dns => dnsQueries.take(6).toList(growable: false),
+    final activeRows = activeConnList.take(8).toList(growable: false);
+    final recentRows = recentEvents.take(8).toList(growable: false);
+    final dnsRows = dnsQueries.take(8).toList(growable: false);
+    final isEmpty = switch (tab) {
+      _LiveTableTab.active => activeRows.isEmpty,
+      _LiveTableTab.recent => recentRows.isEmpty,
+      _LiveTableTab.dns => dnsRows.isEmpty,
     };
 
     return KansoSolidCard(
@@ -1190,67 +1308,82 @@ class _LiveConnectionTableCard extends StatelessWidget {
           // Table Headers
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-            child: Row(
-              children: <Widget>[
-                Expanded(flex: 2, child: _th(t, '来源')),
-                Expanded(flex: 3, child: _th(t, '目标')),
-                SizedBox(width: 56, child: _th(t, '协议')),
-                Expanded(flex: 2, child: _th(t, '出口')),
-                SizedBox(width: 68, child: _th(t, '下载', right: true)),
-                SizedBox(width: 68, child: _th(t, '上传', right: true)),
-              ],
-            ),
+            child: tab == _LiveTableTab.dns
+                ? Row(
+                    children: <Widget>[
+                      Expanded(flex: 3, child: _th(t, '域名')),
+                      SizedBox(width: 60, child: _th(t, '类型')),
+                      Expanded(flex: 2, child: _th(t, '解析结果')),
+                      SizedBox(width: 66, child: _th(t, '来源')),
+                      SizedBox(width: 64, child: _th(t, '耗时', right: true)),
+                    ],
+                  )
+                : Row(
+                    children: <Widget>[
+                      Expanded(flex: 3, child: _th(t, '目标')),
+                      SizedBox(width: 82, child: _th(t, '协议')),
+                      Expanded(flex: 2, child: _th(t, '出口')),
+                      SizedBox(width: 72, child: _th(t, '下载', right: true)),
+                      SizedBox(width: 72, child: _th(t, '上传', right: true)),
+                    ],
+                  ),
           ),
           Divider(height: 1, color: t.borderHairline),
-          if (rows.isEmpty)
+          if (isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 46),
+              padding: const EdgeInsets.symmetric(vertical: 42),
               child: Center(
                 child: Text(
-                  '暂无数据',
+                  tab == _LiveTableTab.active
+                      ? (activeConns > 0 ? '连接正在握手中…' : '当前无活跃连接')
+                      : '暂无数据',
                   style: KansoTypography.bodySecondary(t.textTertiary),
                 ),
               ),
             )
-          else
-            for (var i = 0; i < rows.length; i++) ...<Widget>[
+          else if (tab == _LiveTableTab.active)
+            for (var i = 0; i < activeRows.length; i++) ...<Widget>[
               Padding(
                 padding:
                     const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
                 child: Row(
                   children: <Widget>[
                     Expanded(
-                      flex: 2,
-                      child: Text(
-                        rows[i].processName ?? '—',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KansoTypography.bodySecondary(t.textSecondary)
-                            .copyWith(fontSize: 12),
-                      ),
-                    ),
-                    Expanded(
                       flex: 3,
-                      child: Text(
-                        rows[i].targetDisplay,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KansoTypography.codeMono(t.textPrimary)
-                            .copyWith(fontSize: 12),
+                      child: Row(
+                        children: <Widget>[
+                          KansoStatusDot(
+                            kind: activeRows[i].action == 'DIRECT'
+                                ? KansoStatusKind.good
+                                : KansoStatusKind.neutral,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              activeRows[i].targetDisplay,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KansoTypography.codeMono(t.textPrimary)
+                                  .copyWith(fontSize: 12),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     SizedBox(
-                      width: 56,
+                      width: 82,
                       child: Text(
-                        rows[i].inboundProto,
+                        activeRows[i].inboundProto,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: KansoTypography.codeMono(t.textSecondary)
-                            .copyWith(fontSize: 11.5),
+                            .copyWith(fontSize: 11),
                       ),
                     ),
                     Expanded(
                       flex: 2,
                       child: Text(
-                        rows[i].outboundLabel,
+                        activeRows[i].outboundLabel,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: KansoTypography.bodySecondary(t.accent)
@@ -1258,18 +1391,18 @@ class _LiveConnectionTableCard extends StatelessWidget {
                       ),
                     ),
                     SizedBox(
-                      width: 68,
+                      width: 72,
                       child: Text(
-                        formatKansoBytes(rows[i].bytesDown),
+                        formatKansoBytes(activeRows[i].bytesDown),
                         textAlign: TextAlign.right,
-                        style: KansoTypography.codeMono(t.textSecondary)
+                        style: KansoTypography.codeMono(t.textPrimary)
                             .copyWith(fontSize: 11.5),
                       ),
                     ),
                     SizedBox(
-                      width: 68,
+                      width: 72,
                       child: Text(
-                        formatKansoBytes(rows[i].bytesUp),
+                        formatKansoBytes(activeRows[i].bytesUp),
                         textAlign: TextAlign.right,
                         style: KansoTypography.codeMono(t.textSecondary)
                             .copyWith(fontSize: 11.5),
@@ -1278,7 +1411,137 @@ class _LiveConnectionTableCard extends StatelessWidget {
                   ],
                 ),
               ),
-              if (i < rows.length - 1)
+              if (i < activeRows.length - 1)
+                Divider(height: 1, color: t.borderHairline),
+            ]
+          else if (tab == _LiveTableTab.dns)
+            for (var i = 0; i < dnsRows.length; i++) ...<Widget>[
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      flex: 3,
+                      child: Text(
+                        dnsRows[i].domain,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.codeMono(t.textPrimary)
+                            .copyWith(fontSize: 12),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 60,
+                      child: Text(
+                        dnsRows[i].qtype,
+                        style: KansoTypography.codeMono(t.textTertiary)
+                            .copyWith(fontSize: 11),
+                      ),
+                    ),
+                    Expanded(
+                      flex: 2,
+                      child: Text(
+                        dnsRows[i].resultSummary,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.codeMono(
+                          dnsRows[i].failed ? t.statusError : t.textSecondary,
+                        ).copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 66,
+                      child: Text(
+                        dnsRows[i].cacheHit ? '缓存' : '上游',
+                        style: KansoTypography.bodySecondary(
+                          dnsRows[i].cacheHit ? t.statusGood : t.textTertiary,
+                        ).copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                    SizedBox(
+                      width: 64,
+                      child: Text(
+                        dnsRows[i].latencyUs >= 1000
+                            ? '${(dnsRows[i].latencyUs / 1000).toStringAsFixed(1)} ms'
+                            : '${dnsRows[i].latencyUs} µs',
+                        textAlign: TextAlign.right,
+                        style: KansoTypography.codeMono(t.textSecondary)
+                            .copyWith(fontSize: 11.5),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (i < dnsRows.length - 1)
+                Divider(height: 1, color: t.borderHairline),
+            ]
+          else
+            for (var i = 0; i < recentRows.length; i++) ...<Widget>[
+              InkWell(
+                onTap: () => _openEventDetail(context, recentRows[i]),
+                borderRadius: BorderRadius.circular(8),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                  child: Row(
+                    children: <Widget>[
+                      Expanded(
+                        flex: 3,
+                        child: Text(
+                          recentRows[i].targetDisplay,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.codeMono(t.textPrimary)
+                              .copyWith(fontSize: 12),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 82,
+                        child: Text(
+                          recentRows[i].inboundProto,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.codeMono(t.textSecondary)
+                              .copyWith(fontSize: 11),
+                        ),
+                      ),
+                      Expanded(
+                        flex: 2,
+                        child: Text(
+                          recentRows[i].outboundLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.bodySecondary(
+                            recentRows[i].endReason == 'normal'
+                                ? t.accent
+                                : t.statusWarn,
+                          ).copyWith(fontSize: 12),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 72,
+                        child: Text(
+                          formatKansoBytes(recentRows[i].bytesDown),
+                          textAlign: TextAlign.right,
+                          style: KansoTypography.codeMono(t.textSecondary)
+                              .copyWith(fontSize: 11.5),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 72,
+                        child: Text(
+                          formatKansoBytes(recentRows[i].bytesUp),
+                          textAlign: TextAlign.right,
+                          style: KansoTypography.codeMono(t.textSecondary)
+                              .copyWith(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (i < recentRows.length - 1)
                 Divider(height: 1, color: t.borderHairline),
             ],
         ],
