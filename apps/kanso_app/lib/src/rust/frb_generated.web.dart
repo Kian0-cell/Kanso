@@ -99,6 +99,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<XoFrbLiveEventDto> dco_decode_list_xo_frb_live_event_dto(dynamic raw);
+
+  @protected
   List<XoFrbProxyGroupDto> dco_decode_list_xo_frb_proxy_group_dto(dynamic raw);
 
   @protected
@@ -164,6 +167,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   XoFrbLatencySampleDto dco_decode_xo_frb_latency_sample_dto(dynamic raw);
 
   @protected
+  XoFrbLiveEventDto dco_decode_xo_frb_live_event_dto(dynamic raw);
+
+  @protected
   XoFrbModuleAuditDto dco_decode_xo_frb_module_audit_dto(dynamic raw);
 
   @protected
@@ -171,6 +177,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XoFrbProxyNodeDto dco_decode_xo_frb_proxy_node_dto(dynamic raw);
+
+  @protected
+  XoFrbProxyStartDto dco_decode_xo_frb_proxy_start_dto(dynamic raw);
+
+  @protected
+  XoFrbProxyTelemetryDto dco_decode_xo_frb_proxy_telemetry_dto(dynamic raw);
 
   @protected
   XoFrbSimulateReq dco_decode_xo_frb_simulate_req(dynamic raw);
@@ -271,6 +283,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<XoFrbLiveEventDto> sse_decode_list_xo_frb_live_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<XoFrbProxyGroupDto> sse_decode_list_xo_frb_proxy_group_dto(
     SseDeserializer deserializer,
   );
@@ -354,6 +371,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  XoFrbLiveEventDto sse_decode_xo_frb_live_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   XoFrbModuleAuditDto sse_decode_xo_frb_module_audit_dto(
     SseDeserializer deserializer,
   );
@@ -365,6 +387,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   XoFrbProxyNodeDto sse_decode_xo_frb_proxy_node_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XoFrbProxyStartDto sse_decode_xo_frb_proxy_start_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  XoFrbProxyTelemetryDto sse_decode_xo_frb_proxy_telemetry_dto(
     SseDeserializer deserializer,
   );
 
@@ -489,6 +521,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_xo_frb_live_event_dto(
+    List<XoFrbLiveEventDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_xo_frb_proxy_group_dto(
     List<XoFrbProxyGroupDto> self,
     SseSerializer serializer,
@@ -588,6 +626,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_xo_frb_live_event_dto(
+    XoFrbLiveEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_xo_frb_module_audit_dto(
     XoFrbModuleAuditDto self,
     SseSerializer serializer,
@@ -602,6 +646,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_xo_frb_proxy_node_dto(
     XoFrbProxyNodeDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xo_frb_proxy_start_dto(
+    XoFrbProxyStartDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_xo_frb_proxy_telemetry_dto(
+    XoFrbProxyTelemetryDto self,
     SseSerializer serializer,
   );
 

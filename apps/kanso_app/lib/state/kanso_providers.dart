@@ -10,6 +10,29 @@ import 'kanso_ip_info.dart';
 import 'kanso_models.dart';
 import 'kanso_service_probe.dart';
 
+/// Real-time counters read from the running embedded `XoEngine`.
+class KansoLiveTelemetrySnapshot {
+  const KansoLiveTelemetrySnapshot({
+    this.running = false,
+    this.httpPort = 0,
+    this.socksPort = 0,
+    this.activeNodeName,
+    this.bytesUp = 0,
+    this.bytesDown = 0,
+    this.totalConns = 0,
+    this.recentEvents = const <KansoTimelineRow>[],
+  });
+
+  final bool running;
+  final int httpPort;
+  final int socksPort;
+  final String? activeNodeName;
+  final int bytesUp;
+  final int bytesDown;
+  final int totalConns;
+  final List<KansoTimelineRow> recentEvents;
+}
+
 /// Backend adapter contract decoupling UI/providers from the generated FRB module
 /// (allowing clean widget tests without requiring the native DLL to be loaded).
 abstract class KansoCoreBridge {
@@ -22,6 +45,29 @@ abstract class KansoCoreBridge {
     int ruleCount,
     List<String> warnings,
   })> importSubscriptionText(String raw);
+  Future<KansoProxyNode> validateNodeJson(String nodeJson);
+  Future<({
+    int httpPort,
+    int socksPort,
+    String nodeName,
+    String protocol,
+    String encryption,
+    String security,
+    String transport,
+  })> startProxy({
+    required String nodeJson,
+    required String runMode,
+    required int httpPort,
+    required int socksPort,
+    required bool allowLan,
+  });
+  Future<void> stopProxy();
+  KansoLiveTelemetrySnapshot getProxyTelemetry();
+  Future<void> applySystemProxy({
+    required bool enable,
+    required String server,
+    String bypassList = 'localhost;127.*;10.*;172.16.*;192.168.*;<local>',
+  });
   Future<KansoSimResult> simulateRule({
     required String runtimeBinPath,
     required String host,
@@ -59,6 +105,44 @@ class KansoUnboundBridge implements KansoCoreBridge {
   }
 
   @override
+  Future<KansoProxyNode> validateNodeJson(String nodeJson) async {
+    throw StateError('核心服务尚未连接，无法校验节点配置');
+  }
+
+  @override
+  Future<({
+    int httpPort,
+    int socksPort,
+    String nodeName,
+    String protocol,
+    String encryption,
+    String security,
+    String transport,
+  })> startProxy({
+    required String nodeJson,
+    required String runMode,
+    required int httpPort,
+    required int socksPort,
+    required bool allowLan,
+  }) async {
+    throw StateError('核心服务尚未连接，无法启动代理内核');
+  }
+
+  @override
+  Future<void> stopProxy() async {}
+
+  @override
+  KansoLiveTelemetrySnapshot getProxyTelemetry() =>
+      const KansoLiveTelemetrySnapshot();
+
+  @override
+  Future<void> applySystemProxy({
+    required bool enable,
+    required String server,
+    String bypassList = 'localhost;127.*;10.*;172.16.*;192.168.*;<local>',
+  }) async {}
+
+  @override
   Future<KansoSimResult> simulateRule({
     required String runtimeBinPath,
     required String host,
@@ -78,40 +162,235 @@ final kansoBridgeProvider = Provider<KansoCoreBridge>(
 );
 
 class KansoAppNotifier extends Notifier<KansoAppState> {
+  Timer? _telemetryTimer;
+  int _lastTotalUp = 0;
+  int _lastTotalDown = 0;
+
   @override
-  KansoAppState build() => const KansoAppState();
+  KansoAppState build() {
+    ref.onDispose(() {
+      _telemetryTimer?.cancel();
+    });
+    return const KansoAppState();
+  }
+
+  KansoProxyNode? get activeNode {
+    if (state.nodes.isEmpty) return null;
+    if (state.activeNodeName != null) {
+      for (final n in state.nodes) {
+        if (n.displayName == state.activeNodeName) return n;
+      }
+    }
+    return state.nodes.first;
+  }
 
   void completeOnboarding() {
     state = state.copyWith(onboardingCompleted: true);
   }
 
-  void setRunMode(KansoRunMode mode) {
+  Future<void> setRunMode(KansoRunMode mode) async {
     state = state.copyWith(runMode: mode);
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      await _restartWithActiveNode();
+    }
   }
 
   void setRulePreset(KansoRulePreset preset) {
     state = state.copyWith(rulePreset: preset);
   }
 
-  void toggleConnection() {
-    if (state.nodes.isEmpty &&
-        state.connectionState == KansoConnectionVisualState.disconnected) {
+  String _modeWire(KansoRunMode mode) => switch (mode) {
+        KansoRunMode.rule => 'rule',
+        KansoRunMode.global => 'global',
+        KansoRunMode.direct => 'direct',
+      };
+
+  Future<void> toggleConnection() async {
+    if (state.connectionState == KansoConnectionVisualState.connected ||
+        state.connectionState == KansoConnectionVisualState.connecting) {
+      await stopProxyAndRestore();
+      return;
+    }
+
+    final node = activeNode;
+    if (node == null) {
       state = state.copyWith(
         connectionState: KansoConnectionVisualState.error,
-        lastBannerMessage: '尚未导入任何可用节点。请前往「节点」或「扩展」导入配置后重试。',
+        lastBannerMessage: '尚未导入任何可用节点。请先前往「节点」导入订阅或添加节点。',
       );
       return;
     }
-    final next = state.connectionState == KansoConnectionVisualState.connected
-        ? KansoConnectionVisualState.disconnected
-        : KansoConnectionVisualState.connected;
+    if (node.nodeJson.isEmpty) {
+      state = state.copyWith(
+        connectionState: KansoConnectionVisualState.error,
+        lastBannerMessage: '当前节点缺少完整配置数据，请重新导入订阅。',
+      );
+      return;
+    }
+
+    final bridge = ref.read(kansoBridgeProvider);
     state = state.copyWith(
-      connectionState: next,
-      connectedSince:
-          next == KansoConnectionVisualState.connected ? DateTime.now() : null,
-      clearConnectedSince: next != KansoConnectionVisualState.connected,
+      connectionState: KansoConnectionVisualState.connecting,
       clearBanner: true,
     );
+
+    final httpPort = state.settings.localMixedPort;
+    final socksPort = httpPort + 1;
+    try {
+      final started = await bridge.startProxy(
+        nodeJson: node.nodeJson,
+        runMode: _modeWire(state.runMode),
+        httpPort: httpPort,
+        socksPort: socksPort,
+        allowLan: state.settings.allowLan,
+      );
+
+      var sysProxyOn = state.systemProxyEnabled;
+      if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+        await bridge.applySystemProxy(
+          enable: true,
+          server: '127.0.0.1:${started.httpPort}',
+        );
+        sysProxyOn = true;
+      }
+
+      _lastTotalUp = 0;
+      _lastTotalDown = 0;
+      _startTelemetryPolling();
+      state = state.copyWith(
+        connectionState: KansoConnectionVisualState.connected,
+        activeNodeName: started.nodeName,
+        connectedSince: DateTime.now(),
+        systemProxyEnabled: sysProxyOn,
+        clearBanner: true,
+      );
+    } catch (e) {
+      final msg = e is StateError ? e.message : e.toString();
+      if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+        try {
+          await bridge.applySystemProxy(enable: false, server: '');
+        } catch (_) {}
+      }
+      state = state.copyWith(
+        connectionState: KansoConnectionVisualState.error,
+        systemProxyEnabled: false,
+        clearConnectedSince: true,
+        lastBannerMessage: '启动代理失败：$msg',
+      );
+    }
+  }
+
+  Future<void> _restartWithActiveNode() async {
+    final node = activeNode;
+    if (node == null || node.nodeJson.isEmpty) return;
+    final bridge = ref.read(kansoBridgeProvider);
+    final httpPort = state.settings.localMixedPort;
+    try {
+      await bridge.startProxy(
+        nodeJson: node.nodeJson,
+        runMode: _modeWire(state.runMode),
+        httpPort: httpPort,
+        socksPort: httpPort + 1,
+        allowLan: state.settings.allowLan,
+      );
+      state = state.copyWith(clearBanner: true);
+    } catch (e) {
+      final msg = e is StateError ? e.message : e.toString();
+      state = state.copyWith(
+        connectionState: KansoConnectionVisualState.error,
+        lastBannerMessage: '重启代理失败：$msg',
+      );
+    }
+  }
+
+  Future<void> stopProxyAndRestore() async {
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
+    final bridge = ref.read(kansoBridgeProvider);
+    await bridge.stopProxy();
+    if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+      try {
+        await bridge.applySystemProxy(enable: false, server: '');
+      } catch (_) {}
+    }
+    state = state.copyWith(
+      connectionState: KansoConnectionVisualState.disconnected,
+      systemProxyEnabled: false,
+      upBps: 0,
+      downBps: 0,
+      activeConns: 0,
+      clearConnectedSince: true,
+    );
+  }
+
+  void _startTelemetryPolling() {
+    _telemetryTimer?.cancel();
+    _telemetryTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      final bridge = ref.read(kansoBridgeProvider);
+      if (!bridge.isReady) return;
+      final t = bridge.getProxyTelemetry();
+      final deltaUp = (t.bytesUp - _lastTotalUp).clamp(0, 1 << 40);
+      final deltaDown = (t.bytesDown - _lastTotalDown).clamp(0, 1 << 40);
+      _lastTotalUp = t.bytesUp;
+      _lastTotalDown = t.bytesDown;
+
+      const maxSamples = 60;
+      final nextUp = <double>[...state.speedHistoryUp, deltaUp.toDouble()];
+      final nextDown = <double>[...state.speedHistoryDown, deltaDown.toDouble()];
+      state = state.copyWith(
+        upBps: deltaUp,
+        downBps: deltaDown,
+        peakUpBps: deltaUp > state.peakUpBps ? deltaUp : state.peakUpBps,
+        peakDownBps:
+            deltaDown > state.peakDownBps ? deltaDown : state.peakDownBps,
+        totalUpBytes: t.bytesUp,
+        totalDownBytes: t.bytesDown,
+        todayTotalBytes: t.bytesUp + t.bytesDown,
+        activeConns: t.totalConns,
+        timelineEvents: t.recentEvents,
+        speedHistoryUp: nextUp.length > maxSamples
+            ? nextUp.sublist(nextUp.length - maxSamples)
+            : nextUp,
+        speedHistoryDown: nextDown.length > maxSamples
+            ? nextDown.sublist(nextDown.length - maxSamples)
+            : nextDown,
+      );
+    });
+  }
+
+  Future<void> selectActiveNode(KansoProxyNode node) async {
+    state = state.copyWith(activeNodeName: node.displayName, clearBanner: true);
+    if (state.connectionState == KansoConnectionVisualState.connected) {
+      await _restartWithActiveNode();
+    }
+  }
+
+  Future<String?> updateNodeJson(String oldHash, String editedNodeJson) async {
+    final bridge = ref.read(kansoBridgeProvider);
+    try {
+      final updated = await bridge.validateNodeJson(editedNodeJson);
+      final wasActive = state.nodes.any(
+        (n) =>
+            n.endpointHashHex == oldHash &&
+            n.displayName == state.activeNodeName,
+      );
+      final nextNodes = state.nodes
+          .map((n) => n.endpointHashHex == oldHash ? updated : n)
+          .toList(growable: false);
+      state = state.copyWith(
+        nodes: nextNodes,
+        activeNodeName:
+            wasActive ? updated.displayName : state.activeNodeName,
+        clearBanner: true,
+      );
+      if (wasActive &&
+          state.connectionState == KansoConnectionVisualState.connected) {
+        await _restartWithActiveNode();
+      }
+      return null;
+    } catch (e) {
+      return e is StateError ? e.message : e.toString();
+    }
   }
 
   void dismissBanner() {
@@ -375,8 +654,20 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(serviceProbes: results);
   }
 
-  void toggleSystemProxy(bool enabled) {
+  Future<String?> toggleSystemProxy(bool enabled) async {
+    final bridge = ref.read(kansoBridgeProvider);
+    if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+      try {
+        await bridge.applySystemProxy(
+          enable: enabled,
+          server: '127.0.0.1:${state.settings.localMixedPort}',
+        );
+      } catch (e) {
+        return e is StateError ? e.message : e.toString();
+      }
+    }
     state = state.copyWith(systemProxyEnabled: enabled);
+    return null;
   }
 
   void toggleLanProxy(bool enabled) {

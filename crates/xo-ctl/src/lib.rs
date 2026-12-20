@@ -18,6 +18,7 @@ pub mod batch_ingester;
 pub mod controller;
 #[cfg(feature = "frb")]
 pub mod frb_api;
+pub mod live_proxy;
 pub mod paths;
 pub mod platform;
 pub mod reload_coord;

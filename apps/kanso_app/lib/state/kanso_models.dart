@@ -81,10 +81,14 @@ class KansoProxyNode {
     required this.endpointHashHex,
     required this.displayName,
     required this.protocol,
+    this.encryption = '',
+    this.flow,
+    this.sni,
     required this.security,
     required this.transport,
     required this.server,
     required this.port,
+    this.nodeJson = '',
     this.rttMs,
     this.isError = false,
     this.sparkline = const <double>[],
@@ -93,10 +97,14 @@ class KansoProxyNode {
   final String endpointHashHex;
   final String displayName;
   final String protocol;
+  final String encryption;
+  final String? flow;
+  final String? sni;
   final String security;
   final String transport;
   final String server;
   final int port;
+  final String nodeJson;
   final int? rttMs;
   final bool isError;
   final List<double> sparkline;

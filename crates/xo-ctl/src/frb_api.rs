@@ -142,17 +142,63 @@ pub struct XoFrbLatencySampleDto {
     pub is_error: bool,
 }
 
-/// Imported proxy node summary (no raw secret fields exposed in list views).
+/// Imported proxy node summary carrying lossless `node_json` for local editing
+/// and live `XoEngine` startup (never written to logs or telemetry).
 #[cfg(feature = "frb")]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct XoFrbProxyNodeDto {
     pub endpoint_hash_hex: String,
     pub display_name: String,
     pub protocol: String,
+    pub encryption: String,
+    pub flow: Option<String>,
+    pub sni: Option<String>,
     pub security: String,
     pub transport: String,
     pub server: String,
     pub port: u16,
+    pub node_json: String,
+}
+
+/// Live embedded proxy launch result.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbProxyStartDto {
+    pub http_port: u16,
+    pub socks_port: u16,
+    pub node_name: String,
+    pub protocol: String,
+    pub encryption: String,
+    pub security: String,
+    pub transport: String,
+}
+
+/// Single recent live connection event from `XoEngine` X-Ray ring.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbLiveEventDto {
+    pub event_id: u64,
+    pub inbound_proto: String,
+    pub target_display: String,
+    pub outbound_label: String,
+    pub action: String,
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    pub t_handshake_us: u64,
+}
+
+/// Real live telemetry counters read from the running `XoEngine`.
+#[cfg(feature = "frb")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct XoFrbProxyTelemetryDto {
+    pub running: bool,
+    pub http_port: u16,
+    pub socks_port: u16,
+    pub active_node_name: Option<String>,
+    pub bytes_up: u64,
+    pub bytes_down: u64,
+    pub total_conns: u64,
+    pub recent_events: Vec<XoFrbLiveEventDto>,
 }
 
 /// Imported proxy group summary.
@@ -505,15 +551,7 @@ pub fn frb_import_subscription_text(raw: String) -> Result<XoFrbImportSummaryDto
     let nodes = profile
         .proxies
         .iter()
-        .map(|n| XoFrbProxyNodeDto {
-            endpoint_hash_hex: n.key.endpoint_hash_hex(),
-            display_name: n.name.clone(),
-            protocol: n.spec.protocol.tag().to_owned(),
-            security: n.spec.security.tag().to_owned(),
-            transport: n.spec.transport.tag().to_owned(),
-            server: n.server.clone(),
-            port: n.port,
-        })
+        .map(node_ir_to_dto)
         .collect();
     let groups = profile
         .proxy_groups
@@ -855,6 +893,129 @@ pub fn frb_set_system_proxy(
         restore_hkcu_system_proxy(&paths)?;
     }
     Ok(())
+}
+
+/// Apply or restore user-space Windows `HKCU` system proxy directly using a
+/// caller-provided `private_backup_dir` (no opaque session required).
+#[cfg(feature = "frb")]
+pub fn frb_apply_system_proxy(
+    private_backup_dir: String,
+    enable: bool,
+    server: String,
+    bypass_list: String,
+) -> Result<(), XoFrbErrorDto> {
+    let shared_placeholder = std::path::Path::new(&private_backup_dir)
+        .join("_shared_unused");
+    let _ = std::fs::create_dir_all(&private_backup_dir);
+    let _ = std::fs::create_dir_all(&shared_placeholder);
+    let paths = XoDataPaths::new(&private_backup_dir, &shared_placeholder)?;
+    if enable {
+        enable_hkcu_system_proxy(&paths, &server, &bypass_list)?;
+    } else {
+        restore_hkcu_system_proxy(&paths)?;
+    }
+    Ok(())
+}
+
+/// Validate an edited `XoProxyNodeIR` JSON string via `xo_proto::outbound::build_outbound`.
+#[cfg(feature = "frb")]
+pub fn frb_validate_node_json(node_json: String) -> Result<XoFrbProxyNodeDto, XoFrbErrorDto> {
+    let node = crate::live_proxy::validate_node_json(&node_json)?;
+    Ok(node_ir_to_dto(&node))
+}
+
+/// Start (or restart) the real embedded `XoEngine` proxy listener using the
+/// node's exact protocol, encryption, security/REALITY, and transport settings.
+#[cfg(feature = "frb")]
+pub fn frb_start_proxy(
+    node_json: String,
+    run_mode: String,
+    http_port: u16,
+    socks_port: u16,
+    allow_lan: bool,
+) -> Result<XoFrbProxyStartDto, XoFrbErrorDto> {
+    let res = crate::live_proxy::start_live_proxy(
+        &node_json,
+        &run_mode,
+        http_port,
+        socks_port,
+        allow_lan,
+    )?;
+    Ok(XoFrbProxyStartDto {
+        http_port: res.http_port,
+        socks_port: res.socks_port,
+        node_name: res.node_name,
+        protocol: res.protocol,
+        encryption: res.encryption,
+        security: res.security,
+        transport: res.transport,
+    })
+}
+
+/// Stop the embedded `XoEngine` proxy listener cleanly.
+#[cfg(feature = "frb")]
+pub fn frb_stop_proxy() {
+    crate::live_proxy::stop_live_proxy();
+}
+
+/// Query real live counters and recent connection events from `XoEngine`.
+#[cfg(feature = "frb")]
+#[frb(sync)]
+#[must_use]
+pub fn frb_get_proxy_telemetry() -> XoFrbProxyTelemetryDto {
+    let t = crate::live_proxy::get_live_telemetry();
+    XoFrbProxyTelemetryDto {
+        running: t.running,
+        http_port: t.http_port,
+        socks_port: t.socks_port,
+        active_node_name: t.active_node_name,
+        bytes_up: t.bytes_up,
+        bytes_down: t.bytes_down,
+        total_conns: t.total_conns,
+        recent_events: t
+            .recent_events
+            .into_iter()
+            .map(|ev| XoFrbLiveEventDto {
+                event_id: ev.event_id,
+                inbound_proto: ev.inbound_proto,
+                target_display: ev.target_display,
+                outbound_label: ev.outbound_label,
+                action: ev.action,
+                bytes_up: ev.bytes_up,
+                bytes_down: ev.bytes_down,
+                t_handshake_us: ev.t_handshake_us,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(feature = "frb")]
+fn node_ir_to_dto(n: &xo_core::XoProxyNodeIR) -> XoFrbProxyNodeDto {
+    use xo_core::{XoProtocolSpec, XoSecuritySpec};
+    let encryption = crate::live_proxy::summarize_node_encryption(n);
+    let flow = match &n.spec.protocol {
+        XoProtocolSpec::Vless { flow, .. } => flow.clone(),
+        _ => None,
+    };
+    let sni = match &n.spec.security {
+        XoSecuritySpec::Tls { sni, .. } => sni.clone(),
+        XoSecuritySpec::Reality { sni, .. } => Some(sni.clone()),
+        _ => None,
+    };
+    let node_json = serde_json::to_string(n).unwrap_or_default();
+    XoFrbProxyNodeDto {
+        endpoint_hash_hex: n.key.endpoint_hash_hex(),
+        display_name: n.name.clone(),
+        protocol: n.spec.protocol.tag().to_owned(),
+        encryption,
+        flow,
+        sni,
+        security: n.spec.security.tag().to_owned(),
+        transport: n.spec.transport.tag().to_owned(),
+        server: n.server.clone(),
+        port: n.port,
+        node_json,
+    }
 }
 
 #[cfg(feature = "frb")]

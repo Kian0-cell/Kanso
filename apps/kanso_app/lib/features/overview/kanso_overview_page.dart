@@ -124,14 +124,18 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       subtitle: '端口 ${state.settings.localMixedPort}',
       value: state.systemProxyEnabled,
       activeHighlight: true,
-      onChanged: (v) {
-        notifier.toggleSystemProxy(v);
+      onChanged: (v) async {
+        final err = await notifier.toggleSystemProxy(v);
+        if (!context.mounted) return;
         KansoToast.show(
           context,
-          message: v
-              ? '已切换系统代理状态（端口 ${state.settings.localMixedPort}）'
-              : '已关闭系统代理开关',
-          tone: v ? KansoStatusKind.good : KansoStatusKind.neutral,
+          message: err ??
+              (v
+                  ? '已开启系统代理（127.0.0.1:${state.settings.localMixedPort}）'
+                  : '已恢复并关闭系统代理'),
+          tone: err != null
+              ? KansoStatusKind.error
+              : (v ? KansoStatusKind.good : KansoStatusKind.neutral),
         );
       },
     );
@@ -664,8 +668,19 @@ class _OutboundStripCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
-    final desc = state.activeNodeName != null
-        ? '${state.runMode.label} · ${state.activeNodeName}'
+    KansoProxyNode? active;
+    for (final n in state.nodes) {
+      if (n.displayName == state.activeNodeName) {
+        active = n;
+        break;
+      }
+    }
+    active ??= state.nodes.isEmpty ? null : state.nodes.first;
+    final detail = active != null
+        ? '${active.protocol} · ${active.encryption.isNotEmpty ? active.encryption : active.security} · ${active.transport}'
+        : '';
+    final desc = active != null
+        ? '${active.displayName}${detail.isNotEmpty ? ' ($detail)' : ''}'
         : '未选择配置，全部直连';
     return KansoSolidCard(
       padding: const EdgeInsets.symmetric(

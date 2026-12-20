@@ -8,45 +8,55 @@ import '../src/rust/frb_generated.dart';
 import 'kanso_models.dart';
 import 'kanso_providers.dart';
 
-/// Production `KansoCoreBridge` backed by the real Rust `xo-ctl` FRB runtime.
-///
-/// Never fabricates nodes, latency, traffic, or simulation results.
+/// Production `KansoCoreBridge` backed by the real Rust `xo-ctl` FRB runtime,
+/// including embedded `XoEngine` live proxy startup, telemetry, node validation,
+/// and Windows `HKCU` system proxy management.
 class KansoFrbCoreBridge implements KansoCoreBridge {
-  KansoFrbCoreBridge._(this._session);
+  KansoFrbCoreBridge._(this._session, this._backupDir);
 
   final ArcXoFrbSessionState? _session;
+  final String? _backupDir;
 
   @override
   bool get isReady => true;
 
-  /// Attempt to load `xo_ctl` via Native Assets and initialize strictly disjoint
-  /// `private_db_dir` / `shared_exchange_dir`. Returns `null` if unavailable.
+  /// Attempt to load `xo_ctl` via Native Assets and prepare disjoint storage dirs.
   static Future<KansoFrbCoreBridge?> tryInit() async {
     try {
       await RustLib.init();
       final session = frbCreateSession();
+      String? backupDir;
       if (!kIsWeb) {
         final base = await getApplicationSupportDirectory();
-        final privateDir = Directory('${base.path}${Platform.pathSeparator}private_db');
-        final sharedDir = Directory('${base.path}${Platform.pathSeparator}shared_exchange');
+        final privateDir = Directory(
+          '${base.path}${Platform.pathSeparator}private_db',
+        );
+        final sharedDir = Directory(
+          '${base.path}${Platform.pathSeparator}shared_exchange',
+        );
         await privateDir.create(recursive: true);
         await sharedDir.create(recursive: true);
-        // Note: `frbInitPaths` accepts `XoFrbSessionState`; session handle is kept alive.
-        try {
-          await frbGetCapabilitiesAsyncSafe();
-        } catch (_) {
-          // Non-fatal; individual calls still report explicit errors.
-        }
+        backupDir = privateDir.path;
       }
-      return KansoFrbCoreBridge._(session);
+      return KansoFrbCoreBridge._(session, backupDir);
     } catch (_) {
       return null;
     }
   }
 
-  static Future<XoFrbCapabilitiesDto> frbGetCapabilitiesAsyncSafe() async {
-    return frbGetCapabilities();
-  }
+  static KansoProxyNode _mapNode(XoFrbProxyNodeDto n) => KansoProxyNode(
+        endpointHashHex: n.endpointHashHex,
+        displayName: n.displayName,
+        protocol: n.protocol,
+        encryption: n.encryption,
+        flow: n.flow,
+        sni: n.sni,
+        security: n.security,
+        transport: n.transport,
+        server: n.server,
+        port: n.port,
+        nodeJson: n.nodeJson,
+      );
 
   @override
   Future<List<KansoCapability>> fetchCapabilities() async {
@@ -73,34 +83,121 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
   })> importSubscriptionText(String raw) async {
     try {
       final res = await frbImportSubscriptionText(raw: raw);
-      final nodes = res.nodes
-          .map(
-            (n) => KansoProxyNode(
-              endpointHashHex: n.endpointHashHex,
-              displayName: n.displayName,
-              protocol: n.protocol,
-              security: n.security,
-              transport: n.transport,
-              server: n.server,
-              port: n.port,
-            ),
-          )
-          .toList(growable: false);
-      final groups = res.groups
-          .map(
-            (g) => KansoProxyGroup(
-              name: g.name,
-              kind: g.kind,
-              memberCount: g.memberCount.toInt(),
-            ),
-          )
-          .toList(growable: false);
       return (
         detectedFormat: res.detectedFormat,
-        nodes: nodes,
-        groups: groups,
+        nodes: res.nodes.map(_mapNode).toList(growable: false),
+        groups: res.groups
+            .map(
+              (g) => KansoProxyGroup(
+                name: g.name,
+                kind: g.kind,
+                memberCount: g.memberCount.toInt(),
+              ),
+            )
+            .toList(growable: false),
         ruleCount: res.ruleCount.toInt(),
         warnings: res.warnings,
+      );
+    } on XoFrbErrorDto catch (e) {
+      throw StateError('${e.code}: ${e.message}');
+    }
+  }
+
+  @override
+  Future<KansoProxyNode> validateNodeJson(String nodeJson) async {
+    try {
+      final dto = await frbValidateNodeJson(nodeJson: nodeJson);
+      return _mapNode(dto);
+    } on XoFrbErrorDto catch (e) {
+      throw StateError('${e.code}: ${e.message}');
+    }
+  }
+
+  @override
+  Future<({
+    int httpPort,
+    int socksPort,
+    String nodeName,
+    String protocol,
+    String encryption,
+    String security,
+    String transport,
+  })> startProxy({
+    required String nodeJson,
+    required String runMode,
+    required int httpPort,
+    required int socksPort,
+    required bool allowLan,
+  }) async {
+    try {
+      final res = await frbStartProxy(
+        nodeJson: nodeJson,
+        runMode: runMode,
+        httpPort: httpPort,
+        socksPort: socksPort,
+        allowLan: allowLan,
+      );
+      return (
+        httpPort: res.httpPort,
+        socksPort: res.socksPort,
+        nodeName: res.nodeName,
+        protocol: res.protocol,
+        encryption: res.encryption,
+        security: res.security,
+        transport: res.transport,
+      );
+    } on XoFrbErrorDto catch (e) {
+      throw StateError('${e.code}: ${e.message}');
+    }
+  }
+
+  @override
+  Future<void> stopProxy() => frbStopProxy();
+
+  @override
+  KansoLiveTelemetrySnapshot getProxyTelemetry() {
+    final t = frbGetProxyTelemetry();
+    return KansoLiveTelemetrySnapshot(
+      running: t.running,
+      httpPort: t.httpPort,
+      socksPort: t.socksPort,
+      activeNodeName: t.activeNodeName,
+      bytesUp: t.bytesUp.toInt(),
+      bytesDown: t.bytesDown.toInt(),
+      totalConns: t.totalConns.toInt(),
+      recentEvents: t.recentEvents
+          .map(
+            (ev) => KansoTimelineRow(
+              eventId: ev.eventId.toInt(),
+              compileGen: 1,
+              tsUnixMs: DateTime.now().millisecondsSinceEpoch,
+              inboundProto: ev.inboundProto,
+              targetDisplay: ev.targetDisplay,
+              outboundLabel: ev.outboundLabel,
+              action: ev.action,
+              bytesUp: ev.bytesUp.toInt(),
+              bytesDown: ev.bytesDown.toInt(),
+              endReason: 'normal',
+            ),
+          )
+          .toList(growable: false),
+    );
+  }
+
+  @override
+  Future<void> applySystemProxy({
+    required bool enable,
+    required String server,
+    String bypassList = 'localhost;127.*;10.*;172.16.*;192.168.*;<local>',
+  }) async {
+    final dir = _backupDir;
+    if (dir == null || kIsWeb) return;
+    try {
+      await frbApplySystemProxy(
+        privateBackupDir: dir,
+        enable: enable,
+        server: server,
+        bypassList: bypassList,
       );
     } on XoFrbErrorDto catch (e) {
       throw StateError('${e.code}: ${e.message}');
@@ -146,6 +243,5 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
     }
   }
 
-  /// Exposed purely to keep the Rust session alive for the app lifetime.
   ArcXoFrbSessionState? get sessionHandle => _session;
 }

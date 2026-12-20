@@ -1,3 +1,4 @@
+﻿import 'dart:convert';
 import 'dart:io' show File;
 
 import 'package:file_picker/file_picker.dart';
@@ -130,77 +131,31 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   void _openNodeEditor(KansoProxyNode node) {
     KansoInsetSheet.show<void>(
       context,
-      title: '节点详情 · ${node.displayName}',
-      child: DefaultTabController(
-        length: 3,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: <Widget>[
-            const TabBar(
-              tabs: <Tab>[
-                Tab(text: '基础'),
-                Tab(text: '协议'),
-                Tab(text: '安全与传输'),
-              ],
-            ),
-            const SizedBox(height: KansoSpacing.s12),
-            SizedBox(
-              height: 240,
-              child: TabBarView(
-                children: <Widget>[
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _kv(context, '显示名', node.displayName),
-                      _kv(context, '地址', '${node.server}:${node.port}'),
-                      _kv(context, '端点哈希', node.endpointHashHex),
-                      const SizedBox(height: KansoSpacing.s12),
-                      const KansoHealthChart(points: <KansoHealthPoint>[]),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _kv(context, '协议类型', node.protocol),
-                      _kv(context, '敏感凭据', '列表视图已脱敏'),
-                    ],
-                  ),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _kv(context, '安全层', node.security),
-                      _kv(context, '传输层', node.transport),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _kv(BuildContext context, String k, String v) {
-    final t = context.kanso;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 4),
-      child: Row(
-        children: <Widget>[
-          SizedBox(
-            width: 84,
-            child: Text(k, style: KansoTypography.bodySecondary(t.textSecondary)),
-          ),
-          Expanded(
-            child: Text(
-              v,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: KansoTypography.codeMono(t.textPrimary),
-            ),
-          ),
-        ],
+      title: '编辑节点 · ${node.displayName}',
+      child: _EditableNodeSheet(
+        node: node,
+        isActive: ref.read(kansoAppProvider).activeNodeName == node.displayName,
+        onSetActive: () async {
+          await ref.read(kansoAppProvider.notifier).selectActiveNode(node);
+          if (!mounted) return;
+          Navigator.of(context).pop();
+          KansoToast.show(
+            context,
+            message: '已设为当前出口：${node.displayName}',
+            tone: KansoStatusKind.good,
+          );
+        },
+        onSaved: (err) {
+          if (!mounted) return;
+          if (err == null) {
+            Navigator.of(context).pop();
+            KansoToast.show(
+              context,
+              message: '节点已校验并保存',
+              tone: KansoStatusKind.good,
+            );
+          }
+        },
       ),
     );
   }
@@ -351,8 +306,14 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                                 const SizedBox(height: 4),
                                 Wrap(
                                   spacing: 6,
+                                  runSpacing: 4,
                                   children: <Widget>[
                                     KansoRuleChip(label: node.protocol),
+                                    if (node.encryption.isNotEmpty)
+                                      KansoRuleChip(
+                                        label: node.encryption,
+                                        tone: KansoStatusKind.neutral,
+                                      ),
                                     KansoRuleChip(label: node.security),
                                     KansoRuleChip(label: node.transport),
                                   ],
@@ -378,6 +339,350 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                 ),
         ),
       ],
+    );
+  }
+}
+
+class _EditableNodeSheet extends ConsumerStatefulWidget {
+  const _EditableNodeSheet({
+    required this.node,
+    required this.isActive,
+    required this.onSetActive,
+    required this.onSaved,
+  });
+
+  final KansoProxyNode node;
+  final bool isActive;
+  final Future<void> Function() onSetActive;
+  final void Function(String? err) onSaved;
+
+  @override
+  ConsumerState<_EditableNodeSheet> createState() => _EditableNodeSheetState();
+}
+
+class _EditableNodeSheetState extends ConsumerState<_EditableNodeSheet> {
+  late Map<String, dynamic> _doc;
+  late final TextEditingController _nameCtrl;
+  late final TextEditingController _serverCtrl;
+  late final TextEditingController _portCtrl;
+  late final TextEditingController _encCtrl;
+  late final TextEditingController _credCtrl;
+  late final TextEditingController _flowCtrl;
+  late final TextEditingController _sniCtrl;
+  late final TextEditingController _fpCtrl;
+  late final TextEditingController _pbkCtrl;
+  late final TextEditingController _sidCtrl;
+  late final TextEditingController _pathCtrl;
+  late final TextEditingController _hostCtrl;
+  late final TextEditingController _rawJsonCtrl;
+  bool _skipVerify = false;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      final decoded = jsonDecode(widget.node.nodeJson);
+      _doc = decoded is Map<String, dynamic>
+          ? decoded
+          : <String, dynamic>{};
+    } catch (_) {
+      _doc = <String, dynamic>{};
+    }
+
+    final spec = (_doc['spec'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final proto = (spec['protocol'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final sec = (spec['security'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final tr = (spec['transport'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+
+    _nameCtrl = TextEditingController(text: (_doc['name'] as String?) ?? widget.node.displayName);
+    _serverCtrl = TextEditingController(text: (_doc['server'] as String?) ?? widget.node.server);
+    _portCtrl = TextEditingController(text: '${_doc['port'] ?? widget.node.port}');
+
+    _encCtrl = TextEditingController(
+      text: (proto['encryption'] as String?) ??
+          (proto['cipher'] as String?) ??
+          (proto['security_cipher'] as String?) ??
+          widget.node.encryption,
+    );
+    _credCtrl = TextEditingController(
+      text: (proto['uuid'] as String?) ??
+          (proto['password'] as String?) ??
+          (proto['auth'] as String?) ??
+          '',
+    );
+    _flowCtrl = TextEditingController(text: (proto['flow'] as String?) ?? '');
+    _sniCtrl = TextEditingController(text: (sec['sni'] as String?) ?? '');
+    _fpCtrl = TextEditingController(text: (sec['fingerprint'] as String?) ?? '');
+    _pbkCtrl = TextEditingController(text: (sec['public_key'] as String?) ?? '');
+    _sidCtrl = TextEditingController(text: (sec['short_id'] as String?) ?? '');
+    _skipVerify = sec['skip_cert_verify'] == true;
+    _pathCtrl = TextEditingController(text: (tr['path'] as String?) ?? '');
+    _hostCtrl = TextEditingController(text: (tr['host'] as String?) ?? '');
+    _rawJsonCtrl = TextEditingController(
+      text: _doc.isEmpty
+          ? widget.node.nodeJson
+          : const JsonEncoder.withIndent('  ').convert(_doc),
+    );
+  }
+
+  @override
+  void dispose() {
+    _nameCtrl.dispose();
+    _serverCtrl.dispose();
+    _portCtrl.dispose();
+    _encCtrl.dispose();
+    _credCtrl.dispose();
+    _flowCtrl.dispose();
+    _sniCtrl.dispose();
+    _fpCtrl.dispose();
+    _pbkCtrl.dispose();
+    _sidCtrl.dispose();
+    _pathCtrl.dispose();
+    _hostCtrl.dispose();
+    _rawJsonCtrl.dispose();
+    super.dispose();
+  }
+
+  String _composeEditedJson() {
+    if (_doc.isEmpty) return _rawJsonCtrl.text.trim();
+    final next = jsonDecode(jsonEncode(_doc)) as Map<String, dynamic>;
+    next['name'] = _nameCtrl.text.trim();
+    next['server'] = _serverCtrl.text.trim();
+    next['port'] = int.tryParse(_portCtrl.text.trim()) ?? widget.node.port;
+
+    final spec = (next['spec'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final proto = (spec['protocol'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final pType = proto['type'] as String?;
+    if (pType == 'vless') {
+      proto['encryption'] = _encCtrl.text.trim().isEmpty ? 'none' : _encCtrl.text.trim();
+      if (_credCtrl.text.trim().isNotEmpty) proto['uuid'] = _credCtrl.text.trim();
+      proto['flow'] = _flowCtrl.text.trim().isEmpty ? null : _flowCtrl.text.trim();
+    } else if (pType == 'shadowsocks') {
+      if (_encCtrl.text.trim().isNotEmpty) proto['cipher'] = _encCtrl.text.trim();
+      if (_credCtrl.text.trim().isNotEmpty) proto['password'] = _credCtrl.text.trim();
+    } else if (pType == 'vmess') {
+      if (_encCtrl.text.trim().isNotEmpty) {
+        proto['security_cipher'] = _encCtrl.text.trim();
+      }
+      if (_credCtrl.text.trim().isNotEmpty) proto['uuid'] = _credCtrl.text.trim();
+    } else if (pType == 'trojan' || pType == 'any-tls') {
+      if (_credCtrl.text.trim().isNotEmpty) proto['password'] = _credCtrl.text.trim();
+    } else if (pType == 'hysteria2') {
+      if (_credCtrl.text.trim().isNotEmpty) proto['auth'] = _credCtrl.text.trim();
+    }
+
+    final sec = (spec['security'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final sType = sec['type'] as String?;
+    if (sType == 'tls') {
+      sec['sni'] = _sniCtrl.text.trim().isEmpty ? null : _sniCtrl.text.trim();
+      sec['fingerprint'] = _fpCtrl.text.trim().isEmpty ? null : _fpCtrl.text.trim();
+      sec['skip_cert_verify'] = _skipVerify;
+    } else if (sType == 'reality') {
+      sec['sni'] = _sniCtrl.text.trim();
+      sec['fingerprint'] = _fpCtrl.text.trim().isEmpty ? null : _fpCtrl.text.trim();
+      sec['public_key'] = _pbkCtrl.text.trim();
+      sec['short_id'] = _sidCtrl.text.trim();
+    }
+
+    final tr = (spec['transport'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+    final tType = tr['type'] as String?;
+    if (tType == 'web-socket' || tType == 'http-upgrade' || tType == 'x-http') {
+      if (_pathCtrl.text.trim().isNotEmpty) tr['path'] = _pathCtrl.text.trim();
+      if (tType != 'web-socket') {
+        tr['host'] = _hostCtrl.text.trim().isEmpty ? null : _hostCtrl.text.trim();
+      }
+    }
+
+    spec['protocol'] = proto;
+    spec['security'] = sec;
+    spec['transport'] = tr;
+    next['spec'] = spec;
+    return jsonEncode(next);
+  }
+
+  Future<void> _save({required bool useRawJson}) async {
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final payload = useRawJson ? _rawJsonCtrl.text.trim() : _composeEditedJson();
+    final err = await ref
+        .read(kansoAppProvider.notifier)
+        .updateNodeJson(widget.node.endpointHashHex, payload);
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _saving = false;
+        _error = err;
+      });
+      widget.onSaved(err);
+      return;
+    }
+    widget.onSaved(null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return DefaultTabController(
+      length: 4,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          const TabBar(
+            tabs: <Tab>[
+              Tab(text: '基础'),
+              Tab(text: '协议与加密'),
+              Tab(text: '安全与传输'),
+              Tab(text: 'JSON'),
+            ],
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          SizedBox(
+            height: 290,
+            child: TabBarView(
+              children: <Widget>[
+                SingleChildScrollView(
+                  child: Column(
+                    children: <Widget>[
+                      _field(_nameCtrl, '节点名称'),
+                      _field(_serverCtrl, '服务器地址'),
+                      _field(_portCtrl, '端口', numeric: true),
+                      const SizedBox(height: 6),
+                      Row(
+                        children: <Widget>[
+                          KansoRuleChip(label: '协议 ${widget.node.protocol}'),
+                          const SizedBox(width: 6),
+                          KansoRuleChip(label: '安全 ${widget.node.security}'),
+                          const SizedBox(width: 6),
+                          KansoRuleChip(label: '传输 ${widget.node.transport}'),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                SingleChildScrollView(
+                  child: Column(
+                    children: <Widget>[
+                      _field(_encCtrl, '加密方式 (encryption / cipher)'),
+                      _field(_credCtrl, 'UUID / 密码'),
+                      _field(_flowCtrl, '流控 (flow，如 xtls-rprx-vision)'),
+                      const SizedBox(height: 6),
+                      Text(
+                        '提示：默认严格使用节点本身声明的加密与安全参数，不会擅自降级为明文。',
+                        style: KansoTypography.bodySecondary(t.textTertiary)
+                            .copyWith(fontSize: 12),
+                      ),
+                    ],
+                  ),
+                ),
+                SingleChildScrollView(
+                  child: Column(
+                    children: <Widget>[
+                      _field(_sniCtrl, 'SNI / ServerName'),
+                      _field(_fpCtrl, '指纹 (chrome / safari / firefox)'),
+                      if (widget.node.security == 'reality') ...<Widget>[
+                        _field(_pbkCtrl, 'REALITY 公钥 (public_key)'),
+                        _field(_sidCtrl, 'REALITY Short ID'),
+                      ],
+                      if (widget.node.security == 'tls')
+                        SwitchListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: const Text('跳过证书验证'),
+                          value: _skipVerify,
+                          onChanged: (v) => setState(() => _skipVerify = v),
+                        ),
+                      _field(_pathCtrl, '传输路径 (path，如 /ws)'),
+                      _field(_hostCtrl, 'Host 头（可选）'),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: _rawJsonCtrl,
+                        expands: true,
+                        maxLines: null,
+                        textAlignVertical: TextAlignVertical.top,
+                        style: KansoTypography.codeMono(t.textPrimary)
+                            .copyWith(fontSize: 12),
+                        decoration: const InputDecoration(
+                          border: OutlineInputBorder(),
+                          hintText: 'XoProxyNodeIR JSON',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    OutlinedButton(
+                      onPressed: _saving ? null : () => _save(useRawJson: true),
+                      child: const Text('校验并保存原始 JSON'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          if (_error != null) ...<Widget>[
+            const SizedBox(height: KansoSpacing.s8),
+            KansoInlineBanner(
+              message: _error!,
+              tone: KansoStatusKind.error,
+              onDismiss: () => setState(() => _error = null),
+            ),
+          ],
+          const SizedBox(height: KansoSpacing.s12),
+          Row(
+            children: <Widget>[
+              if (!widget.isActive)
+                OutlinedButton(
+                  onPressed: _saving ? null : widget.onSetActive,
+                  child: const Text('设为当前出口'),
+                )
+              else
+                const KansoRuleChip(
+                  label: '当前出口',
+                  tone: KansoStatusKind.good,
+                ),
+              const Spacer(),
+              FilledButton(
+                onPressed: _saving ? null : () => _save(useRawJson: false),
+                child: _saving
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('校验并保存'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _field(
+    TextEditingController ctrl,
+    String label, {
+    bool numeric = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: ctrl,
+        keyboardType: numeric ? TextInputType.number : TextInputType.text,
+        decoration: InputDecoration(
+          labelText: label,
+          isDense: true,
+          border: const OutlineInputBorder(),
+        ),
+      ),
     );
   }
 }
@@ -512,3 +817,4 @@ class _ImportSubscriptionSheetState
     );
   }
 }
+

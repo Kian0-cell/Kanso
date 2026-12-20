@@ -40,7 +40,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 2064603402;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1436514469;
 
 // Section: executor
 
@@ -267,6 +267,47 @@ fn wire__crate__frb_api__XoFrbSessionState_status_dto_impl(
                     let output_ok = Ok::<_, ()>(crate::frb_api::XoFrbSessionState::status_dto(
                         &*api_that_guard,
                     ))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__frb_apply_system_proxy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "frb_apply_system_proxy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_private_backup_dir = <String>::sse_decode(&mut deserializer);
+            let api_enable = <bool>::sse_decode(&mut deserializer);
+            let api_server = <String>::sse_decode(&mut deserializer);
+            let api_bypass_list = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::frb_api::XoFrbErrorDto>((move || {
+                    let output_ok = crate::frb_api::frb_apply_system_proxy(
+                        api_private_backup_dir,
+                        api_enable,
+                        api_server,
+                        api_bypass_list,
+                    )?;
                     std::result::Result::Ok(output_ok)
                 })())
             }
@@ -513,6 +554,35 @@ fn wire__crate__frb_api__frb_get_capabilities_impl(
             deserializer.end();
             transform_result_sse::<_, ()>((move || {
                 let output_ok = Ok::<_, ()>(crate::frb_api::frb_get_capabilities())?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
+fn wire__crate__frb_api__frb_get_proxy_telemetry_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "frb_get_proxy_telemetry",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>(crate::frb_api::frb_get_proxy_telemetry())?;
                 std::result::Result::Ok(output_ok)
             })())
         },
@@ -1100,6 +1170,116 @@ fn wire__crate__frb_api__frb_simulate_rule_impl(
         },
     )
 }
+fn wire__crate__frb_api__frb_start_proxy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "frb_start_proxy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_node_json = <String>::sse_decode(&mut deserializer);
+            let api_run_mode = <String>::sse_decode(&mut deserializer);
+            let api_http_port = <u16>::sse_decode(&mut deserializer);
+            let api_socks_port = <u16>::sse_decode(&mut deserializer);
+            let api_allow_lan = <bool>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::frb_api::XoFrbErrorDto>((move || {
+                    let output_ok = crate::frb_api::frb_start_proxy(
+                        api_node_json,
+                        api_run_mode,
+                        api_http_port,
+                        api_socks_port,
+                        api_allow_lan,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__frb_stop_proxy_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "frb_stop_proxy",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::frb_api::frb_stop_proxy();
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__frb_api__frb_validate_node_json_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "frb_validate_node_json",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_node_json = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::frb_api::XoFrbErrorDto>((move || {
+                    let output_ok = crate::frb_api::frb_validate_node_json(api_node_json)?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 
 // Section: related_funcs
 
@@ -1221,6 +1401,20 @@ impl SseDecode for Vec<crate::frb_api::XoFrbLatencySampleDto> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<crate::frb_api::XoFrbLatencySampleDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::frb_api::XoFrbLiveEventDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::frb_api::XoFrbLiveEventDto>::sse_decode(
                 deserializer,
             ));
         }
@@ -1484,6 +1678,30 @@ impl SseDecode for crate::frb_api::XoFrbLatencySampleDto {
     }
 }
 
+impl SseDecode for crate::frb_api::XoFrbLiveEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_eventId = <u64>::sse_decode(deserializer);
+        let mut var_inboundProto = <String>::sse_decode(deserializer);
+        let mut var_targetDisplay = <String>::sse_decode(deserializer);
+        let mut var_outboundLabel = <String>::sse_decode(deserializer);
+        let mut var_action = <String>::sse_decode(deserializer);
+        let mut var_bytesUp = <u64>::sse_decode(deserializer);
+        let mut var_bytesDown = <u64>::sse_decode(deserializer);
+        let mut var_tHandshakeUs = <u64>::sse_decode(deserializer);
+        return crate::frb_api::XoFrbLiveEventDto {
+            event_id: var_eventId,
+            inbound_proto: var_inboundProto,
+            target_display: var_targetDisplay,
+            outbound_label: var_outboundLabel,
+            action: var_action,
+            bytes_up: var_bytesUp,
+            bytes_down: var_bytesDown,
+            t_handshake_us: var_tHandshakeUs,
+        };
+    }
+}
+
 impl SseDecode for crate::frb_api::XoFrbModuleAuditDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -1532,18 +1750,73 @@ impl SseDecode for crate::frb_api::XoFrbProxyNodeDto {
         let mut var_endpointHashHex = <String>::sse_decode(deserializer);
         let mut var_displayName = <String>::sse_decode(deserializer);
         let mut var_protocol = <String>::sse_decode(deserializer);
+        let mut var_encryption = <String>::sse_decode(deserializer);
+        let mut var_flow = <Option<String>>::sse_decode(deserializer);
+        let mut var_sni = <Option<String>>::sse_decode(deserializer);
         let mut var_security = <String>::sse_decode(deserializer);
         let mut var_transport = <String>::sse_decode(deserializer);
         let mut var_server = <String>::sse_decode(deserializer);
         let mut var_port = <u16>::sse_decode(deserializer);
+        let mut var_nodeJson = <String>::sse_decode(deserializer);
         return crate::frb_api::XoFrbProxyNodeDto {
             endpoint_hash_hex: var_endpointHashHex,
             display_name: var_displayName,
             protocol: var_protocol,
+            encryption: var_encryption,
+            flow: var_flow,
+            sni: var_sni,
             security: var_security,
             transport: var_transport,
             server: var_server,
             port: var_port,
+            node_json: var_nodeJson,
+        };
+    }
+}
+
+impl SseDecode for crate::frb_api::XoFrbProxyStartDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_httpPort = <u16>::sse_decode(deserializer);
+        let mut var_socksPort = <u16>::sse_decode(deserializer);
+        let mut var_nodeName = <String>::sse_decode(deserializer);
+        let mut var_protocol = <String>::sse_decode(deserializer);
+        let mut var_encryption = <String>::sse_decode(deserializer);
+        let mut var_security = <String>::sse_decode(deserializer);
+        let mut var_transport = <String>::sse_decode(deserializer);
+        return crate::frb_api::XoFrbProxyStartDto {
+            http_port: var_httpPort,
+            socks_port: var_socksPort,
+            node_name: var_nodeName,
+            protocol: var_protocol,
+            encryption: var_encryption,
+            security: var_security,
+            transport: var_transport,
+        };
+    }
+}
+
+impl SseDecode for crate::frb_api::XoFrbProxyTelemetryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_running = <bool>::sse_decode(deserializer);
+        let mut var_httpPort = <u16>::sse_decode(deserializer);
+        let mut var_socksPort = <u16>::sse_decode(deserializer);
+        let mut var_activeNodeName = <Option<String>>::sse_decode(deserializer);
+        let mut var_bytesUp = <u64>::sse_decode(deserializer);
+        let mut var_bytesDown = <u64>::sse_decode(deserializer);
+        let mut var_totalConns = <u64>::sse_decode(deserializer);
+        let mut var_recentEvents =
+            <Vec<crate::frb_api::XoFrbLiveEventDto>>::sse_decode(deserializer);
+        return crate::frb_api::XoFrbProxyTelemetryDto {
+            running: var_running,
+            http_port: var_httpPort,
+            socks_port: var_socksPort,
+            active_node_name: var_activeNodeName,
+            bytes_up: var_bytesUp,
+            bytes_down: var_bytesDown,
+            total_conns: var_totalConns,
+            recent_events: var_recentEvents,
         };
     }
 }
@@ -1788,27 +2061,31 @@ fn pde_ffi_dispatcher_primary_impl(
             rust_vec_len,
             data_len,
         ),
-        6 => wire__crate__frb_api__frb_audit_module_text_impl(port, ptr, rust_vec_len, data_len),
-        7 => wire__crate__frb_api__frb_compile_profile_impl(port, ptr, rust_vec_len, data_len),
-        9 => wire__crate__frb_api__frb_diff_subscriptions_impl(port, ptr, rust_vec_len, data_len),
-        10 => {
+        6 => wire__crate__frb_api__frb_apply_system_proxy_impl(port, ptr, rust_vec_len, data_len),
+        7 => wire__crate__frb_api__frb_audit_module_text_impl(port, ptr, rust_vec_len, data_len),
+        8 => wire__crate__frb_api__frb_compile_profile_impl(port, ptr, rust_vec_len, data_len),
+        10 => wire__crate__frb_api__frb_diff_subscriptions_impl(port, ptr, rust_vec_len, data_len),
+        11 => {
             wire__crate__frb_api__frb_enrich_timeline_event_impl(port, ptr, rust_vec_len, data_len)
         }
-        14 => wire__crate__frb_api__frb_import_subscription_text_impl(
+        16 => wire__crate__frb_api__frb_import_subscription_text_impl(
             port,
             ptr,
             rust_vec_len,
             data_len,
         ),
-        15 => {
+        17 => {
             wire__crate__frb_api__frb_ingest_pending_batches_impl(port, ptr, rust_vec_len, data_len)
         }
-        17 => wire__crate__frb_api__frb_prune_stats_impl(port, ptr, rust_vec_len, data_len),
-        19 => {
+        19 => wire__crate__frb_api__frb_prune_stats_impl(port, ptr, rust_vec_len, data_len),
+        21 => {
             wire__crate__frb_api__frb_query_traffic_ranking_impl(port, ptr, rust_vec_len, data_len)
         }
-        21 => wire__crate__frb_api__frb_set_system_proxy_impl(port, ptr, rust_vec_len, data_len),
-        23 => wire__crate__frb_api__frb_simulate_rule_impl(port, ptr, rust_vec_len, data_len),
+        23 => wire__crate__frb_api__frb_set_system_proxy_impl(port, ptr, rust_vec_len, data_len),
+        25 => wire__crate__frb_api__frb_simulate_rule_impl(port, ptr, rust_vec_len, data_len),
+        26 => wire__crate__frb_api__frb_start_proxy_impl(port, ptr, rust_vec_len, data_len),
+        27 => wire__crate__frb_api__frb_stop_proxy_impl(port, ptr, rust_vec_len, data_len),
+        28 => wire__crate__frb_api__frb_validate_node_json_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -1821,16 +2098,17 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        8 => wire__crate__frb_api__frb_create_session_impl(ptr, rust_vec_len, data_len),
-        11 => wire__crate__frb_api__frb_get_capabilities_impl(ptr, rust_vec_len, data_len),
-        12 => wire__crate__frb_api__frb_get_status_sync_impl(ptr, rust_vec_len, data_len),
-        13 => wire__crate__frb_api__frb_get_storage_info_impl(ptr, rust_vec_len, data_len),
-        16 => wire__crate__frb_api__frb_init_paths_impl(ptr, rust_vec_len, data_len),
-        18 => {
+        9 => wire__crate__frb_api__frb_create_session_impl(ptr, rust_vec_len, data_len),
+        12 => wire__crate__frb_api__frb_get_capabilities_impl(ptr, rust_vec_len, data_len),
+        13 => wire__crate__frb_api__frb_get_proxy_telemetry_impl(ptr, rust_vec_len, data_len),
+        14 => wire__crate__frb_api__frb_get_status_sync_impl(ptr, rust_vec_len, data_len),
+        15 => wire__crate__frb_api__frb_get_storage_info_impl(ptr, rust_vec_len, data_len),
+        18 => wire__crate__frb_api__frb_init_paths_impl(ptr, rust_vec_len, data_len),
+        20 => {
             wire__crate__frb_api__frb_query_node_latency_history_impl(ptr, rust_vec_len, data_len)
         }
-        20 => wire__crate__frb_api__frb_set_rates_subscribed_impl(ptr, rust_vec_len, data_len),
-        22 => wire__crate__frb_api__frb_set_timeline_subscribed_impl(ptr, rust_vec_len, data_len),
+        22 => wire__crate__frb_api__frb_set_rates_subscribed_impl(ptr, rust_vec_len, data_len),
+        24 => wire__crate__frb_api__frb_set_timeline_subscribed_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -2054,6 +2332,33 @@ impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::XoFrbLatencySampleDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbLiveEventDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.event_id.into_into_dart().into_dart(),
+            self.inbound_proto.into_into_dart().into_dart(),
+            self.target_display.into_into_dart().into_dart(),
+            self.outbound_label.into_into_dart().into_dart(),
+            self.action.into_into_dart().into_dart(),
+            self.bytes_up.into_into_dart().into_dart(),
+            self.bytes_down.into_into_dart().into_dart(),
+            self.t_handshake_us.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::frb_api::XoFrbLiveEventDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::XoFrbLiveEventDto>
+    for crate::frb_api::XoFrbLiveEventDto
+{
+    fn into_into_dart(self) -> crate::frb_api::XoFrbLiveEventDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbModuleAuditDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -2111,10 +2416,14 @@ impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbProxyNodeDto {
             self.endpoint_hash_hex.into_into_dart().into_dart(),
             self.display_name.into_into_dart().into_dart(),
             self.protocol.into_into_dart().into_dart(),
+            self.encryption.into_into_dart().into_dart(),
+            self.flow.into_into_dart().into_dart(),
+            self.sni.into_into_dart().into_dart(),
             self.security.into_into_dart().into_dart(),
             self.transport.into_into_dart().into_dart(),
             self.server.into_into_dart().into_dart(),
             self.port.into_into_dart().into_dart(),
+            self.node_json.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -2127,6 +2436,59 @@ impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::XoFrbProxyNodeDto>
     for crate::frb_api::XoFrbProxyNodeDto
 {
     fn into_into_dart(self) -> crate::frb_api::XoFrbProxyNodeDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbProxyStartDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.http_port.into_into_dart().into_dart(),
+            self.socks_port.into_into_dart().into_dart(),
+            self.node_name.into_into_dart().into_dart(),
+            self.protocol.into_into_dart().into_dart(),
+            self.encryption.into_into_dart().into_dart(),
+            self.security.into_into_dart().into_dart(),
+            self.transport.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::frb_api::XoFrbProxyStartDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::XoFrbProxyStartDto>
+    for crate::frb_api::XoFrbProxyStartDto
+{
+    fn into_into_dart(self) -> crate::frb_api::XoFrbProxyStartDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::frb_api::XoFrbProxyTelemetryDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.running.into_into_dart().into_dart(),
+            self.http_port.into_into_dart().into_dart(),
+            self.socks_port.into_into_dart().into_dart(),
+            self.active_node_name.into_into_dart().into_dart(),
+            self.bytes_up.into_into_dart().into_dart(),
+            self.bytes_down.into_into_dart().into_dart(),
+            self.total_conns.into_into_dart().into_dart(),
+            self.recent_events.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::frb_api::XoFrbProxyTelemetryDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::frb_api::XoFrbProxyTelemetryDto>
+    for crate::frb_api::XoFrbProxyTelemetryDto
+{
+    fn into_into_dart(self) -> crate::frb_api::XoFrbProxyTelemetryDto {
         self
     }
 }
@@ -2456,6 +2818,16 @@ impl SseEncode for Vec<crate::frb_api::XoFrbLatencySampleDto> {
     }
 }
 
+impl SseEncode for Vec<crate::frb_api::XoFrbLiveEventDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::frb_api::XoFrbLiveEventDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::frb_api::XoFrbProxyGroupDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2650,6 +3022,20 @@ impl SseEncode for crate::frb_api::XoFrbLatencySampleDto {
     }
 }
 
+impl SseEncode for crate::frb_api::XoFrbLiveEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.event_id, serializer);
+        <String>::sse_encode(self.inbound_proto, serializer);
+        <String>::sse_encode(self.target_display, serializer);
+        <String>::sse_encode(self.outbound_label, serializer);
+        <String>::sse_encode(self.action, serializer);
+        <u64>::sse_encode(self.bytes_up, serializer);
+        <u64>::sse_encode(self.bytes_down, serializer);
+        <u64>::sse_encode(self.t_handshake_us, serializer);
+    }
+}
+
 impl SseEncode for crate::frb_api::XoFrbModuleAuditDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -2681,10 +3067,41 @@ impl SseEncode for crate::frb_api::XoFrbProxyNodeDto {
         <String>::sse_encode(self.endpoint_hash_hex, serializer);
         <String>::sse_encode(self.display_name, serializer);
         <String>::sse_encode(self.protocol, serializer);
+        <String>::sse_encode(self.encryption, serializer);
+        <Option<String>>::sse_encode(self.flow, serializer);
+        <Option<String>>::sse_encode(self.sni, serializer);
         <String>::sse_encode(self.security, serializer);
         <String>::sse_encode(self.transport, serializer);
         <String>::sse_encode(self.server, serializer);
         <u16>::sse_encode(self.port, serializer);
+        <String>::sse_encode(self.node_json, serializer);
+    }
+}
+
+impl SseEncode for crate::frb_api::XoFrbProxyStartDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u16>::sse_encode(self.http_port, serializer);
+        <u16>::sse_encode(self.socks_port, serializer);
+        <String>::sse_encode(self.node_name, serializer);
+        <String>::sse_encode(self.protocol, serializer);
+        <String>::sse_encode(self.encryption, serializer);
+        <String>::sse_encode(self.security, serializer);
+        <String>::sse_encode(self.transport, serializer);
+    }
+}
+
+impl SseEncode for crate::frb_api::XoFrbProxyTelemetryDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.running, serializer);
+        <u16>::sse_encode(self.http_port, serializer);
+        <u16>::sse_encode(self.socks_port, serializer);
+        <Option<String>>::sse_encode(self.active_node_name, serializer);
+        <u64>::sse_encode(self.bytes_up, serializer);
+        <u64>::sse_encode(self.bytes_down, serializer);
+        <u64>::sse_encode(self.total_conns, serializer);
+        <Vec<crate::frb_api::XoFrbLiveEventDto>>::sse_encode(self.recent_events, serializer);
     }
 }
 

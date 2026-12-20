@@ -247,6 +247,8 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                             !Platform.environment.containsKey('FLUTTER_TEST'))
                           _CustomWindowBar(
                             onOpenTrayMode: widget.onRequestTrayMode,
+                            onBeforeClose: () =>
+                                ref.read(kansoAppProvider.notifier).stopProxyAndRestore(),
                           ),
                         Expanded(
                           child: Row(
@@ -580,9 +582,10 @@ class _SidebarItem extends StatelessWidget {
 }
 
 class _CustomWindowBar extends StatefulWidget {
-  const _CustomWindowBar({this.onOpenTrayMode});
+  const _CustomWindowBar({this.onOpenTrayMode, this.onBeforeClose});
 
   final VoidCallback? onOpenTrayMode;
+  final Future<void> Function()? onBeforeClose;
 
   @override
   State<_CustomWindowBar> createState() => _CustomWindowBarState();
@@ -635,7 +638,10 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
     } catch (_) {}
   }
 
-  void _close() {
+  Future<void> _close() async {
+    try {
+      await widget.onBeforeClose?.call();
+    } catch (_) {}
     try {
       WindowManager.instance.getCurrent()?.close();
     } catch (_) {}

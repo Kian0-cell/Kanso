@@ -66,7 +66,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 2064603402;
+  int get rustContentHash => 1436514469;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -96,6 +96,13 @@ abstract class RustLibApi extends BaseApi {
     required XoFrbSessionState that,
   });
 
+  Future<void> crateFrbApiFrbApplySystemProxy({
+    required String privateBackupDir,
+    required bool enable,
+    required String server,
+    required String bypassList,
+  });
+
   Future<XoFrbModuleAuditDto> crateFrbApiFrbAuditModuleText({
     required String raw,
     String? filenameHint,
@@ -123,6 +130,8 @@ abstract class RustLibApi extends BaseApi {
   });
 
   XoFrbCapabilitiesDto crateFrbApiFrbGetCapabilities();
+
+  XoFrbProxyTelemetryDto crateFrbApiFrbGetProxyTelemetry();
 
   XoFrbStatusDto crateFrbApiFrbGetStatusSync({
     required XoFrbSessionState session,
@@ -184,6 +193,20 @@ abstract class RustLibApi extends BaseApi {
 
   Future<XoFrbWhatIfDto> crateFrbApiFrbSimulateRule({
     required XoFrbSimulateReq req,
+  });
+
+  Future<XoFrbProxyStartDto> crateFrbApiFrbStartProxy({
+    required String nodeJson,
+    required String runMode,
+    required int httpPort,
+    required int socksPort,
+    required bool allowLan,
+  });
+
+  Future<void> crateFrbApiFrbStopProxy();
+
+  Future<XoFrbProxyNodeDto> crateFrbApiFrbValidateNodeJson({
+    required String nodeJson,
   });
 
   RustArcIncrementStrongCountFnType
@@ -383,6 +406,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateFrbApiFrbApplySystemProxy({
+    required String privateBackupDir,
+    required bool enable,
+    required String server,
+    required String bypassList,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(privateBackupDir, serializer);
+          sse_encode_bool(enable, serializer);
+          sse_encode_String(server, serializer);
+          sse_encode_String(bypassList, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 6,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_xo_frb_error_dto,
+        ),
+        constMeta: kCrateFrbApiFrbApplySystemProxyConstMeta,
+        argValues: [privateBackupDir, enable, server, bypassList],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbApplySystemProxyConstMeta =>
+      const TaskConstMeta(
+        debugName: "frb_apply_system_proxy",
+        argNames: ["privateBackupDir", "enable", "server", "bypassList"],
+      );
+
+  @override
   Future<XoFrbModuleAuditDto> crateFrbApiFrbAuditModuleText({
     required String raw,
     String? filenameHint,
@@ -396,7 +458,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -442,7 +504,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 8,
             port: port_,
           );
         },
@@ -483,7 +545,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 9)!;
         },
         codec: SseCodec(
           decodeSuccessData:
@@ -514,7 +576,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 10,
             port: port_,
           );
         },
@@ -555,7 +617,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 10,
+            funcId: 11,
             port: port_,
           );
         },
@@ -582,7 +644,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_xo_frb_capabilities_dto,
@@ -599,6 +661,28 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "frb_get_capabilities", argNames: []);
 
   @override
+  XoFrbProxyTelemetryDto crateFrbApiFrbGetProxyTelemetry() {
+    return handler.executeSync(
+      SyncTask(
+        callFfi: () {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_xo_frb_proxy_telemetry_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateFrbApiFrbGetProxyTelemetryConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbGetProxyTelemetryConstMeta =>
+      const TaskConstMeta(debugName: "frb_get_proxy_telemetry", argNames: []);
+
+  @override
   XoFrbStatusDto crateFrbApiFrbGetStatusSync({
     required XoFrbSessionState session,
   }) {
@@ -610,7 +694,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             session,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 12)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_xo_frb_status_dto,
@@ -641,7 +725,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             session,
             serializer,
           );
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 13)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 15)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_xo_frb_storage_info_dto,
@@ -672,7 +756,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 14,
+            funcId: 16,
             port: port_,
           );
         },
@@ -708,7 +792,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 17,
             port: port_,
           );
         },
@@ -745,7 +829,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
           sse_encode_String(privateDbDir, serializer);
           sse_encode_String(sharedExchangeDir, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 16)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_xo_frb_storage_info_dto,
@@ -784,7 +868,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 17,
+            funcId: 19,
             port: port_,
           );
         },
@@ -818,7 +902,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(endpointHashHex, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 18)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_xo_frb_latency_sample_dto,
@@ -860,7 +944,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 19,
+            funcId: 21,
             port: port_,
           );
         },
@@ -895,7 +979,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 20)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -935,7 +1019,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 21,
+            funcId: 23,
             port: port_,
           );
         },
@@ -970,7 +1054,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_bool(enabled, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 22)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 24)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_unit,
@@ -1001,7 +1085,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 23,
+            funcId: 25,
             port: port_,
           );
         },
@@ -1018,6 +1102,106 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   TaskConstMeta get kCrateFrbApiFrbSimulateRuleConstMeta =>
       const TaskConstMeta(debugName: "frb_simulate_rule", argNames: ["req"]);
+
+  @override
+  Future<XoFrbProxyStartDto> crateFrbApiFrbStartProxy({
+    required String nodeJson,
+    required String runMode,
+    required int httpPort,
+    required int socksPort,
+    required bool allowLan,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(nodeJson, serializer);
+          sse_encode_String(runMode, serializer);
+          sse_encode_u_16(httpPort, serializer);
+          sse_encode_u_16(socksPort, serializer);
+          sse_encode_bool(allowLan, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 26,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_xo_frb_proxy_start_dto,
+          decodeErrorData: sse_decode_xo_frb_error_dto,
+        ),
+        constMeta: kCrateFrbApiFrbStartProxyConstMeta,
+        argValues: [nodeJson, runMode, httpPort, socksPort, allowLan],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbStartProxyConstMeta => const TaskConstMeta(
+    debugName: "frb_start_proxy",
+    argNames: ["nodeJson", "runMode", "httpPort", "socksPort", "allowLan"],
+  );
+
+  @override
+  Future<void> crateFrbApiFrbStopProxy() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 27,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateFrbApiFrbStopProxyConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbStopProxyConstMeta =>
+      const TaskConstMeta(debugName: "frb_stop_proxy", argNames: []);
+
+  @override
+  Future<XoFrbProxyNodeDto> crateFrbApiFrbValidateNodeJson({
+    required String nodeJson,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_String(nodeJson, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 28,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_xo_frb_proxy_node_dto,
+          decodeErrorData: sse_decode_xo_frb_error_dto,
+        ),
+        constMeta: kCrateFrbApiFrbValidateNodeJsonConstMeta,
+        argValues: [nodeJson],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateFrbApiFrbValidateNodeJsonConstMeta =>
+      const TaskConstMeta(
+        debugName: "frb_validate_node_json",
+        argNames: ["nodeJson"],
+      );
 
   RustArcIncrementStrongCountFnType
   get rust_arc_increment_strong_count_ArcXoFrbSessionState => wire
@@ -1152,6 +1336,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>)
         .map(dco_decode_xo_frb_latency_sample_dto)
+        .toList();
+  }
+
+  @protected
+  List<XoFrbLiveEventDto> dco_decode_list_xo_frb_live_event_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_xo_frb_live_event_dto)
         .toList();
   }
 
@@ -1361,6 +1553,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  XoFrbLiveEventDto dco_decode_xo_frb_live_event_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return XoFrbLiveEventDto(
+      eventId: dco_decode_u_64(arr[0]),
+      inboundProto: dco_decode_String(arr[1]),
+      targetDisplay: dco_decode_String(arr[2]),
+      outboundLabel: dco_decode_String(arr[3]),
+      action: dco_decode_String(arr[4]),
+      bytesUp: dco_decode_u_64(arr[5]),
+      bytesDown: dco_decode_u_64(arr[6]),
+      tHandshakeUs: dco_decode_u_64(arr[7]),
+    );
+  }
+
+  @protected
   XoFrbModuleAuditDto dco_decode_xo_frb_module_audit_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -1397,16 +1607,55 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   XoFrbProxyNodeDto dco_decode_xo_frb_proxy_node_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 11)
+      throw Exception('unexpected arr length: expect 11 but see ${arr.length}');
     return XoFrbProxyNodeDto(
       endpointHashHex: dco_decode_String(arr[0]),
       displayName: dco_decode_String(arr[1]),
       protocol: dco_decode_String(arr[2]),
-      security: dco_decode_String(arr[3]),
-      transport: dco_decode_String(arr[4]),
-      server: dco_decode_String(arr[5]),
-      port: dco_decode_u_16(arr[6]),
+      encryption: dco_decode_String(arr[3]),
+      flow: dco_decode_opt_String(arr[4]),
+      sni: dco_decode_opt_String(arr[5]),
+      security: dco_decode_String(arr[6]),
+      transport: dco_decode_String(arr[7]),
+      server: dco_decode_String(arr[8]),
+      port: dco_decode_u_16(arr[9]),
+      nodeJson: dco_decode_String(arr[10]),
+    );
+  }
+
+  @protected
+  XoFrbProxyStartDto dco_decode_xo_frb_proxy_start_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    return XoFrbProxyStartDto(
+      httpPort: dco_decode_u_16(arr[0]),
+      socksPort: dco_decode_u_16(arr[1]),
+      nodeName: dco_decode_String(arr[2]),
+      protocol: dco_decode_String(arr[3]),
+      encryption: dco_decode_String(arr[4]),
+      security: dco_decode_String(arr[5]),
+      transport: dco_decode_String(arr[6]),
+    );
+  }
+
+  @protected
+  XoFrbProxyTelemetryDto dco_decode_xo_frb_proxy_telemetry_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return XoFrbProxyTelemetryDto(
+      running: dco_decode_bool(arr[0]),
+      httpPort: dco_decode_u_16(arr[1]),
+      socksPort: dco_decode_u_16(arr[2]),
+      activeNodeName: dco_decode_opt_String(arr[3]),
+      bytesUp: dco_decode_u_64(arr[4]),
+      bytesDown: dco_decode_u_64(arr[5]),
+      totalConns: dco_decode_u_64(arr[6]),
+      recentEvents: dco_decode_list_xo_frb_live_event_dto(arr[7]),
     );
   }
 
@@ -1717,6 +1966,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<XoFrbLiveEventDto> sse_decode_list_xo_frb_live_event_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <XoFrbLiveEventDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_xo_frb_live_event_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<XoFrbProxyGroupDto> sse_decode_list_xo_frb_proxy_group_dto(
     SseDeserializer deserializer,
   ) {
@@ -1970,6 +2233,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  XoFrbLiveEventDto sse_decode_xo_frb_live_event_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_eventId = sse_decode_u_64(deserializer);
+    var var_inboundProto = sse_decode_String(deserializer);
+    var var_targetDisplay = sse_decode_String(deserializer);
+    var var_outboundLabel = sse_decode_String(deserializer);
+    var var_action = sse_decode_String(deserializer);
+    var var_bytesUp = sse_decode_u_64(deserializer);
+    var var_bytesDown = sse_decode_u_64(deserializer);
+    var var_tHandshakeUs = sse_decode_u_64(deserializer);
+    return XoFrbLiveEventDto(
+      eventId: var_eventId,
+      inboundProto: var_inboundProto,
+      targetDisplay: var_targetDisplay,
+      outboundLabel: var_outboundLabel,
+      action: var_action,
+      bytesUp: var_bytesUp,
+      bytesDown: var_bytesDown,
+      tHandshakeUs: var_tHandshakeUs,
+    );
+  }
+
+  @protected
   XoFrbModuleAuditDto sse_decode_xo_frb_module_audit_dto(
     SseDeserializer deserializer,
   ) {
@@ -2021,18 +2309,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_endpointHashHex = sse_decode_String(deserializer);
     var var_displayName = sse_decode_String(deserializer);
     var var_protocol = sse_decode_String(deserializer);
+    var var_encryption = sse_decode_String(deserializer);
+    var var_flow = sse_decode_opt_String(deserializer);
+    var var_sni = sse_decode_opt_String(deserializer);
     var var_security = sse_decode_String(deserializer);
     var var_transport = sse_decode_String(deserializer);
     var var_server = sse_decode_String(deserializer);
     var var_port = sse_decode_u_16(deserializer);
+    var var_nodeJson = sse_decode_String(deserializer);
     return XoFrbProxyNodeDto(
       endpointHashHex: var_endpointHashHex,
       displayName: var_displayName,
       protocol: var_protocol,
+      encryption: var_encryption,
+      flow: var_flow,
+      sni: var_sni,
       security: var_security,
       transport: var_transport,
       server: var_server,
       port: var_port,
+      nodeJson: var_nodeJson,
+    );
+  }
+
+  @protected
+  XoFrbProxyStartDto sse_decode_xo_frb_proxy_start_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_httpPort = sse_decode_u_16(deserializer);
+    var var_socksPort = sse_decode_u_16(deserializer);
+    var var_nodeName = sse_decode_String(deserializer);
+    var var_protocol = sse_decode_String(deserializer);
+    var var_encryption = sse_decode_String(deserializer);
+    var var_security = sse_decode_String(deserializer);
+    var var_transport = sse_decode_String(deserializer);
+    return XoFrbProxyStartDto(
+      httpPort: var_httpPort,
+      socksPort: var_socksPort,
+      nodeName: var_nodeName,
+      protocol: var_protocol,
+      encryption: var_encryption,
+      security: var_security,
+      transport: var_transport,
+    );
+  }
+
+  @protected
+  XoFrbProxyTelemetryDto sse_decode_xo_frb_proxy_telemetry_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_running = sse_decode_bool(deserializer);
+    var var_httpPort = sse_decode_u_16(deserializer);
+    var var_socksPort = sse_decode_u_16(deserializer);
+    var var_activeNodeName = sse_decode_opt_String(deserializer);
+    var var_bytesUp = sse_decode_u_64(deserializer);
+    var var_bytesDown = sse_decode_u_64(deserializer);
+    var var_totalConns = sse_decode_u_64(deserializer);
+    var var_recentEvents = sse_decode_list_xo_frb_live_event_dto(deserializer);
+    return XoFrbProxyTelemetryDto(
+      running: var_running,
+      httpPort: var_httpPort,
+      socksPort: var_socksPort,
+      activeNodeName: var_activeNodeName,
+      bytesUp: var_bytesUp,
+      bytesDown: var_bytesDown,
+      totalConns: var_totalConns,
+      recentEvents: var_recentEvents,
     );
   }
 
@@ -2405,6 +2749,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_xo_frb_live_event_dto(
+    List<XoFrbLiveEventDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_xo_frb_live_event_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_xo_frb_proxy_group_dto(
     List<XoFrbProxyGroupDto> self,
     SseSerializer serializer,
@@ -2615,6 +2971,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_xo_frb_live_event_dto(
+    XoFrbLiveEventDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.eventId, serializer);
+    sse_encode_String(self.inboundProto, serializer);
+    sse_encode_String(self.targetDisplay, serializer);
+    sse_encode_String(self.outboundLabel, serializer);
+    sse_encode_String(self.action, serializer);
+    sse_encode_u_64(self.bytesUp, serializer);
+    sse_encode_u_64(self.bytesDown, serializer);
+    sse_encode_u_64(self.tHandshakeUs, serializer);
+  }
+
+  @protected
   void sse_encode_xo_frb_module_audit_dto(
     XoFrbModuleAuditDto self,
     SseSerializer serializer,
@@ -2652,10 +3024,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.endpointHashHex, serializer);
     sse_encode_String(self.displayName, serializer);
     sse_encode_String(self.protocol, serializer);
+    sse_encode_String(self.encryption, serializer);
+    sse_encode_opt_String(self.flow, serializer);
+    sse_encode_opt_String(self.sni, serializer);
     sse_encode_String(self.security, serializer);
     sse_encode_String(self.transport, serializer);
     sse_encode_String(self.server, serializer);
     sse_encode_u_16(self.port, serializer);
+    sse_encode_String(self.nodeJson, serializer);
+  }
+
+  @protected
+  void sse_encode_xo_frb_proxy_start_dto(
+    XoFrbProxyStartDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_16(self.httpPort, serializer);
+    sse_encode_u_16(self.socksPort, serializer);
+    sse_encode_String(self.nodeName, serializer);
+    sse_encode_String(self.protocol, serializer);
+    sse_encode_String(self.encryption, serializer);
+    sse_encode_String(self.security, serializer);
+    sse_encode_String(self.transport, serializer);
+  }
+
+  @protected
+  void sse_encode_xo_frb_proxy_telemetry_dto(
+    XoFrbProxyTelemetryDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.running, serializer);
+    sse_encode_u_16(self.httpPort, serializer);
+    sse_encode_u_16(self.socksPort, serializer);
+    sse_encode_opt_String(self.activeNodeName, serializer);
+    sse_encode_u_64(self.bytesUp, serializer);
+    sse_encode_u_64(self.bytesDown, serializer);
+    sse_encode_u_64(self.totalConns, serializer);
+    sse_encode_list_xo_frb_live_event_dto(self.recentEvents, serializer);
   }
 
   @protected
