@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.6] — `CMD_PADDING_DIRECT` AEAD Bypass Fix, XMUX H2 Pooling & Direct Zero-Duplex Streaming
+
+### Highlights
+- **`CMD_PADDING_DIRECT` AEAD Bypass Fix (`xo-proto`)**: Aligned `xtls-rprx-vision` with `XTLS/Xray-core` `UnwrapRawConn` behavior after receiving `CMD_PADDING_DIRECT (0x02)`. Added a shared `direct_read_bypass` signal transitioning `XoVlessEncStream` into `ReadStage::DirectPassthrough` (bypassing outer AEAD decryption while keeping `XorConn` unscrambling active in `random` mode), eliminating `VLESS AEAD open failed` disconnects on `github.com`, `youtube.com`, and Cloudflare downloads. Added unit test `vision_cmd_padding_direct_signals_enc_bypass`.
+- **Desktop Throughput & Concurrency Lift (`xo-core` / `xo-ctl`)**: Raised non-`ios-low-mem` desktop limits (`ENGINE_MAX_ACTIVE_CONNS` `1,024` → `16,384`, `ENGINE_CONN_POOL_SIZE` `32` → `256`, `ENGINE_RELAY_BUF_BYTES` `32 KiB` → `256 KiB`, `DNS_CACHE_MAX_ENTRIES` `4,096` → `32,768`, `XRAY_RING_CAPACITY` `512` → `2,048`, `XHTTP_MAX_OOO_PACKETS` `30` → `128`, `TOKIO_WORKER_THREADS` `4` → `8`, dynamic `4..=16` live-proxy workers) while leaving all `ios-low-mem` caps unchanged.
+- **XMUX HTTP/2 Pooling & Direct Zero-Duplex Streaming (`xo-proto`)**: Added `XoH2MuxPool` (singleflight dialing, stale-connection retry, desktop defaults up to `32` connections × `128` streams, `Drop` `RST_STREAM CANCEL` cleanup), tuned H2 flow-control windows (`32 MiB` stream / `64 MiB` connection / `256 KiB` max frame / `4 MiB` send buffer / `1 MiB` `packet-up` chunks), and replaced the intermediate `tokio::io::duplex` bridge on `stream-one`, `stream-up`, and `packet-up` downlink with direct `H2RecvReader` / `H2SendWriter` streaming (keeping `4 MiB` desktop / `64 KiB` `ios-low-mem` duplex solely for `packet-up` POST chunking). Added `15s` TCP dial timeout.
+- **Relay Bidirectional Cancellation (`xo-engine`)**: Added per-connection `pair_cancel` child token and `15s` half-close grace timeout so read/write errors or timeouts promptly close both halves and prevent zombie sessions.
+- **Uncapped Sustained Speed Probe (`xo-ctl` / `kanso_app`)**: Replaced the fixed small-sample probe with back-to-back `25 MiB` `keep-alive` requests to `speed.cloudflare.com` across a `10s` sustained window (avoiding Cloudflare `HTTP 403` on single `100 MiB` requests), raised speed probe timeout to `18s`, and updated Nodes page probe copy.
+- **Live Benchmark Verification (`--release`, `YunYoo-DE-Xo`)**: `16/16` burst connections succeeded (`1.43s` on `stream-one`), `youtube.com/` returned `HTTP 200` (`1.61s`), and `4×25 MiB` (`100 MiB`) parallel downloads reached `156.27 Mbps` (`stream-up`, `active_after=0`) and `153.47 Mbps` (`stream-one`, `active_after=0`).
+
 ## [0.1.5] — VLESS/Vision Fix, Proxy-Aware Probes & Real Node Speed Test
 
 ### Highlights
