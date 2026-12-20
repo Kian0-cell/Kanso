@@ -1116,8 +1116,7 @@ class _CommandPaletteSheetState extends ConsumerState<_CommandPaletteSheet> {
   }
 }
 
-/// Subtle state-driven ambient radial backdrop behind the workspace canvas.
-/// Zero `BackdropFilter`, zero hardcoded colors, animates smoothly on state change.
+/// Clean solid architectural workspace canvas (zero glass blur / neon glow).
 class _AmbientWorkspaceBackdrop extends StatelessWidget {
   const _AmbientWorkspaceBackdrop({
     required this.connectionState,
@@ -1130,39 +1129,9 @@ class _AmbientWorkspaceBackdrop extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
-    final disableAnim = MediaQuery.disableAnimationsOf(context);
-    final aura = switch (connectionState) {
-      KansoConnectionVisualState.connected => t.accent,
-      KansoConnectionVisualState.connecting => t.statusWarn,
-      KansoConnectionVisualState.error => t.statusError,
-      KansoConnectionVisualState.disconnected => t.accent,
-    };
-    final strength = switch (connectionState) {
-      KansoConnectionVisualState.connected => t.isDark ? 0.11 : 0.06,
-      KansoConnectionVisualState.connecting => t.isDark ? 0.09 : 0.05,
-      KansoConnectionVisualState.error => t.isDark ? 0.10 : 0.05,
-      KansoConnectionVisualState.disconnected => t.isDark ? 0.035 : 0.02,
-    };
-
-    return AnimatedContainer(
-      duration: disableAnim ? Duration.zero : const Duration(milliseconds: 520),
-      curve: KansoMotion.curveEaseOut,
-      decoration: BoxDecoration(
-        color: t.canvas,
-        gradient: RadialGradient(
-          center: const Alignment(-0.75, -0.92),
-          radius: 1.35,
-          colors: <Color>[
-            aura.withValues(alpha: strength),
-            t.canvas,
-          ],
-          stops: const <double>[0.0, 0.72],
-        ),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        child: child,
-      ),
+    return Material(
+      color: t.canvas,
+      child: child,
     );
   }
 }

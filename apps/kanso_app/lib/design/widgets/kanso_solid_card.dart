@@ -49,31 +49,17 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
         : baseFill;
 
     final borderColor = widget.selected
-        ? t.accent.withValues(alpha: t.isDark ? 0.62 : 0.50)
+        ? t.accent.withValues(alpha: t.isDark ? 0.55 : 0.45)
         : (_hovered && widget.onTap != null
-            ? t.accent.withValues(alpha: t.isDark ? 0.34 : 0.28)
+            ? t.textPrimary.withValues(alpha: t.isDark ? 0.22 : 0.16)
             : t.borderHairline);
 
     final shadows = <BoxShadow>[
-      if (widget.glowColor != null)
+      if (!t.isDark && !widget.subtle)
         BoxShadow(
-          color: widget.glowColor!.withValues(alpha: t.isDark ? 0.16 : 0.10),
-          blurRadius: 32,
-          spreadRadius: -4,
-          offset: const Offset(0, 8),
-        )
-      else if (_hovered && widget.onTap != null)
-        BoxShadow(
-          color: t.accent.withValues(alpha: t.isDark ? 0.12 : 0.08),
-          blurRadius: 20,
-          spreadRadius: -6,
-          offset: const Offset(0, 6),
-        )
-      else if (!t.isDark && !widget.subtle)
-        BoxShadow(
-          color: KansoColors.lightTextPrimary.withValues(alpha: 0.04),
-          blurRadius: 16,
-          offset: const Offset(0, 4),
+          color: KansoColors.lightTextPrimary.withValues(alpha: 0.03),
+          blurRadius: 8,
+          offset: const Offset(0, 1),
         ),
     ];
 
@@ -83,37 +69,16 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
       border: widget.bordered
           ? Border.all(
               color: borderColor,
-              width: widget.selected ? hairline * 1.3 : hairline,
-            )
-          : null,
-      gradient: t.isDark && !widget.subtle
-          ? LinearGradient(
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-              colors: <Color>[
-                t.textPrimary.withValues(alpha: _hovered ? 0.048 : 0.028),
-                KansoColors.transparent,
-              ],
-              stops: const <double>[0.0, 0.38],
+              width: widget.selected ? hairline * 1.2 : hairline,
             )
           : null,
       boxShadow: shadows,
     );
 
     if (widget.onTap == null) {
-      return MouseRegion(
-        onEnter: (_) {
-          if (widget.glowColor != null) setState(() => _hovered = true);
-        },
-        onExit: (_) {
-          if (_hovered) setState(() => _hovered = false);
-        },
-        child: AnimatedContainer(
-          duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
-          curve: KansoMotion.curveEaseOut,
-          decoration: decoration,
-          child: Padding(padding: widget.padding, child: widget.child),
-        ),
+      return Container(
+        decoration: decoration,
+        child: Padding(padding: widget.padding, child: widget.child),
       );
     }
 
@@ -131,26 +96,19 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
           setState(() => _pressed = false);
           widget.onTap?.call();
         },
-        child: AnimatedSlide(
-          offset: (_hovered && !_pressed && !disableAnim)
-              ? const Offset(0, -0.012)
-              : Offset.zero,
-          duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+        child: AnimatedScale(
+          scale: (_pressed && !disableAnim) ? 0.985 : 1.0,
+          duration: disableAnim
+              ? Duration.zero
+              : (_pressed
+                  ? KansoMotion.durationPress
+                  : const Duration(milliseconds: 180)),
           curve: KansoMotion.curveEaseOut,
-          child: AnimatedScale(
-            scale: (_pressed && !disableAnim) ? 0.978 : 1.0,
-            duration: disableAnim
-                ? Duration.zero
-                : (_pressed
-                    ? KansoMotion.durationPress
-                    : const Duration(milliseconds: 220)),
-            curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutBack,
-            child: AnimatedContainer(
-              duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
-              curve: KansoMotion.curveEaseOut,
-              decoration: decoration,
-              child: Padding(padding: widget.padding, child: widget.child),
-            ),
+          child: AnimatedContainer(
+            duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+            curve: KansoMotion.curveEaseOut,
+            decoration: decoration,
+            child: Padding(padding: widget.padding, child: widget.child),
           ),
         ),
       ),

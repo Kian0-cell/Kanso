@@ -171,63 +171,19 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
               child: AnimatedScale(
                 scale: disableAnim
                     ? 1.0
-                    : (_pressed ? 0.92 : (_hovered ? 1.04 : 1.0)),
+                    : (_pressed ? 0.94 : (_hovered ? 1.02 : 1.0)),
                 duration: disableAnim
                     ? Duration.zero
                     : (_pressed
                         ? KansoMotion.durationPress
-                        : const Duration(milliseconds: 240)),
-                curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutBack,
+                        : const Duration(milliseconds: 180)),
+                curve: KansoMotion.curveEaseOut,
                 child: SizedBox(
                   width: widget.size,
                   height: widget.size,
                   child: Stack(
                     alignment: Alignment.center,
                     children: <Widget>[
-                      if (widget.state == KansoConnectionVisualState.connected &&
-                          !disableAnim)
-                        AnimatedBuilder(
-                          animation: _pulseController,
-                          builder: (context, _) {
-                            final v1 = _pulseController.value;
-                            final v2 = (v1 + 0.5) % 1.0;
-                            return Stack(
-                              alignment: Alignment.center,
-                              children: <Widget>[
-                                Transform.scale(
-                                  scale: 1.0 + v1 * 0.34,
-                                  child: Container(
-                                    width: widget.size,
-                                    height: widget.size,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: t.accent
-                                            .withValues(alpha: (1.0 - v1) * 0.30),
-                                        width: 1.8,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                Transform.scale(
-                                  scale: 1.0 + v2 * 0.34,
-                                  child: Container(
-                                    width: widget.size,
-                                    height: widget.size,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      border: Border.all(
-                                        color: t.accent
-                                            .withValues(alpha: (1.0 - v2) * 0.22),
-                                        width: 1.4,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
                       AnimatedContainer(
                         duration: disableAnim
                             ? Duration.zero
@@ -236,48 +192,27 @@ class _KansoPowerSwitchState extends State<KansoPowerSwitch>
                         height: widget.size,
                         decoration: BoxDecoration(
                           shape: BoxShape.circle,
-                          color: bg,
+                          color: _hovered &&
+                                  widget.state ==
+                                      KansoConnectionVisualState.disconnected
+                              ? t.surfaceElevated
+                              : bg,
                           border: Border.all(
                             color: widget.state ==
                                     KansoConnectionVisualState.connecting
                                 ? t.borderHairline
-                                : ring,
+                                : (_hovered &&
+                                        widget.state ==
+                                            KansoConnectionVisualState
+                                                .disconnected
+                                    ? t.textPrimary.withValues(alpha: 0.22)
+                                    : ring),
                             width: KansoRadii.hairlineWidth(context),
                           ),
-                          boxShadow: widget.state ==
-                                  KansoConnectionVisualState.connected
-                              ? <BoxShadow>[
-                                  BoxShadow(
-                                    color: t.accent.withValues(
-                                      alpha: _hovered ? 0.52 : 0.38,
-                                    ),
-                                    blurRadius: _hovered ? 28 : 20,
-                                    spreadRadius: _hovered ? 0 : -2,
-                                  ),
-                                ]
-                              : widget.state == KansoConnectionVisualState.error
-                                  ? <BoxShadow>[
-                                      BoxShadow(
-                                        color: t.statusError
-                                            .withValues(alpha: 0.32),
-                                        blurRadius: 18,
-                                        spreadRadius: -2,
-                                      ),
-                                    ]
-                                  : _hovered
-                                      ? <BoxShadow>[
-                                          BoxShadow(
-                                            color: t.accent
-                                                .withValues(alpha: 0.16),
-                                            blurRadius: 16,
-                                            spreadRadius: -2,
-                                          ),
-                                        ]
-                                      : const <BoxShadow>[],
                         ),
                         child: Icon(
                           Icons.power_settings_new_rounded,
-                          size: widget.size * 0.44,
+                          size: widget.size * 0.42,
                           color: fg,
                         ),
                       ),

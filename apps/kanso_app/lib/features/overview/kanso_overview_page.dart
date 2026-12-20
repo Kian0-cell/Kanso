@@ -2300,7 +2300,7 @@ class _CommandHeroStageState extends State<_CommandHeroStage> {
     return AnimatedContainer(
       duration: MediaQuery.disableAnimationsOf(context)
           ? Duration.zero
-          : const Duration(milliseconds: 360),
+          : const Duration(milliseconds: 220),
       curve: KansoMotion.curveEaseOut,
       padding: const EdgeInsets.symmetric(
         horizontal: KansoSpacing.s24,
@@ -2308,41 +2308,24 @@ class _CommandHeroStageState extends State<_CommandHeroStage> {
       ),
       decoration: BoxDecoration(
         color: t.surface,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(KansoRadii.card),
         border: Border.all(
           color: isConnected
-              ? t.accent.withValues(alpha: t.isDark ? 0.36 : 0.28)
-              : t.borderHairline,
-          width: isConnected ? hairline * 1.25 : hairline,
+              ? t.accent.withValues(alpha: t.isDark ? 0.34 : 0.28)
+              : (isError
+                  ? t.statusError.withValues(alpha: 0.34)
+                  : t.borderHairline),
+          width: hairline,
         ),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: <Color>[
-            isConnected
-                ? t.accent.withValues(alpha: t.isDark ? 0.14 : 0.08)
-                : (isError
-                    ? t.statusError.withValues(alpha: t.isDark ? 0.10 : 0.05)
-                    : t.surfaceElevated),
-            t.surface,
-          ],
-          stops: const <double>[0.0, 0.65],
-        ),
-        boxShadow: <BoxShadow>[
-          if (isConnected)
-            BoxShadow(
-              color: t.accent.withValues(alpha: t.isDark ? 0.18 : 0.10),
-              blurRadius: 36,
-              spreadRadius: -8,
-              offset: const Offset(0, 10),
-            )
-          else if (!t.isDark)
-            BoxShadow(
-              color: t.textPrimary.withValues(alpha: 0.05),
-              blurRadius: 20,
-              offset: const Offset(0, 6),
-            ),
-        ],
+        boxShadow: !t.isDark
+            ? <BoxShadow>[
+                BoxShadow(
+                  color: t.textPrimary.withValues(alpha: 0.03),
+                  blurRadius: 8,
+                  offset: const Offset(0, 1),
+                ),
+              ]
+            : const <BoxShadow>[],
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
