@@ -1,4 +1,4 @@
-﻿import 'dart:convert';
+import 'dart:convert';
 import 'dart:io' show File;
 
 import 'package:file_picker/file_picker.dart';
@@ -1138,7 +1138,7 @@ class _NodeProbeSheetState extends ConsumerState<_NodeProbeSheet> {
           value: node.downBps != null ? formatKansoRate(node.downBps) : '—',
           sub: node.speedBytes > 0
               ? '实测采样 ${formatKansoBytes(node.speedBytes)}（speed.cloudflare.com）'
-              : '点击「下载测速」发起 4 路并发 10s 持续流采样（无限速）',
+              : '点击「下载测速」发起 2 路并发均衡采样（最多 24 MiB / 6s，日常流量不限速）',
         ),
         if (node.sparkline.isNotEmpty) ...<Widget>[
           const SizedBox(height: KansoSpacing.s12),
