@@ -34,7 +34,7 @@ echo "==> Checking cbindgen header sync against $HEADER_FILE"
 TMP_HDR="$(mktemp -t xo_ffi_hdr.XXXXXX.h)"
 trap 'rm -f "$TMP_HDR"' EXIT
 cbindgen --config "$ROOT_DIR/crates/xo-ffi/cbindgen.toml" --crate xo-ffi --output "$TMP_HDR"
-diff -u "$HEADER_FILE" "$TMP_HDR" || {
+diff -u -b -B "$HEADER_FILE" "$TMP_HDR" || {
   echo "ERROR: crates/xo-ffi/include/xo_ffi.h is out of sync with Rust ABI!" >&2
   echo "Run: cbindgen --config crates/xo-ffi/cbindgen.toml --crate xo-ffi --output crates/xo-ffi/include/xo_ffi.h" >&2
   exit 1
