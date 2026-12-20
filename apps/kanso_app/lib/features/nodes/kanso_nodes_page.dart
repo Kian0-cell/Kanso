@@ -1,3 +1,6 @@
+import 'dart:io' show File;
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -5,8 +8,8 @@ import '../../design/kanso_design.dart';
 import '../../state/kanso_models.dart';
 import '../../state/kanso_providers.dart';
 
-/// Nodes page (`节点`): search, import sheet, lossless 3-tab editor
-/// (`基础 / 协议 / 安全与传输`), sparkline + latency badges + P50/P95 detail view.
+/// Nodes page (`节点`): search, real URL/YAML/URI/file import sheet, lossless
+/// 3-tab editor (`基础 / 协议 / 安全与传输`), sparkline + latency badges.
 class KansoNodesPage extends ConsumerStatefulWidget {
   const KansoNodesPage({super.key});
 
@@ -19,47 +22,30 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
   KansoProxyNode? _selectedNode;
 
   void _openImportSheet() {
-    final controller = TextEditingController();
     KansoInsetSheet.show<void>(
       context,
-      title: '导入订阅或节点 URI',
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          Text(
-            '支持 Clash/Mihomo YAML、VLESS / SS / Trojan / Hysteria2 URI 或 Base64 文本。',
-            style: KansoTypography.bodySecondary(context.kanso.textSecondary),
-          ),
-          const SizedBox(height: KansoSpacing.s12),
-          TextField(
-            controller: controller,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              hintText: '粘贴 YAML 或 URI 内容...',
-              border: OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: KansoSpacing.s12),
-          FilledButton(
-            onPressed: () async {
-              final raw = controller.text.trim();
-              if (raw.isEmpty) return;
-              final err = await ref
-                  .read(kansoAppProvider.notifier)
-                  .importSubscriptionText(raw);
-              if (!mounted) return;
-              Navigator.of(context).pop();
-              KansoToast.show(
-                context,
-                message: err ?? '订阅已解析导入',
-                tone: err == null
-                    ? KansoStatusKind.good
-                    : KansoStatusKind.error,
-              );
-            },
-            child: const Text('解析并导入'),
-          ),
-        ],
+      title: '导入订阅或节点',
+      child: _ImportSubscriptionSheet(
+        onImported: (result) {
+          if (!mounted) return;
+          if (result.error != null) {
+            KansoToast.show(
+              context,
+              message: result.error!,
+              tone: KansoStatusKind.error,
+              duration: const Duration(seconds: 4),
+            );
+          } else {
+            final grpSuffix =
+                result.groupCount > 0 ? ' · ${result.groupCount} 个分组' : '';
+            KansoToast.show(
+              context,
+              message:
+                  '已导入 ${result.nodeCount} 个节点$grpSuffix（${result.format}）',
+              tone: KansoStatusKind.good,
+            );
+          }
+        },
       ),
     );
   }
@@ -168,6 +154,10 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
           child: Row(
             children: <Widget>[
               Text('节点', style: KansoTypography.titlePage(t.textPrimary)),
+              if (state.nodes.isNotEmpty) ...<Widget>[
+                const SizedBox(width: KansoSpacing.s8),
+                KansoRuleChip(label: '${state.nodes.length}'),
+              ],
               const Spacer(),
               FilledButton.icon(
                 onPressed: _openImportSheet,
@@ -270,6 +260,137 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                     );
                   },
                 ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ImportSubscriptionSheet extends ConsumerStatefulWidget {
+  const _ImportSubscriptionSheet({required this.onImported});
+
+  final void Function(
+    ({
+      String? error,
+      int nodeCount,
+      int groupCount,
+      String format,
+      List<String> warnings,
+    }) result,
+  ) onImported;
+
+  @override
+  ConsumerState<_ImportSubscriptionSheet> createState() =>
+      _ImportSubscriptionSheetState();
+}
+
+class _ImportSubscriptionSheetState
+    extends ConsumerState<_ImportSubscriptionSheet> {
+  final _controller = TextEditingController();
+  bool _loading = false;
+  String? _inlineError;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submitRaw(String raw) async {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      setState(() => _inlineError = '请先输入订阅链接、YAML 或节点 URI');
+      return;
+    }
+    setState(() {
+      _loading = true;
+      _inlineError = null;
+    });
+    final res = await ref
+        .read(kansoAppProvider.notifier)
+        .importSubscriptionText(trimmed);
+    if (!mounted) return;
+    if (res.error != null) {
+      setState(() {
+        _loading = false;
+        _inlineError = res.error;
+      });
+      widget.onImported(res);
+      return;
+    }
+    Navigator.of(context).pop();
+    widget.onImported(res);
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const <String>['yaml', 'yml', 'txt', 'conf'],
+      );
+      if (result.isEmpty) return;
+      final path = result.first.path;
+      if (path == null || path.isEmpty) return;
+      final content = await File(path).readAsString();
+      _controller.text = content;
+      await _submitRaw(content);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _inlineError = '读取本地文件失败：$e');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        Text(
+          '支持订阅链接（http/https）、Clash/Mihomo YAML、Base64 或多行节点 URI（VLESS / SS / Trojan / Hy2 / VMess / TUIC / AnyTLS）。',
+          style: KansoTypography.bodySecondary(t.textSecondary),
+        ),
+        const SizedBox(height: KansoSpacing.s12),
+        TextField(
+          controller: _controller,
+          maxLines: 6,
+          enabled: !_loading,
+          decoration: const InputDecoration(
+            hintText: '粘贴 https://... 订阅链接，或直接粘贴 YAML / URI 内容...',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        if (_inlineError != null) ...<Widget>[
+          const SizedBox(height: KansoSpacing.s8),
+          KansoInlineBanner(
+            message: _inlineError!,
+            tone: KansoStatusKind.error,
+            onDismiss: () => setState(() => _inlineError = null),
+          ),
+        ],
+        const SizedBox(height: KansoSpacing.s12),
+        Row(
+          children: <Widget>[
+            OutlinedButton.icon(
+              onPressed: _loading ? null : _pickFile,
+              icon: const Icon(Icons.folder_open_rounded, size: 17),
+              label: const Text('选择文件'),
+            ),
+            const SizedBox(width: KansoSpacing.s12),
+            Expanded(
+              child: FilledButton(
+                onPressed: _loading ? null : () => _submitRaw(_controller.text),
+                child: _loading
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('解析并导入'),
+              ),
+            ),
+          ],
         ),
       ],
     );

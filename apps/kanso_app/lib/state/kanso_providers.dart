@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/kanso_design.dart';
@@ -167,22 +172,139 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(settings: next);
   }
 
-  Future<String?> importSubscriptionText(String raw) async {
+  Future<({
+    String? error,
+    int nodeCount,
+    int groupCount,
+    String format,
+    List<String> warnings,
+  })> importSubscriptionText(String raw) async {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return (
+        error: '请输入订阅链接、YAML 或节点 URI 内容',
+        nodeCount: 0,
+        groupCount: 0,
+        format: '',
+        warnings: const <String>[],
+      );
+    }
+
+    String payload = trimmed;
+    final singleLine = !trimmed.contains('\n') && !trimmed.contains('\r');
+    final lower = trimmed.toLowerCase();
+    if (singleLine &&
+        (lower.startsWith('http://') || lower.startsWith('https://'))) {
+      final fetched = await _fetchSubscriptionUrl(trimmed);
+      if (fetched.error != null) {
+        state = state.copyWith(lastBannerMessage: fetched.error);
+        return (
+          error: fetched.error,
+          nodeCount: 0,
+          groupCount: 0,
+          format: 'url',
+          warnings: const <String>[],
+        );
+      }
+      payload = fetched.body!;
+    }
+
     try {
       final bridge = ref.read(kansoBridgeProvider);
-      final res = await bridge.importSubscriptionText(raw);
+      final res = await bridge.importSubscriptionText(payload);
+      if (res.nodes.isEmpty) {
+        final detail = res.warnings.isNotEmpty
+            ? res.warnings.first
+            : '请检查内容是否为有效的 Clash/Mihomo YAML、Base64 订阅或节点 URI';
+        final msg = '未解析出任何可用节点：$detail';
+        state = state.copyWith(
+          lastImportWarnings: res.warnings,
+          lastBannerMessage: msg,
+        );
+        return (
+          error: msg,
+          nodeCount: 0,
+          groupCount: res.groups.length,
+          format: res.detectedFormat,
+          warnings: res.warnings,
+        );
+      }
       state = state.copyWith(
         nodes: res.nodes,
         groups: res.groups,
-        activeNodeName: res.nodes.isEmpty ? null : res.nodes.first.displayName,
+        activeNodeName: res.nodes.first.displayName,
         lastImportWarnings: res.warnings,
         clearBanner: true,
       );
-      return null;
+      return (
+        error: null,
+        nodeCount: res.nodes.length,
+        groupCount: res.groups.length,
+        format: res.detectedFormat,
+        warnings: res.warnings,
+      );
     } catch (e) {
       final msg = e is StateError ? e.message : e.toString();
       state = state.copyWith(lastBannerMessage: msg);
-      return msg;
+      return (
+        error: msg,
+        nodeCount: 0,
+        groupCount: 0,
+        format: '',
+        warnings: const <String>[],
+      );
+    }
+  }
+
+  static Future<({String? body, String? error})> _fetchSubscriptionUrl(
+    String rawUrl,
+  ) async {
+    if (kIsWeb) {
+      return (body: null, error: '当前环境不支持直接拉取订阅链接');
+    }
+    final uri = Uri.tryParse(rawUrl);
+    if (uri == null || !uri.hasAuthority) {
+      return (body: null, error: '订阅链接格式无效');
+    }
+    const maxBytes = 16 * 1024 * 1024;
+    const timeout = Duration(seconds: 15);
+    HttpClient? client;
+    try {
+      client = HttpClient()..connectionTimeout = timeout;
+      final req = await client.getUrl(uri).timeout(timeout);
+      req.followRedirects = true;
+      req.maxRedirects = 5;
+      req.headers.set(
+        HttpHeaders.userAgentHeader,
+        'clash.meta/1.19 Kanso/0.1',
+      );
+      req.headers.set(HttpHeaders.acceptHeader, '*/*');
+      final res = await req.close().timeout(timeout);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        return (body: null, error: '订阅链接下载失败（HTTP ${res.statusCode}）');
+      }
+      final chunks = <int>[];
+      await for (final part in res.timeout(timeout)) {
+        chunks.addAll(part);
+        if (chunks.length > maxBytes) {
+          return (body: null, error: '订阅内容超过 16 MiB 安全上限');
+        }
+      }
+      if (chunks.isEmpty) {
+        return (body: null, error: '订阅链接返回了空内容');
+      }
+      final text = utf8.decode(chunks, allowMalformed: true).trim();
+      return (body: text, error: null);
+    } on TimeoutException {
+      return (body: null, error: '订阅链接下载超时（15s）');
+    } on SocketException {
+      return (body: null, error: '无法连接订阅服务器，请检查网络或链接');
+    } on HandshakeException {
+      return (body: null, error: '订阅服务器 TLS 握手失败');
+    } catch (e) {
+      return (body: null, error: '订阅链接下载失败：$e');
+    } finally {
+      client?.close(force: true);
     }
   }
 
