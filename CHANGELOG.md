@@ -2,6 +2,22 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.2] — Live XoEngine Proxy, XHTTP & Editable Node Sheet
+
+### Highlights
+- **Live HTTP/2 XHTTP Client (`xo-proto`)**: Implemented `stream-one`, `stream-up`, and `packet-up` over `h2 0.4.21` (`tokio::io::duplex`), default `["h2", "http/1.1"]` ALPN when TLS ALPN is omitted, duplicate header guards, and wired `XoTransportSpec::XHttp` into `XoVlessOutbound` (with explicit `XoError::FeatureDeferred` for other unwired VLESS transports).
+- **Embedded Live `XoEngine` Proxy (`xo-ctl` / `kanso_app`)**: Wired real HTTP (`7890`) + SOCKS5 (`7891`) local listeners, real `HKCU` system proxy synchronization (auto-restored on exit), and 1-second live telemetry polling (speed, cumulative bytes, recent X-Ray events).
+- **4-Tab Editable Node Editor (`kanso_app`)**: Added `基础 / 协议与加密 / 安全与传输 / JSON` lossless editor sheet and encryption badges on node cards / Outbound strip.
+- **iOS C ABI Header Sync (`xo-ffi`)**: Synced `crates/xo-ffi/include/xo_ffi.h` with `cbindgen 0.29.4` output (`uintptr_t`, constants, doc comments).
+
+## [0.1.1] — Bento Dashboard, Motion & Subscription Import
+
+### Highlights
+- **4-Row Bento Overview**: Real exit IP lookup, RSS memory telemetry, Google/GitHub service probes, quick switches, live connection table, and window pin toggle.
+- **Motion & Insights Suite**: Spring anchored popup menus, halo empty emblem, radial tick gauge, animated sheets, and upgraded Insights monitor/analytics pages.
+- **Subscription Import Fixes**: Added HTTP/HTTPS subscription URL fetching, local file import, and strict rejection of 0-node parses.
+- **Window Controls**: Wired minimize/maximize/close caption button handlers and double-tap title bar maximize.
+
 ## [0.1.0] — Initial Public Release
 
 ### Highlights
