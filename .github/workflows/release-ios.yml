@@ -2,6 +2,11 @@ name: Release iOS (Unsigned IPA for TrollStore & Sideload)
 
 on:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional GitHub Release tag (e.g. v0.1.0). Leave empty for Artifact only."
+        required: false
+        type: string
   push:
     tags: ["v*"]
 
@@ -13,6 +18,8 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
@@ -44,23 +51,54 @@ jobs:
         run: |
           flutter pub get
           flutter build ios --release --no-codesign
-      - name: Package Payload into Kanso-iOS-unsigned.ipa
+      - name: Package Payload into Kanso-iOS-unsigned.ipa and SHA-256
         shell: bash
         run: |
-          rm -rf dist/Payload dist/Kanso-iOS-unsigned.ipa
+          rm -rf dist/Payload dist/Kanso-iOS-unsigned.ipa dist/Kanso-iOS-unsigned.ipa.sha256
           mkdir -p dist/Payload
           cp -R apps/kanso_app/build/ios/iphoneos/Runner.app dist/Payload/
           cd dist
           zip -r -9 Kanso-iOS-unsigned.ipa Payload
           rm -rf Payload
+          HASH="$(shasum -a 256 Kanso-iOS-unsigned.ipa | awk '{print $1}')"
+          echo "$HASH  Kanso-iOS-unsigned.ipa" > Kanso-iOS-unsigned.ipa.sha256
+          echo "IOS_SHA256=$HASH" >> "$GITHUB_ENV"
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
           name: Kanso-iOS-unsigned-ipa
-          path: dist/Kanso-iOS-unsigned.ipa
-      - name: Publish to GitHub Release (on tag push)
-        if: startsWith(github.ref, 'refs/tags/v')
+          path: |
+            dist/Kanso-iOS-unsigned.ipa
+            dist/Kanso-iOS-unsigned.ipa.sha256
+      - name: Prepare release notes
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
+        shell: bash
+        env:
+          TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          cat > dist/release-notes-ios.md <<EOF
+          ## Kanso ${TARGET_TAG} — 简素 · powered by Xo 纯 Rust 代理内核
+
+          > 本版本产物由公开的 GitHub Actions 流水线从源码直接构建，采用 **AGPL-3.0-only** 开源许可。
+
+          ### 📱 iOS（免签 IPA，专供巨魔 / 自签）
+          - 文件：\`Kanso-iOS-unsigned.ipa\`
+          - SHA-256：\`${IOS_SHA256}\`
+          - 支持：**巨魔（TrollStore）** 与 **AltStore / SideStore / Sideloadly / ESign / Feather** 自签安装。
+          - 当前说明：CI 工程暂未在 macOS Xcode 中绑定 \`KansoTunnel\` / \`KansoWidgets\` 扩展 Target，现阶段 IPA 仅包含主 App 壳。
+
+          ### 变更摘要
+          详见仓库 \`CHANGELOG.md\` 及下方 GitHub 自动生成的提交变更记录。
+          EOF
+      - name: Publish to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.release_tag != ''
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/Kanso-iOS-unsigned.ipa
+          tag_name: ${{ inputs.release_tag || github.ref_name }}
+          name: Kanso ${{ inputs.release_tag || github.ref_name }}
+          body_path: dist/release-notes-ios.md
+          append_body: true
           generate_release_notes: true
+          files: |
+            dist/Kanso-iOS-unsigned.ipa
+            dist/Kanso-iOS-unsigned.ipa.sha256
