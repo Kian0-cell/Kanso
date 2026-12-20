@@ -64,6 +64,167 @@ pub fn grpc_tun_path(service_name: &str, multi_mode: bool) -> String {
     format!("/{svc}/{method}")
 }
 
+/// Configuration for live gRPC (`gun` / `multiMode`) client streams.
+#[derive(Debug, Clone)]
+pub struct XoGrpcConfig {
+    /// gRPC service name (e.g. `"GunService"`).
+    pub service_name: String,
+    /// Optional `:authority` override.
+    pub authority: Option<String>,
+    /// Use `TunMulti` path when `true`, `Tun` otherwise.
+    pub multi_mode: bool,
+}
+
+const GRPC_DUPLEX_BUF: usize = if cfg!(feature = "ios-low-mem") {
+    32 * 1024
+} else {
+    128 * 1024
+};
+const GRPC_CHUNK_BUF: usize = 16 * 1024;
+
+/// Dial an `XoStream` tunnelled over HTTP/2 gRPC (`gun` / `multiMode`).
+pub async fn dial_grpc_stream(
+    endpoint: &crate::addr::XoEndpoint,
+    transport: &std::sync::Arc<dyn crate::traits::XoTransport>,
+    security: &std::sync::Arc<dyn crate::traits::XoSecurity>,
+    cfg: &XoGrpcConfig,
+    ctx: &mut crate::traits::XoDialContext,
+) -> Result<Box<dyn crate::traits::XoStream>, XoError> {
+    let authority = cfg
+        .authority
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&endpoint.host)
+        .to_owned();
+    let raw = transport.dial(endpoint, ctx).await?;
+    let secured = security.wrap(raw, &authority).await?;
+    dial_grpc_over_io(secured.stream, &authority, cfg).await
+}
+
+/// Perform HTTP/2 handshake over an already-secured `XoStream` and pump gRPC `gun` frames.
+pub async fn dial_grpc_over_io(
+    io: Box<dyn crate::traits::XoStream>,
+    authority: &str,
+    cfg: &XoGrpcConfig,
+) -> Result<Box<dyn crate::traits::XoStream>, XoError> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let (h2_send, conn) = h2::client::Builder::new()
+        .initial_window_size(4 * 1024 * 1024)
+        .initial_connection_window_size(8 * 1024 * 1024)
+        .handshake(io)
+        .await
+        .map_err(|e| XoError::TransportError(format!("gRPC h2 handshake: {e}")))?;
+
+    tokio::spawn(async move {
+        if let Err(err) = conn.await {
+            tracing::debug!(target: "xo::proto", error = %err, "gRPC h2 connection closed");
+        }
+    });
+
+    let mut sender = h2_send
+        .ready()
+        .await
+        .map_err(|e| XoError::TransportError(format!("gRPC h2 ready: {e}")))?;
+    let req = build_grpc_request(authority, &cfg.service_name, cfg.multi_mode)?;
+    let (resp_fut, mut send_stream) = sender
+        .send_request(req, false)
+        .map_err(|e| XoError::TransportError(format!("gRPC send_request: {e}")))?;
+
+    let (client_io, bridge_io) = tokio::io::duplex(GRPC_DUPLEX_BUF);
+    let (mut bridge_rx, mut bridge_tx) = tokio::io::split(bridge_io);
+
+    // Uplink pump: raw bytes -> 5B gRPC gun frame -> h2 DATA
+    tokio::spawn(async move {
+        let mut buf = vec![0u8; GRPC_CHUNK_BUF];
+        loop {
+            let n = match bridge_rx.read(&mut buf).await {
+                Ok(0) | Err(_) => {
+                    let _ = send_stream.send_data(Bytes::new(), true);
+                    break;
+                }
+                Ok(n) => n,
+            };
+            let Some(slice) = buf.get(..n) else {
+                break;
+            };
+            let frame = encode_grpc_gun_frame(slice);
+            let mut off = 0usize;
+            while off < frame.len() {
+                let rem = frame.len().saturating_sub(off);
+                send_stream.reserve_capacity(rem);
+                let granted = match std::future::poll_fn(|cx| send_stream.poll_capacity(cx)).await {
+                    Some(Ok(cap)) if cap > 0 => cap,
+                    _ => return,
+                };
+                let take = rem.min(granted);
+                let end = off.saturating_add(take);
+                let Some(chunk) = frame.get(off..end) else {
+                    return;
+                };
+                if send_stream
+                    .send_data(Bytes::copy_from_slice(chunk), false)
+                    .is_err()
+                {
+                    return;
+                }
+                off = end;
+            }
+        }
+    });
+
+    // Downlink pump: h2 DATA -> decode 5B gRPC gun frame -> raw bytes
+    tokio::spawn(async move {
+        let resp = match resp_fut.await {
+            Ok(r) => r,
+            Err(err) => {
+                tracing::debug!(target: "xo::proto", error = %err, "gRPC response error");
+                let _ = bridge_tx.shutdown().await;
+                return;
+            }
+        };
+        if !resp.status().is_success() {
+            tracing::warn!(
+                target: "xo::proto",
+                status = %resp.status(),
+                "gRPC server returned non-2xx status"
+            );
+            let _ = bridge_tx.shutdown().await;
+            return;
+        }
+        let mut body = resp.into_body();
+        let mut pending = Vec::new();
+        while let Some(frame) = body.data().await {
+            let Ok(data) = frame else {
+                break;
+            };
+            let len = data.len();
+            pending.extend_from_slice(&data);
+            let _ = body.flow_control().release_capacity(len);
+            loop {
+                match decode_grpc_gun_frame(&pending) {
+                    Ok(Some((payload, consumed))) => {
+                        pending.drain(..consumed);
+                        if !payload.is_empty() && bridge_tx.write_all(&payload).await.is_err() {
+                            return;
+                        }
+                    }
+                    Ok(None) => break,
+                    Err(err) => {
+                        tracing::debug!(target: "xo::proto", error = %err, "gRPC frame decode error");
+                        let _ = bridge_tx.shutdown().await;
+                        return;
+                    }
+                }
+            }
+        }
+        let _ = bridge_tx.shutdown().await;
+    });
+
+    Ok(Box::new(client_io) as Box<dyn crate::traits::XoStream>)
+}
+
 /// Verify `h2` version compatibility at runtime using `http::Request`.
 pub fn build_grpc_request(authority: &str, service_name: &str, multi_mode: bool) -> Result<http::Request<()>, XoError> {
     let path = grpc_tun_path(service_name, multi_mode);
@@ -153,5 +314,50 @@ mod tests {
 
         // Incomplete frame returns None without panicking
         assert!(decode_grpc_gun_frame(&frame[..4]).unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn grpc_gun_h2_echo_roundtrip() {
+        let (client_io, server_io) = tokio::io::duplex(256 * 1024);
+        tokio::spawn(async move {
+            let mut conn = h2::server::handshake(server_io).await.unwrap();
+            while let Some(Ok((req, mut respond))) = conn.accept().await {
+                assert_eq!(req.uri().path(), "/myservice/Tun");
+                tokio::spawn(async move {
+                    let mut body = req.into_body();
+                    let mut send = respond
+                        .send_response(
+                            http::Response::builder()
+                                .status(200)
+                                .header("content-type", "application/grpc")
+                                .body(())
+                                .unwrap(),
+                            false,
+                        )
+                        .unwrap();
+                    while let Some(Ok(chunk)) = body.data().await {
+                        let _ = body.flow_control().release_capacity(chunk.len());
+                        if send.send_data(chunk, false).is_err() {
+                            break;
+                        }
+                    }
+                    let _ = send.send_data(Bytes::new(), true);
+                });
+            }
+        });
+        let cfg = XoGrpcConfig {
+            service_name: "myservice".into(),
+            authority: Some("example.com".into()),
+            multi_mode: false,
+        };
+        let mut s = dial_grpc_over_io(Box::new(client_io), "example.com", &cfg)
+            .await
+            .unwrap();
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        s.write_all(b"hello-grpc-gun").await.unwrap();
+        s.flush().await.unwrap();
+        let mut buf = [0u8; 14];
+        s.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"hello-grpc-gun");
     }
 }

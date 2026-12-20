@@ -8,6 +8,7 @@ pub mod ja4_check;
 pub mod profile;
 pub mod provider;
 pub mod reality;
+pub mod reality_client;
 
 pub use client_hello::{
     MAX_TLS_RECORD_BYTES, XoParsedClientHello, XoTlsRecordReassembler, parse_client_hello,
@@ -23,3 +24,4 @@ pub use reality::{
     decode_short_id, derive_auth_key, encode_session_id_plaintext, open_session_id,
     seal_session_id, sign_reality_cert_hmac, verify_reality_cert_hmac,
 };
+pub use reality_client::{XoRealityStream, XoRealityTlsResult, connect_reality};

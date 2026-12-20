@@ -3,6 +3,7 @@
 //! Salamander obfuscation, and rate-limited Brutal congestion control.
 
 pub mod brutal;
+pub mod client;
 pub mod obfs;
 pub mod protocol;
 
@@ -14,6 +15,7 @@ use xo_core::XoError;
 use xo_tls::ensure_crypto_provider;
 
 pub use brutal::{POLITE_DEFAULT_CAP_BPS, XoBrutalControllerFactory, negotiate_brutal_bps};
+pub use client::{XoHysteria2Outbound, decode_h3_response_headers, encode_h3_auth_headers};
 pub use obfs::{XoSalamanderObfs, gecko_split_long_header};
 pub use protocol::{
     HY2_TCP_REQ_ID, XoHy2UdpMessage, XoHy2UdpReassembler, decode_quic_varint, decode_tcp_response,
@@ -160,8 +162,12 @@ impl rustls::client::danger::ServerCertVerifier for Hy2SkipVerify {
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
         vec![
             rustls::SignatureScheme::ECDSA_NISTP256_SHA256,
+            rustls::SignatureScheme::ECDSA_NISTP384_SHA384,
             rustls::SignatureScheme::ED25519,
             rustls::SignatureScheme::RSA_PSS_SHA256,
+            rustls::SignatureScheme::RSA_PSS_SHA384,
+            rustls::SignatureScheme::RSA_PSS_SHA512,
+            rustls::SignatureScheme::RSA_PKCS1_SHA256,
         ]
     }
 }

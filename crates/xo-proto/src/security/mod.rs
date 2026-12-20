@@ -1,7 +1,9 @@
 //! Layer 2 security envelope wrappers (`None`, `Tls`, `Reality` deferred to 2B).
 
 use xo_core::{XoError, XoSecuritySpec};
-use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
+use xo_tls::{
+    XoRealityConfig, XoTlsConnectOptions, XoTlsProfile, connect_reality, connect_tls,
+};
 
 use crate::traits::{XoBoxFuture, XoSecuredStream, XoSecurity, XoStream};
 
@@ -67,6 +69,34 @@ impl XoSecurity for XoStandardTlsSecurity {
     }
 }
 
+/// XTLS-REALITY TLS 1.3 security wrapper (with `X25519MLKEM768` support).
+#[derive(Debug, Clone)]
+pub struct XoRealitySecurity {
+    /// Parsed REALITY config (`sni`, `server_public_key`, `short_id`, `support_x25519_mlkem768`).
+    pub config: XoRealityConfig,
+    /// Optional ALPN list override for carrier framing (`["h2"]`, `["http/1.1"]`, etc.).
+    pub alpn: Vec<String>,
+}
+
+impl XoSecurity for XoRealitySecurity {
+    fn wrap<'a>(
+        &'a self,
+        stream: Box<dyn XoStream>,
+        _target_sni: &'a str,
+    ) -> XoBoxFuture<'a, Result<XoSecuredStream, XoError>> {
+        let cfg = self.config.clone();
+        let alpn = self.alpn.clone();
+        Box::pin(async move {
+            let secured = connect_reality(stream, &cfg, &alpn).await?;
+            Ok(XoSecuredStream {
+                stream: Box::new(secured.stream),
+                alpn: secured.alpn,
+                is_tls13: true,
+            })
+        })
+    }
+}
+
 /// Build an `XoSecurity` implementation from `XoSecuritySpec`.
 pub fn build_security(spec: &XoSecuritySpec) -> Result<Box<dyn XoSecurity>, XoError> {
     match spec {
@@ -89,9 +119,27 @@ pub fn build_security(spec: &XoSecuritySpec) -> Result<Box<dyn XoSecurity>, XoEr
                 skip_cert_verify: *skip_cert_verify,
             }))
         }
-        XoSecuritySpec::Reality { .. } => Err(XoError::FeatureDeferred(
-            "REALITY handshake lands in Phase 2B".into(),
-        )),
+        XoSecuritySpec::Reality {
+            sni,
+            fingerprint,
+            public_key,
+            short_id,
+            spider_x,
+            support_x25519_mlkem768,
+        } => {
+            let cfg = XoRealityConfig::from_strings(
+                sni,
+                public_key,
+                short_id,
+                fingerprint.as_deref(),
+                *support_x25519_mlkem768,
+                spider_x.clone(),
+            )?;
+            Ok(Box::new(XoRealitySecurity {
+                config: cfg,
+                alpn: Vec::new(),
+            }))
+        }
         XoSecuritySpec::Noise => Err(XoError::ProtocolDeferred("Noise/WireGuard".into())),
     }
 }

@@ -13,7 +13,29 @@ use xo_core::XoError;
 
 use crate::addr::{XoEndpoint, XoTargetAddr};
 use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoSecurity, XoStream, XoTransport, XoUdpRelay};
+use crate::transport::grpc::{XoGrpcConfig, dial_grpc_stream};
+use crate::transport::httpupgrade::upgrade_http_upgrade;
+use crate::transport::ws::{XoWsConfig, upgrade_websocket};
 use crate::transport::xhttp::{XoXHttpConfig, dial_xhttp_stream};
+
+/// Carrier transport layer wrapped beneath VLESS (and optional VLESS Encryption).
+#[derive(Debug, Clone)]
+pub enum XoVlessCarrier {
+    /// Raw TCP (optionally wrapped by TLS / REALITY).
+    Raw,
+    /// HTTP/2 XHTTP (SplitHTTP) `stream-one` / `stream-up` / `packet-up`.
+    XHttp(XoXHttpConfig),
+    /// WebSocket framing over TLS/plain TCP.
+    WebSocket(XoWsConfig),
+    /// HTTPUpgrade `101 Switching Protocols` framing.
+    HttpUpgrade {
+        path: String,
+        host: Option<String>,
+        headers: std::collections::BTreeMap<String, String>,
+    },
+    /// HTTP/2 gRPC (`gun` / `multiMode`).
+    Grpc(XoGrpcConfig),
+}
 
 /// VLESS command codes (note: VLESS order is `cmd -> port -> atyp -> addr`!).
 pub const VLESS_CMD_TCP: u8 = 0x01;
@@ -122,7 +144,7 @@ pub async fn read_vless_response_header<S: AsyncReadExt + Unpin>(stream: &mut S)
 }
 
 /// VLESS outbound connector supporting TCP, Vision flow control, XHTTP,
-/// post-quantum `mlkem768x25519plus` VLESS Encryption, and XUDP relay.
+/// WebSocket, gRPC, HTTPUpgrade, post-quantum `mlkem768x25519plus` VLESS Encryption, and XUDP relay.
 pub struct XoVlessOutbound {
     label: String,
     endpoint: XoEndpoint,
@@ -130,7 +152,7 @@ pub struct XoVlessOutbound {
     flow: Option<String>,
     transport: Arc<dyn XoTransport>,
     security: Arc<dyn XoSecurity>,
-    xhttp: Option<XoXHttpConfig>,
+    carrier: XoVlessCarrier,
     encryption: Option<encryption::XoVlessEncryptionClient>,
 }
 
@@ -167,7 +189,7 @@ impl XoVlessOutbound {
             flow,
             transport,
             security,
-            xhttp: None,
+            carrier: XoVlessCarrier::Raw,
             encryption,
         })
     }
@@ -175,17 +197,54 @@ impl XoVlessOutbound {
     /// Attach XHTTP (SplitHTTP) framing so VLESS streams tunnel over HTTP/2.
     #[must_use]
     pub fn with_xhttp(mut self, cfg: XoXHttpConfig) -> Self {
-        self.xhttp = Some(cfg);
+        self.carrier = XoVlessCarrier::XHttp(cfg);
+        self
+    }
+
+    /// Attach a carrier transport (`XHttp` / `WebSocket` / `HttpUpgrade` / `Grpc`).
+    #[must_use]
+    pub fn with_carrier(mut self, carrier: XoVlessCarrier) -> Self {
+        self.carrier = carrier;
         self
     }
 
     async fn open_carrier(&self, ctx: &mut XoDialContext) -> Result<Box<dyn XoStream>, XoError> {
-        if let Some(ref xhttp) = self.xhttp {
-            dial_xhttp_stream(&self.endpoint, &self.transport, &self.security, xhttp, ctx).await
-        } else {
-            let raw = self.transport.dial(&self.endpoint, ctx).await?;
-            let secured = self.security.wrap(raw, &self.endpoint.host).await?;
-            Ok(secured.stream)
+        match &self.carrier {
+            XoVlessCarrier::Raw => {
+                let raw = self.transport.dial(&self.endpoint, ctx).await?;
+                let secured = self.security.wrap(raw, &self.endpoint.host).await?;
+                Ok(secured.stream)
+            }
+            XoVlessCarrier::XHttp(xhttp) => {
+                dial_xhttp_stream(&self.endpoint, &self.transport, &self.security, xhttp, ctx).await
+            }
+            XoVlessCarrier::WebSocket(ws_cfg) => {
+                let raw = self.transport.dial(&self.endpoint, ctx).await?;
+                let sni = if ws_cfg.host.trim().is_empty() {
+                    self.endpoint.host.as_str()
+                } else {
+                    ws_cfg.host.as_str()
+                };
+                let secured = self.security.wrap(raw, sni).await?;
+                upgrade_websocket(secured.stream, ws_cfg, None).await
+            }
+            XoVlessCarrier::HttpUpgrade {
+                path,
+                host,
+                headers,
+            } => {
+                let raw = self.transport.dial(&self.endpoint, ctx).await?;
+                let effective_host = host
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(&self.endpoint.host);
+                let secured = self.security.wrap(raw, effective_host).await?;
+                upgrade_http_upgrade(secured.stream, effective_host, path, headers).await
+            }
+            XoVlessCarrier::Grpc(grpc_cfg) => {
+                dial_grpc_stream(&self.endpoint, &self.transport, &self.security, grpc_cfg, ctx).await
+            }
         }
     }
 
