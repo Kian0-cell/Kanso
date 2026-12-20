@@ -211,7 +211,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
             eprintln!("  FAILS({label}): {:?}", fail_samples);
         }
 
-        // Balanced 4 MiB single-stream check (avoids heavy exit bursts / Cloudflare 429)
+        // Real 25 MiB single-stream download via curl (Cloudflare rejects 100 MiB with HTTP 403)
         let proxy = format!("http://127.0.0.1:{port}");
         let dl = std::process::Command::new("curl.exe")
             .args([
@@ -221,19 +221,19 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
                 "-w",
                 "code=%{http_code} size=%{size_download} time=%{time_total} speed=%{speed_download}",
                 "--max-time",
-                "20",
+                "25",
                 "-x",
                 &proxy,
-                "https://speed.cloudflare.com/__down?bytes=4194304",
+                "https://speed.cloudflare.com/__down?bytes=26214400",
             ])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_default();
 
-        // Balanced 2-stream parallel sample (2 x 4 MiB = 8 MiB total)
+        // Real 4-stream parallel download (4 x 25 MiB = 100 MiB total) to measure sustained Mbps
         let t_par = std::time::Instant::now();
         let mut par_handles = Vec::new();
-        for _ in 0..2usize {
+        for _ in 0..4usize {
             let p = proxy.clone();
             par_handles.push(std::thread::spawn(move || {
                 let out = std::process::Command::new("curl.exe")
@@ -244,10 +244,10 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
                         "-w",
                         "%{size_download}",
                         "--max-time",
-                        "20",
+                        "25",
                         "-x",
                         &p,
-                        "https://speed.cloudflare.com/__down?bytes=4194304",
+                        "https://speed.cloudflare.com/__down?bytes=26214400",
                     ])
                     .output();
                 out.ok()
@@ -267,13 +267,126 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
         std::thread::sleep(std::time::Duration::from_millis(800));
         let tel = get_live_telemetry();
         eprintln!(
-            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl=[{dl}] par2x4m={par_bytes}B/{par_ms}ms ({par_mbps:.2} Mbps) active_after={} total_conns={} up={} down={}",
+            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl=[{dl}] par4x25m={par_bytes}B/{par_ms}ms ({par_mbps:.2} Mbps) active_after={} total_conns={} up={} down={}",
             tel.active_conns, tel.total_conns, tel.bytes_up, tel.bytes_down
         );
         stop_live_proxy();
         if ok_cnt != 16 {
             return Err(format!("mode {label} had {ok_cnt}/16 burst successes"));
         }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires locally saved YunYoo-DE-Xo node in %APPDATA%"]
+fn live_yunyoo_youtube_matrix() -> Result<(), String> {
+    init_log();
+    let base_json = load_yunyoo_node_json()?;
+    let base_val: serde_json::Value =
+        serde_json::from_str(&base_json).map_err(|e| format!("parse nodeJson: {e}"))?;
+
+    let test_urls = [
+        "https://www.youtube.com/",
+        "https://www.youtube.com/sw.js",
+        "https://www.youtube.com/robots.txt",
+        "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg",
+        "https://www.gstatic.com/youtube/img/branding/favicon/favicon_144x144.png",
+        "https://www.google.com/generate_204",
+        "https://github.com/robots.txt",
+        "https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false",
+    ];
+
+    for &(label, mode, port) in &[
+        ("auto", "auto", 17920u16),
+        ("packet-up", "packet-up", 17922u16),
+        ("stream-one", "stream-one", 17924u16),
+        ("stream-up", "stream-up", 17926u16),
+    ] {
+        let mut node = base_val.clone();
+        if let Some(t) = node
+            .pointer_mut("/spec/transport")
+            .and_then(|v| v.as_object_mut())
+        {
+            t.insert("mode".into(), serde_json::Value::String(mode.into()));
+        }
+        let json = serde_json::to_string(&node).map_err(|e| format!("ser: {e}"))?;
+        start_live_proxy(&json, "global", port, port + 1, false)
+            .map_err(|e| format!("start {label}: {e}"))?;
+        let proxy = format!("http://127.0.0.1:{port}");
+        eprintln!("=== MODE {label} ===");
+        let mut handles = Vec::new();
+        for url in test_urls {
+            let p = proxy.clone();
+            handles.push(std::thread::spawn(move || {
+                let is_post = url.contains("visitor_id");
+                let mut cmd = std::process::Command::new("curl.exe");
+                cmd.args([
+                    "-sS",
+                    "-o",
+                    "NUL",
+                    "-w",
+                    "code=%{http_code} size=%{size_download} ttfb=%{time_starttransfer} tot=%{time_total}",
+                    "--max-time",
+                    "12",
+                    "-x",
+                    &p,
+                ]);
+                if is_post {
+                    cmd.args([
+                        "-X",
+                        "POST",
+                        "-H",
+                        "Content-Type: application/json",
+                        "-d",
+                        r#"{"context":{"client":{"clientName":"WEB","clientVersion":"2.20261201.00.00"}}}"#,
+                    ]);
+                }
+                cmd.arg(url);
+                let out = cmd.output();
+                match out {
+                    Ok(o) => format!(
+                        "{} -> exit={:?} {} err=[{}]",
+                        url,
+                        o.status.code(),
+                        String::from_utf8_lossy(&o.stdout).trim(),
+                        String::from_utf8_lossy(&o.stderr).trim().replace('\n', " ")
+                    ),
+                    Err(e) => format!("{url} -> spawn_err={e}"),
+                }
+            }));
+        }
+        for h in handles {
+            if let Ok(line) = h.join() {
+                eprintln!("  {line}");
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        let tel = get_live_telemetry();
+        eprintln!(
+            "  SUMMARY active={} total={} up={} down={} dns_q={}",
+            tel.active_conns, tel.total_conns, tel.bytes_up, tel.bytes_down, tel.dns_total_queries
+        );
+        for c in &tel.active_conn_list {
+            eprintln!(
+                "    STILL_ACTIVE {} {} up={} down={} hs_us={}",
+                c.inbound_proto, c.target_display, c.bytes_up, c.bytes_down, c.t_handshake_us
+            );
+        }
+        for ev in tel.recent_events.iter().take(12) {
+            eprintln!(
+                "    EV {} {} reason={} up={} down={} hs_ms={} ttfb_ms={} end_ms={}",
+                ev.inbound_proto,
+                ev.target_display,
+                ev.end_reason,
+                ev.bytes_up,
+                ev.bytes_down,
+                ev.t_handshake_us / 1000,
+                ev.t_ttfb_us / 1000,
+                ev.t_end_us / 1000
+            );
+        }
+        stop_live_proxy();
     }
     Ok(())
 }

@@ -722,7 +722,7 @@ impl XoVlessEncStream {
         Poll::Ready(Ok(()))
     }
 
-    fn poll_fill_raw(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    fn poll_fill_raw(&mut self, cx: &mut Context<'_>, allow_clean_eof: bool) -> Poll<io::Result<bool>> {
         while self.raw_in_pos < self.raw_in_target {
             let Some(dst) = self.raw_in_buf.get_mut(self.raw_in_pos..self.raw_in_target) else {
                 return Poll::Ready(Err(io::Error::new(
@@ -735,6 +735,9 @@ impl XoVlessEncStream {
                 Poll::Ready(Ok(())) => {
                     let n = read_buf.filled().len();
                     if n == 0 {
+                        if allow_clean_eof && self.raw_in_pos == 0 {
+                            return Poll::Ready(Ok(false));
+                        }
                         return Poll::Ready(Err(io::Error::new(
                             io::ErrorKind::UnexpectedEof,
                             "VLESS encryption peer EOF",
@@ -751,7 +754,7 @@ impl XoVlessEncStream {
                 Poll::Pending => return Poll::Pending,
             }
         }
-        Poll::Ready(Ok(()))
+        Poll::Ready(Ok(true))
     }
 
     fn set_stage(&mut self, stage: ReadStage, target: usize) {
@@ -842,8 +845,10 @@ impl AsyncRead for XoVlessEncStream {
                 return res;
             }
 
-            match this.poll_fill_raw(cx) {
-                Poll::Ready(Ok(())) => {}
+            let allow_clean_eof = matches!(this.read_stage, ReadStage::NeedHeader);
+            match this.poll_fill_raw(cx, allow_clean_eof) {
+                Poll::Ready(Ok(true)) => {}
+                Poll::Ready(Ok(false)) => return Poll::Ready(Ok(())),
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Pending => return Poll::Pending,
             }

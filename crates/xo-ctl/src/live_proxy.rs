@@ -515,11 +515,9 @@ pub struct XoNodeProbeResult {
 /// 1. Builds the real `XoOutbound` from `node_json`.
 /// 2. Dials `www.google.com:443`, completes a real TLS 1.3 handshake (`aws-lc-rs`),
 ///    and sends `GET /generate_204` (catches deadlocks, framing bugs, auth & TLS failures).
-/// 3. When `measure_speed` is `true`, runs a balanced diagnostic sample against
-///    `speed.cloudflare.com` (`2` streams × `4 MiB` keep-alive chunks, stopping at
-///    `24 MiB` total or `6s`, whichever comes first; `1` stream / `8 MiB` under
-///    `ios-low-mem`). This avoids huge burst signatures and rate-limit `429`s while
-///    clearing TCP slow-start. Real user proxy traffic remains completely uncapped.
+/// 3. When `measure_speed` is `true`, streams `25 MiB` `keep-alive` chunks from
+///    `speed.cloudflare.com` across a `10s` sustained window (zero artificial speed cap)
+///    to measure true line rate without hitting Cloudflare's per-request `100 MiB` `403` limit.
 #[must_use]
 pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNodeProbeResult {
     let outbound = match validate_node_json(node_json).and_then(|n| build_outbound(&n)) {
@@ -711,17 +709,10 @@ async fn probe_download_speed(
     use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
     use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
 
-    const CHUNK_TARGET_BYTES: usize = 4 * 1024 * 1024;
+    const CHUNK_TARGET_BYTES: usize = 25 * 1024 * 1024;
     const MAX_HEADER_BYTES: usize = 16 * 1024;
-    #[cfg(not(feature = "ios-low-mem"))]
-    const MAX_TOTAL_BYTES: u64 = 24 * 1024 * 1024;
-    #[cfg(feature = "ios-low-mem")]
-    const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
-    #[cfg(not(feature = "ios-low-mem"))]
-    const SAMPLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(6);
-    #[cfg(feature = "ios-low-mem")]
-    const SAMPLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
-    let parallel_streams: usize = if cfg!(feature = "ios-low-mem") { 1 } else { 2 };
+    const SAMPLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
+    let parallel_streams: usize = if cfg!(feature = "ios-low-mem") { 1 } else { 4 };
 
     let total_bytes = Arc::new(AtomicU64::new(0));
     let started = Arc::new(AtomicBool::new(false));
@@ -761,10 +752,7 @@ async fn probe_download_speed(
                 let mut buf = vec![0u8; 64 * 1024];
 
                 'outer: loop {
-                    if cancel.is_cancelled()
-                        || total_bytes.load(Ordering::Relaxed) >= MAX_TOTAL_BYTES
-                    {
-                        cancel.cancel();
+                    if cancel.is_cancelled() {
                         break;
                     }
                     if let Ok(g) = first_start.lock()
@@ -793,10 +781,7 @@ async fn probe_download_speed(
                     let mut header_end: Option<usize> = None;
 
                     while this_body_bytes < expected_len {
-                        if cancel.is_cancelled()
-                            || total_bytes.load(Ordering::Relaxed) >= MAX_TOTAL_BYTES
-                        {
-                            cancel.cancel();
+                        if cancel.is_cancelled() {
                             break 'outer;
                         }
                         if let Ok(g) = first_start.lock()
@@ -833,7 +818,6 @@ async fn probe_download_speed(
                                         break 'outer;
                                     }
                                     return Err(match status {
-                                        Some(429) => "测速端点触发临时限流（HTTP 429），请稍后再试".to_owned(),
                                         Some(c) => format!("测速端点返回 HTTP {c}"),
                                         None => "测速端点未返回有效 HTTP 头".to_owned(),
                                     });

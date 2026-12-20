@@ -213,6 +213,7 @@ impl XoEngine {
                     () = shutdown.cancelled() => break,
                     res = listener.accept() => {
                         let Ok((stream, peer)) = res else { break; };
+                        let _ = stream.set_nodelay(true);
                         let Ok(permit) = sem.clone().try_acquire_owned() else {
                             warn!(target: "xo::engine", "connection limit reached; dropping SOCKS5 conn");
                             continue;
@@ -268,6 +269,7 @@ impl XoEngine {
                     () = shutdown.cancelled() => break,
                     res = listener.accept() => {
                         let Ok((stream, peer)) = res else { break; };
+                        let _ = stream.set_nodelay(true);
                         let Ok(permit) = sem.clone().try_acquire_owned() else {
                             warn!(target: "xo::engine", "connection limit reached; dropping HTTP conn");
                             continue;

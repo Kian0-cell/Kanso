@@ -56,8 +56,10 @@ const PACKET_UP_UPLINK_BUF_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const PACKET_UP_UPLINK_BUF_BYTES: usize = 64 * 1024;
 
+// Keep desktop `packet-up` POST chunks strictly below Xray-core's default
+// `scMaxEachPostBytes` (1,000,000 B) to prevent HTTP 400/413 rejections on uploads.
 #[cfg(not(feature = "ios-low-mem"))]
-const PACKET_UP_CHUNK_BYTES: usize = 1024 * 1024;
+const PACKET_UP_CHUNK_BYTES: usize = 512 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const PACKET_UP_CHUNK_BYTES: usize = 64 * 1024;
 
@@ -574,6 +576,7 @@ struct XoPacketUpStream {
     reader: H2RecvReader,
     uplink: DuplexStream,
     cancel: CancellationToken,
+    cancel_fut: Pin<Box<tokio_util::sync::WaitForCancellationFutureOwned>>,
     _lease: Option<MuxLease>,
 }
 
@@ -589,7 +592,14 @@ impl AsyncRead for XoPacketUpStream {
         cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
-        self.get_mut().reader.poll_read_inner(cx, buf)
+        let this = self.get_mut();
+        if this.cancel_fut.as_mut().poll(cx).is_ready() {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "XHTTP packet-up uplink aborted",
+            )));
+        }
+        this.reader.poll_read_inner(cx, buf)
     }
 }
 
@@ -951,10 +961,12 @@ async fn open_xhttp_on_h2(
                 cancel.clone(),
             );
 
+            let cancel_fut = Box::pin(cancel.clone().cancelled_owned());
             Ok(Box::new(XoPacketUpStream {
                 reader: H2RecvReader::new(get_resp),
                 uplink: client_up,
                 cancel,
+                cancel_fut,
                 _lease: lease,
             }) as Box<dyn XoStream>)
         }
@@ -1044,6 +1056,7 @@ fn spawn_packet_up_upload<R>(
                 () = cancel.cancelled() => return,
                 r = h2_send.clone().ready() => r,
             }) else {
+                cancel.cancel();
                 break;
             };
             let path = packet_up_post_path(&base_path, &uuid, seq);
@@ -1055,13 +1068,16 @@ fn spawn_packet_up_upload<R>(
                 min_pad,
                 max_pad,
             ) else {
+                cancel.cancel();
                 break;
             };
             let Ok((resp_fut, mut post_body)) = sender.send_request(req, false) else {
+                cancel.cancel();
                 break;
             };
             if let Err(err) = post_body.send_data(Bytes::copy_from_slice(slice), true) {
                 tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST body failed");
+                cancel.cancel();
                 break;
             }
             let res = tokio::select! {
@@ -1077,11 +1093,13 @@ fn spawn_packet_up_upload<R>(
                             status = %resp.status(),
                             "XHTTP packet-up POST returned non-2xx status"
                         );
+                        cancel.cancel();
                         break;
                     }
                 }
                 Err(err) => {
                     tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST response failed");
+                    cancel.cancel();
                     break;
                 }
             }
