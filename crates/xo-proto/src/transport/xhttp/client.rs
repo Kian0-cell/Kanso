@@ -49,37 +49,37 @@ pub struct XoXHttpConfig {
 }
 
 #[cfg(not(feature = "ios-low-mem"))]
-const DUPLEX_BUF_BYTES: usize = 2 * 1024 * 1024;
+const DUPLEX_BUF_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const DUPLEX_BUF_BYTES: usize = 64 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const CHUNK_BUF_BYTES: usize = 64 * 1024;
+const CHUNK_BUF_BYTES: usize = 256 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const CHUNK_BUF_BYTES: usize = 16 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const PACKET_UP_CHUNK_BYTES: usize = 512 * 1024;
+const PACKET_UP_CHUNK_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const PACKET_UP_CHUNK_BYTES: usize = 64 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_INITIAL_STREAM_WINDOW: u32 = 16 * 1024 * 1024;
+const H2_INITIAL_STREAM_WINDOW: u32 = 32 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_INITIAL_STREAM_WINDOW: u32 = 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_INITIAL_CONN_WINDOW: u32 = 32 * 1024 * 1024;
+const H2_INITIAL_CONN_WINDOW: u32 = 64 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_INITIAL_CONN_WINDOW: u32 = 2 * 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_FRAME_SIZE: u32 = 64 * 1024;
+const H2_MAX_FRAME_SIZE: u32 = 256 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_FRAME_SIZE: u32 = 16 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_SEND_BUF: usize = 1024 * 1024;
+const H2_MAX_SEND_BUF: usize = 4 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_SEND_BUF: usize = 128 * 1024;
 
@@ -185,9 +185,9 @@ impl XoH2MuxPool {
                 best_idx = Some(idx);
             }
         }
-        // Only open additional connections when existing ones are busy (`>= 8` active) or full.
+        // Spread across additional TCP+TLS+H2 connections once an entry carries 4+ active streams.
         if let Some(idx) = best_idx {
-            let can_spread = entries.len() < max_conns && best_active >= 8;
+            let can_spread = entries.len() < max_conns && best_active >= 4;
             if !can_spread && let Some(entry) = entries.get_mut(idx) {
                 entry.active_streams.fetch_add(1, Ordering::AcqRel);
                 entry.total_used = entry.total_used.saturating_add(1);

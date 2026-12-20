@@ -833,7 +833,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final res = await bridge.probeNode(
         nodeJson: node.nodeJson,
         measureSpeed: measureSpeed,
-        timeoutMs: measureSpeed ? 12000 : 10000,
+        timeoutMs: measureSpeed ? 18000 : 10000,
       );
       _applyNodeProbe(hash, res);
       return res;

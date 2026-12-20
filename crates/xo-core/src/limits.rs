@@ -90,7 +90,7 @@ pub const ENGINE_CONN_POOL_SIZE: usize = 0;
 
 /// Per-direction relay copy buffer size in bytes.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_RELAY_BUF_BYTES: usize = 128 * 1024;
+pub const ENGINE_RELAY_BUF_BYTES: usize = 256 * 1024;
 /// Per-direction relay copy buffer size in bytes under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_RELAY_BUF_BYTES: usize = 8 * 1024;

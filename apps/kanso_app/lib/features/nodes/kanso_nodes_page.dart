@@ -1078,7 +1078,7 @@ class _NodeProbeSheetState extends ConsumerState<_NodeProbeSheet> {
           value: node.downBps != null ? formatKansoRate(node.downBps) : '—',
           sub: node.speedBytes > 0
               ? '实测采样 ${formatKansoBytes(node.speedBytes)}（speed.cloudflare.com）'
-              : '点击「下载测速」发起真实 512 KiB 采样',
+              : '点击「下载测速」发起最高 25 MiB / 10s 持续采样',
         ),
         if (node.sparkline.isNotEmpty) ...<Widget>[
           const SizedBox(height: KansoSpacing.s12),

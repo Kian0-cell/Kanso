@@ -79,7 +79,7 @@ fn load_yunyoo_node_json() -> Result<String, String> {
 fn live_yunyoo_de_xo_end_to_end_probe() -> Result<(), String> {
     let node_json = load_yunyoo_node_json()?;
 
-    let res = probe_node(&node_json, true, 12_000);
+    let res = probe_node(&node_json, true, 18_000);
     // Print ONLY non-sensitive metrics (zero UUID, key, password, or server host).
     eprintln!(
         "LIVE_PROBE ok={} hs_ms={:?} rtt_ms={:?} status={:?} down_bps={:?} speed_bytes={} err={:?} speed_err={:?}",
@@ -211,7 +211,7 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
             eprintln!("  FAILS({label}): {:?}", fail_samples);
         }
 
-        // Real 2 MiB download speed test via curl
+        // Real 25 MiB single-stream download speed test via curl
         let proxy = format!("http://127.0.0.1:{port}");
         let dl = std::process::Command::new("curl.exe")
             .args([
@@ -221,19 +221,53 @@ fn live_yunyoo_concurrent_and_speed_bench() -> Result<(), String> {
                 "-w",
                 "code=%{http_code} size=%{size_download} time=%{time_total} speed=%{speed_download}",
                 "--max-time",
-                "20",
+                "25",
                 "-x",
                 &proxy,
-                "https://speed.cloudflare.com/__down?bytes=2097152",
+                "https://speed.cloudflare.com/__down?bytes=26214400",
             ])
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .unwrap_or_default();
 
+        // Real 4-stream parallel download (4 x 10 MiB = 40 MiB total) to measure aggregate Mbps
+        let t_par = std::time::Instant::now();
+        let mut par_handles = Vec::new();
+        for _ in 0..4usize {
+            let p = proxy.clone();
+            par_handles.push(std::thread::spawn(move || {
+                let out = std::process::Command::new("curl.exe")
+                    .args([
+                        "-sS",
+                        "-o",
+                        "NUL",
+                        "-w",
+                        "%{size_download}",
+                        "--max-time",
+                        "25",
+                        "-x",
+                        &p,
+                        "https://speed.cloudflare.com/__down?bytes=10485760",
+                    ])
+                    .output();
+                out.ok()
+                    .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse::<u64>().ok())
+                    .unwrap_or(0)
+            }));
+        }
+        let mut par_bytes = 0u64;
+        for h in par_handles {
+            if let Ok(b) = h.join() {
+                par_bytes = par_bytes.saturating_add(b);
+            }
+        }
+        let par_ms = t_par.elapsed().as_millis().max(1) as u64;
+        let par_mbps = (par_bytes as f64 * 8.0) / (par_ms as f64 * 1000.0);
+
         std::thread::sleep(std::time::Duration::from_millis(800));
         let tel = get_live_telemetry();
         eprintln!(
-            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl=[{dl}] active_after={} total_conns={} up={} down={}",
+            "BENCH mode={label} burst_ok={ok_cnt}/16 burst_ms={burst_ms} dl25m=[{dl}] par4x10m={par_bytes}B/{par_ms}ms ({par_mbps:.2} Mbps) active_after={} total_conns={} up={} down={}",
             tel.active_conns, tel.total_conns, tel.bytes_up, tel.bytes_down
         );
         stop_live_proxy();

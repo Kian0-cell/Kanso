@@ -280,8 +280,8 @@ pub struct XoNodeProbeResult {
 /// 1. Builds the real `XoOutbound` from `node_json`.
 /// 2. Dials `www.google.com:443`, completes a real TLS 1.3 handshake (`aws-lc-rs`),
 ///    and sends `GET /generate_204` (catches deadlocks, framing bugs, auth & TLS failures).
-/// 3. When `measure_speed` is `true`, downloads a bounded 512 KiB payload from
-///    `speed.cloudflare.com` over a fresh tunnelled connection to measure real throughput.
+/// 3. When `measure_speed` is `true`, streams up to `25 MiB` (bounded by a 10s sample
+///    window) from `speed.cloudflare.com` to measure real sustained throughput beyond slow-start.
 #[must_use]
 pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNodeProbeResult {
     let outbound = match validate_node_json(node_json).and_then(|n| build_outbound(&n)) {
@@ -326,7 +326,7 @@ pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNo
         if !lat.ok || !measure_speed {
             return lat;
         }
-        let speed_timeout = timeout.min(std::time::Duration::from_secs(12));
+        let speed_timeout = timeout.min(std::time::Duration::from_secs(16));
         match probe_download_speed(&outbound, speed_timeout).await {
             Ok((bps, bytes)) => XoNodeProbeResult {
                 down_bps: Some(bps),
@@ -472,8 +472,9 @@ async fn probe_download_speed(
     use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
     use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
 
-    const TARGET_BYTES: usize = 512 * 1024;
+    const TARGET_BYTES: usize = 25 * 1024 * 1024;
     const MAX_HEADER_BYTES: usize = 16 * 1024;
+    const SAMPLE_WINDOW: std::time::Duration = std::time::Duration::from_secs(10);
 
     let fut = async {
         let mut dctx = XoDialContext {
@@ -506,20 +507,33 @@ async fn probe_download_speed(
             .map_err(|e| format!("speed flush failed: {e}"))?;
 
         let mut hdr_buf = Vec::with_capacity(1024);
-        let mut buf = vec![0u8; 16 * 1024];
+        let mut buf = vec![0u8; 64 * 1024];
         let mut body_bytes = 0u64;
         let mut header_end: Option<usize> = None;
         let mut body_start_time: Option<std::time::Instant> = None;
+        let sample_limit = timeout.min(SAMPLE_WINDOW);
 
         while body_bytes < TARGET_BYTES as u64 {
-            let n = tls
-                .stream
-                .read(&mut buf)
-                .await
-                .map_err(|e| format!("speed read failed: {e}"))?;
-            if n == 0 {
+            if let Some(st) = body_start_time
+                && st.elapsed() >= sample_limit
+            {
                 break;
             }
+            let read_res = tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                tls.stream.read(&mut buf),
+            )
+            .await;
+            let n = match read_res {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => {
+                    if body_bytes > 0 {
+                        break;
+                    }
+                    return Err(format!("speed read failed: {e}"));
+                }
+            };
             let Some(chunk) = buf.get(..n) else {
                 break;
             };
