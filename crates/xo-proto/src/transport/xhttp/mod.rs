@@ -7,10 +7,13 @@
 //! - `stream-up`: `POST /{path}/{UUID}` + `GET /{path}/{UUID}`.
 //! - `stream-one`: `POST /{path}/` (trailing slash normalized).
 
+pub mod client;
 pub mod packet_up;
 pub mod padding;
 pub mod stream;
 pub mod xmux;
+
+pub use client::{XoXHttpConfig, dial_xhttp_over_io, dial_xhttp_stream};
 
 use xo_core::XoXHttpMode;
 

@@ -123,9 +123,28 @@ pub fn build_outbound(node: &XoProxyNodeIR) -> Result<Arc<dyn XoOutbound>, XoErr
                     node.name, node.server
                 )));
             }
+            let is_xhttp = matches!(node.spec.transport, XoTransportSpec::XHttp { .. });
+            let effective_security = match &node.spec.security {
+                XoSecuritySpec::Tls {
+                    sni,
+                    alpn,
+                    fingerprint,
+                    skip_cert_verify,
+                    ech_config,
+                    pin_sha256,
+                } if is_xhttp && alpn.is_empty() => XoSecuritySpec::Tls {
+                    sni: sni.clone(),
+                    alpn: vec!["h2".into(), "http/1.1".into()],
+                    fingerprint: fingerprint.clone(),
+                    skip_cert_verify: *skip_cert_verify,
+                    ech_config: ech_config.clone(),
+                    pin_sha256: pin_sha256.clone(),
+                },
+                other => other.clone(),
+            };
             let security: Arc<dyn crate::traits::XoSecurity> =
-                Arc::from(build_security(&node.spec.security)?);
-            Ok(Arc::new(XoVlessOutbound::new(
+                Arc::from(build_security(&effective_security)?);
+            let mut outbound = XoVlessOutbound::new(
                 node.name.clone(),
                 endpoint,
                 uuid,
@@ -133,7 +152,28 @@ pub fn build_outbound(node: &XoProxyNodeIR) -> Result<Arc<dyn XoOutbound>, XoErr
                 flow.clone(),
                 tcp_transport,
                 security,
-            )?))
+            )?;
+            if let XoTransportSpec::XHttp {
+                mode,
+                path,
+                host,
+                extra,
+            } = &node.spec.transport
+            {
+                outbound = outbound.with_xhttp(crate::transport::xhttp::XoXHttpConfig {
+                    mode: *mode,
+                    path: path.clone(),
+                    host: host.clone(),
+                    extra: extra.clone(),
+                    is_reality: matches!(node.spec.security, XoSecuritySpec::Reality { .. }),
+                });
+            } else if !matches!(node.spec.transport, XoTransportSpec::Tcp) {
+                return Err(XoError::FeatureDeferred(format!(
+                    "VLESS transport '{}' is not wired yet",
+                    node.spec.transport.tag()
+                )));
+            }
+            Ok(Arc::new(outbound))
         }
         XoProtocolSpec::Hysteria2 { .. } => Err(XoError::FeatureDeferred(
             "Hysteria2 outbound lands in Phase 2B".into(),

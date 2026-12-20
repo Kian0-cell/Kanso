@@ -12,6 +12,7 @@ use xo_core::XoError;
 
 use crate::addr::{XoEndpoint, XoTargetAddr};
 use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoSecurity, XoStream, XoTransport, XoUdpRelay};
+use crate::transport::xhttp::{XoXHttpConfig, dial_xhttp_stream};
 
 /// VLESS command codes (note: VLESS order is `cmd -> port -> atyp -> addr`!).
 pub const VLESS_CMD_TCP: u8 = 0x01;
@@ -119,7 +120,7 @@ pub async fn read_vless_response_header<S: AsyncReadExt + Unpin>(stream: &mut S)
     Ok(addons)
 }
 
-/// VLESS outbound connector supporting TCP, Vision flow control, and XUDP relay.
+/// VLESS outbound connector supporting TCP, Vision flow control, XHTTP, and XUDP relay.
 pub struct XoVlessOutbound {
     label: String,
     endpoint: XoEndpoint,
@@ -127,6 +128,7 @@ pub struct XoVlessOutbound {
     flow: Option<String>,
     transport: Arc<dyn XoTransport>,
     security: Arc<dyn XoSecurity>,
+    xhttp: Option<XoXHttpConfig>,
 }
 
 impl XoVlessOutbound {
@@ -155,7 +157,25 @@ impl XoVlessOutbound {
             flow,
             transport,
             security,
+            xhttp: None,
         })
+    }
+
+    /// Attach XHTTP (SplitHTTP) framing so VLESS streams tunnel over HTTP/2.
+    #[must_use]
+    pub fn with_xhttp(mut self, cfg: XoXHttpConfig) -> Self {
+        self.xhttp = Some(cfg);
+        self
+    }
+
+    async fn open_stream(&self, ctx: &mut XoDialContext) -> Result<Box<dyn XoStream>, XoError> {
+        if let Some(ref xhttp) = self.xhttp {
+            dial_xhttp_stream(&self.endpoint, &self.transport, &self.security, xhttp, ctx).await
+        } else {
+            let raw = self.transport.dial(&self.endpoint, ctx).await?;
+            let secured = self.security.wrap(raw, &self.endpoint.host).await?;
+            Ok(secured.stream)
+        }
     }
 }
 
@@ -170,9 +190,7 @@ impl XoOutbound for XoVlessOutbound {
     ) -> XoBoxFuture<'a, Result<Box<dyn XoStream>, XoError>> {
         let target = ctx.target.clone();
         Box::pin(async move {
-            let raw = self.transport.dial(&self.endpoint, ctx).await?;
-            let secured = self.security.wrap(raw, &self.endpoint.host).await?;
-            let mut stream = secured.stream;
+            let mut stream = self.open_stream(ctx).await?;
             let header = encode_vless_request(&self.uuid, VLESS_CMD_TCP, &target, self.flow.as_deref())?;
             stream.write_all(&header).await?;
             stream.flush().await?;
@@ -194,9 +212,7 @@ impl XoOutbound for XoVlessOutbound {
                     "xtls-rprx-vision blocks udp/443 (use xtls-rprx-vision-udp443 to allow)".into(),
                 ));
             }
-            let raw = self.transport.dial(&self.endpoint, ctx).await?;
-            let secured = self.security.wrap(raw, &self.endpoint.host).await?;
-            let mut stream = secured.stream;
+            let mut stream = self.open_stream(ctx).await?;
             let header = encode_vless_request(&self.uuid, VLESS_CMD_MUX, &target, None)?;
             stream.write_all(&header).await?;
             stream.flush().await?;
