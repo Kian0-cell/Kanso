@@ -2,6 +2,7 @@
 //! supporting `cmd = 1 (TCP) / 2 (UDP) / 3 (Mux)`, response header stripping, and
 //! explicit `XoError::FeatureDeferred` when `mlkem768x25519plus.*` encryption is configured.
 
+pub mod encryption;
 pub mod vision;
 pub mod xudp;
 
@@ -120,7 +121,8 @@ pub async fn read_vless_response_header<S: AsyncReadExt + Unpin>(stream: &mut S)
     Ok(addons)
 }
 
-/// VLESS outbound connector supporting TCP, Vision flow control, XHTTP, and XUDP relay.
+/// VLESS outbound connector supporting TCP, Vision flow control, XHTTP,
+/// post-quantum `mlkem768x25519plus` VLESS Encryption, and XUDP relay.
 pub struct XoVlessOutbound {
     label: String,
     endpoint: XoEndpoint,
@@ -129,26 +131,34 @@ pub struct XoVlessOutbound {
     transport: Arc<dyn XoTransport>,
     security: Arc<dyn XoSecurity>,
     xhttp: Option<XoXHttpConfig>,
+    encryption: Option<encryption::XoVlessEncryptionClient>,
 }
 
 impl XoVlessOutbound {
-    /// Construct a VLESS outbound, explicitly rejecting unimplemented `mlkem768x25519plus.*`
-    /// encryption rather than silently downgrading to `"none"`.
+    /// Construct a VLESS outbound, supporting `"none"` and Xray-core
+    /// `mlkem768x25519plus.<native|xorpub|random>.<0rtt|1rtt>...` encryption.
+    /// Raw key material is always redacted from error messages.
     pub fn new(
         label: impl Into<String>,
         endpoint: XoEndpoint,
         uuid_str: &str,
-        encryption: &str,
+        encryption_spec: &str,
         flow: Option<String>,
         transport: Arc<dyn XoTransport>,
         security: Arc<dyn XoSecurity>,
     ) -> Result<Self, XoError> {
-        let enc_clean = encryption.trim();
-        if !enc_clean.is_empty() && !enc_clean.eq_ignore_ascii_case("none") {
-            return Err(XoError::FeatureDeferred(format!(
-                "VLESS encryption '{enc_clean}' (non-none) deferred; refusing plaintext downgrade"
-            )));
-        }
+        let enc_clean = encryption_spec.trim();
+        let encryption = if enc_clean.is_empty() || enc_clean.eq_ignore_ascii_case("none") {
+            None
+        } else {
+            let parsed = encryption::XoVlessEncryptionConfig::parse(enc_clean).map_err(|e| {
+                XoError::InvalidConfig(format!(
+                    "VLESS encryption '{}' invalid: {e}",
+                    encryption::redact_encryption_spec(enc_clean)
+                ))
+            })?;
+            parsed.map(encryption::XoVlessEncryptionClient::new)
+        };
         let uuid = parse_uuid_bytes(uuid_str)?;
         Ok(Self {
             label: label.into(),
@@ -158,6 +168,7 @@ impl XoVlessOutbound {
             transport,
             security,
             xhttp: None,
+            encryption,
         })
     }
 
@@ -168,13 +179,25 @@ impl XoVlessOutbound {
         self
     }
 
-    async fn open_stream(&self, ctx: &mut XoDialContext) -> Result<Box<dyn XoStream>, XoError> {
+    async fn open_carrier(&self, ctx: &mut XoDialContext) -> Result<Box<dyn XoStream>, XoError> {
         if let Some(ref xhttp) = self.xhttp {
             dial_xhttp_stream(&self.endpoint, &self.transport, &self.security, xhttp, ctx).await
         } else {
             let raw = self.transport.dial(&self.endpoint, ctx).await?;
             let secured = self.security.wrap(raw, &self.endpoint.host).await?;
             Ok(secured.stream)
+        }
+    }
+
+    async fn open_stream(
+        &self,
+        ctx: &mut XoDialContext,
+    ) -> Result<(Box<dyn XoStream>, bool), XoError> {
+        let carrier = self.open_carrier(ctx).await?;
+        if let Some(ref enc) = self.encryption {
+            enc.handshake(carrier).await
+        } else {
+            Ok((carrier, false))
         }
     }
 }
@@ -190,12 +213,25 @@ impl XoOutbound for XoVlessOutbound {
     ) -> XoBoxFuture<'a, Result<Box<dyn XoStream>, XoError>> {
         let target = ctx.target.clone();
         Box::pin(async move {
-            let mut stream = self.open_stream(ctx).await?;
             let header = encode_vless_request(&self.uuid, VLESS_CMD_TCP, &target, self.flow.as_deref())?;
-            stream.write_all(&header).await?;
-            stream.flush().await?;
-            let _ = read_vless_response_header(&mut stream).await?;
-            Ok(stream)
+            for attempt in 0..2 {
+                let (mut stream, used_0rtt) = self.open_stream(ctx).await?;
+                stream.write_all(&header).await?;
+                stream.flush().await?;
+                match read_vless_response_header(&mut stream).await {
+                    Ok(_) => return Ok(stream),
+                    Err(e) if attempt == 0 && used_0rtt => {
+                        tracing::debug!(
+                            target: "xo::proto",
+                            error = %e,
+                            "VLESS 0-RTT ticket rejected; retrying full 1-RTT handshake"
+                        );
+                        continue;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            Err(XoError::TransportError("VLESS handshake retry exhausted".into()))
         })
     }
 
@@ -212,7 +248,7 @@ impl XoOutbound for XoVlessOutbound {
                     "xtls-rprx-vision blocks udp/443 (use xtls-rprx-vision-udp443 to allow)".into(),
                 ));
             }
-            let mut stream = self.open_stream(ctx).await?;
+            let (mut stream, _used_0rtt) = self.open_stream(ctx).await?;
             let header = encode_vless_request(&self.uuid, VLESS_CMD_MUX, &target, None)?;
             stream.write_all(&header).await?;
             stream.flush().await?;

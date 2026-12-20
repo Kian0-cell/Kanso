@@ -7,6 +7,7 @@ import 'package:window_manager/window_manager.dart';
 
 import 'app/kanso_app.dart';
 import 'state/kanso_frb_bridge.dart';
+import 'state/kanso_local_store.dart';
 import 'state/kanso_providers.dart';
 
 Future<void> main() async {
@@ -26,10 +27,12 @@ Future<void> main() async {
     }
   }
 
+  final localStore = await KansoFileLocalStore.open();
   final frbBridge = await KansoFrbCoreBridge.tryInit();
   runApp(
     ProviderScope(
       overrides: [
+        kansoLocalStoreProvider.overrideWithValue(localStore),
         if (frbBridge != null)
           kansoBridgeProvider.overrideWithValue(frbBridge),
       ],

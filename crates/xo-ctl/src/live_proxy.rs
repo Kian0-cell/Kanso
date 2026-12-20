@@ -113,10 +113,13 @@ fn build_default_rules(mode: XoRunMode) -> Result<Arc<XoCompiledRules>, XoError>
 pub fn summarize_node_encryption(node: &XoProxyNodeIR) -> String {
     use xo_core::{XoProtocolSpec, XoSecuritySpec};
     match &node.spec.protocol {
-        XoProtocolSpec::Vless { encryption, flow, .. } => match flow {
-            Some(f) if !f.is_empty() => format!("{encryption} · {f}"),
-            _ => encryption.clone(),
-        },
+        XoProtocolSpec::Vless { encryption, flow, .. } => {
+            let enc = xo_proto::outbound::vless::encryption::redact_encryption_spec(encryption);
+            match flow {
+                Some(f) if !f.is_empty() => format!("{enc} · {f}"),
+                _ => enc,
+            }
+        }
         XoProtocolSpec::Shadowsocks { cipher, .. } => cipher.clone(),
         XoProtocolSpec::Vmess { security_cipher, .. } => security_cipher.clone(),
         XoProtocolSpec::Trojan { .. } => match &node.spec.security {

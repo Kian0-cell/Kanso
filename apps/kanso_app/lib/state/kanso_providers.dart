@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../design/kanso_design.dart';
 import 'kanso_ip_info.dart';
+import 'kanso_local_store.dart';
 import 'kanso_models.dart';
 import 'kanso_service_probe.dart';
 
@@ -161,6 +162,10 @@ final kansoBridgeProvider = Provider<KansoCoreBridge>(
   (ref) => const KansoUnboundBridge(),
 );
 
+final kansoLocalStoreProvider = Provider<KansoLocalStore>(
+  (ref) => const KansoNoopLocalStore(),
+);
+
 class KansoAppNotifier extends Notifier<KansoAppState> {
   Timer? _telemetryTimer;
   int _lastTotalUp = 0;
@@ -171,7 +176,39 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     ref.onDispose(() {
       _telemetryTimer?.cancel();
     });
-    return const KansoAppState();
+    final snap = ref.read(kansoLocalStoreProvider).initialSnapshot;
+    if (snap == null) return const KansoAppState();
+    final settings = snap.settings ?? const KansoSettingsState();
+    KansoHaptics.enabled = settings.hapticsEnabled;
+    return KansoAppState(
+      onboardingCompleted: snap.onboardingCompleted ?? true,
+      runMode: snap.runMode ?? settings.defaultRunMode,
+      rulePreset: snap.rulePreset ?? KansoRulePreset.bypassCn,
+      activeNodeName: snap.activeNodeName ??
+          (snap.nodes.isNotEmpty ? snap.nodes.first.displayName : null),
+      nodes: snap.nodes,
+      groups: snap.groups,
+      overrideRules: snap.overrideRules,
+      settings: settings,
+    );
+  }
+
+  void _persist() {
+    final store = ref.read(kansoLocalStoreProvider);
+    unawaited(
+      store.save(
+        KansoPersistedSnapshot(
+          onboardingCompleted: state.onboardingCompleted,
+          runMode: state.runMode,
+          rulePreset: state.rulePreset,
+          activeNodeName: state.activeNodeName,
+          nodes: state.nodes,
+          groups: state.groups,
+          overrideRules: state.overrideRules,
+          settings: state.settings,
+        ),
+      ),
+    );
   }
 
   KansoProxyNode? get activeNode {
@@ -186,10 +223,12 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
   void completeOnboarding() {
     state = state.copyWith(onboardingCompleted: true);
+    _persist();
   }
 
   Future<void> setRunMode(KansoRunMode mode) async {
     state = state.copyWith(runMode: mode);
+    _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await _restartWithActiveNode();
     }
@@ -197,6 +236,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
   void setRulePreset(KansoRulePreset preset) {
     state = state.copyWith(rulePreset: preset);
+    _persist();
   }
 
   String _modeWire(KansoRunMode mode) => switch (mode) {
@@ -360,6 +400,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
   Future<void> selectActiveNode(KansoProxyNode node) async {
     state = state.copyWith(activeNodeName: node.displayName, clearBanner: true);
+    _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await _restartWithActiveNode();
     }
@@ -383,6 +424,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
             wasActive ? updated.displayName : state.activeNodeName,
         clearBanner: true,
       );
+      _persist();
       if (wasActive &&
           state.connectionState == KansoConnectionVisualState.connected) {
         await _restartWithActiveNode();
@@ -416,6 +458,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         )
         .toList(growable: false);
     state = state.copyWith(groups: updated);
+    _persist();
   }
 
   void addOverrideRule(KansoOverrideLane lane, String ruleText) {
@@ -429,6 +472,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(
       overrideRules: <KansoOverrideRuleItem>[...state.overrideRules, item],
     );
+    _persist();
   }
 
   void moveOverrideRule(String id, KansoOverrideLane targetLane) {
@@ -436,6 +480,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         .map((r) => r.id == id ? r.copyWith(lane: targetLane) : r)
         .toList(growable: false);
     state = state.copyWith(overrideRules: next);
+    _persist();
   }
 
   void removeOverrideRule(String id) {
@@ -443,6 +488,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       overrideRules:
           state.overrideRules.where((r) => r.id != id).toList(growable: false),
     );
+    _persist();
   }
 
   void setStatsFilter({KansoStatsWindow? window, KansoStatsDimension? dim}) {
@@ -456,6 +502,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final next = mutate(state.settings);
     KansoHaptics.enabled = next.hapticsEnabled;
     state = state.copyWith(settings: next);
+    _persist();
   }
 
   Future<({
@@ -522,6 +569,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         lastImportWarnings: res.warnings,
         clearBanner: true,
       );
+      _persist();
       return (
         error: null,
         nodeCount: res.nodes.length,
@@ -674,12 +722,14 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(
       settings: state.settings.copyWith(allowLan: enabled),
     );
+    _persist();
   }
 
   void toggleTunMode(bool enabled) {
     state = state.copyWith(
       settings: state.settings.copyWith(useTunMode: enabled),
     );
+    _persist();
   }
 
   void pushRateSample(int upBps, int downBps) {
@@ -705,6 +755,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       nodes: <KansoProxyNode>[...state.nodes, node],
       activeNodeName: state.activeNodeName ?? node.displayName,
     );
+    _persist();
   }
 }
 

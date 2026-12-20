@@ -139,19 +139,21 @@ async fn vless_header_order_response_strip_and_encryption_deferral() {
     assert_eq!(&hdr[19..21], &443u16.to_be_bytes());
     assert_eq!(hdr[21], 0x02); // domain atyp
 
-    // Non-"none" VLESS Encryption explicitly returns XO_FEATURE_DEFERRED
+    // Invalid non-"none" VLESS Encryption returns XO_INVALID_CONFIG without leaking key material
     let err = XoVlessOutbound::new(
         "vless-pq",
         XoEndpoint::new("127.0.0.1", 443),
         "11111111-1111-4111-8111-111111111111",
-        "mlkem768x25519plus.native.0rtt.KEY",
+        "mlkem768x25519plus.native.0rtt.SECRETKEYMATERIALMUSTNOTLEAK",
         None,
         Arc::new(XoTcpTransport::default()),
         Arc::new(XoPlainSecurity),
     )
     .err()
     .unwrap();
-    assert_eq!(err.code(), "XO_FEATURE_DEFERRED");
+    assert_eq!(err.code(), "XO_INVALID_CONFIG");
+    assert!(!err.to_string().contains("SECRETKEYMATERIALMUSTNOTLEAK"));
+    assert!(err.to_string().contains("<redacted>"));
 
     // Response header stripping
     let (mut c, mut s) = tokio::io::duplex(256);
