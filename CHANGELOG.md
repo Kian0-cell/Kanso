@@ -2,6 +2,25 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.8] — Complete UI Redesign, Velvet Carbon Indigo Palette, Quality Badges & Telemetry Persistence
+
+### Highlights
+- **Complete Desktop & Mobile UI Redesign (`kanso_app`)**:
+  - Removed Windows liquid-glass blur, neon glows, top titlebar clutter, and unnecessary search boxes in favor of a calm, borderless three-tier tonal design system (**Velvet Carbon Charcoal**: `#0E0F12` → `#16181D` → `#1E2128` → `#232730`) paired with **Signature Indigo (`#6E7BFF`)**, **Mint Emerald (`#34D399`)**, **Warm Amber (`#FBBF24`)**, and **Soft Coral (`#F87171`)**.
+  - Added full-height sculpted `74px` icon rail (default collapsed with micro-labels and elastic active bar) and invisible `32px` frameless window drag strip.
+  - Added bespoke spring-animated primitives replacing stock Material defaults: `KansoToggleSwitch` (44×24 stretch-on-press), `KansoFilterPill` (solid high-contrast accent pills), `KansoActionButton`, `KansoSplitMetric` (oversized bold tabular number + muted baseline unit), `KansoPulseDot`, and `KansoEntranceTransition`.
+- **Real `优 / 良 / 中 / 差` Quality Rating Badges (`kanso_app`)**: Added `KansoQualityBadge` strictly computed from real measured RTT (`≤120 ms` 优, `≤260 ms` 良, `≤500 ms` 中, `>500 ms` or failed 差; hidden when unmeasured) across the Overview Exit IP card, Google/GitHub service probe rows, and Nodes list latency badges.
+- **Interactive Popovers, Dual Memory Bar & Chart Polish (`kanso_app`)**:
+  - Made the Overview Memory Card clickable (`_MemoryInspectorSheet`) displaying real App RSS, kernel worker/buffer/conn quotas, dropped event count, disk storage size, and actions (`刷新快照` / `无感热重载` / `清空历史`).
+  - Replaced single memory bar with an `IntrinsicHeight`-safe dual-segment bar (`应用 RSS` + `内核`).
+  - Added `_LanEnvSheet` (PowerShell/CMD/bash proxy env commands + `allowLan` toggle) and `_QuickActionsCard`.
+  - Fixed `_QuickSwitchCard` icon affordance (OFF = muted slate, ON = solid accent) and added animated checkmark copy swaps on Exit IP & LAN IP cards.
+  - Upgraded `KansoTimelineWaterfall` with staggered bar growth animation, `KansoInsightsPage` `BarChart` with dashed guides and hover `BarTouchTooltipData`, and `AnimatedSwitcher` empty states in the live connection monitor.
+- **Schema v2 Full Local Telemetry Persistence (`xo-ctl` / `kanso_app`)**:
+  - Exposed `dropped_events`, `worker_threads`, `max_active_conns`, `relay_buf_bytes`, `dns_cache_cap`, and `xray_ring_cap` in `XoLiveTelemetry` / `XoFrbProxyTelemetryDto`.
+  - Persisted cumulative traffic bytes, peak speeds, `timelineEvents` (with waterfall stages), `dnsQueries`, `dnsTotalQueries`/`dnsCacheHits`, `hourlyBuckets`, and node probe history/sparklines inside `private_db/kanso_state.json` (backwards-compatible with schema v1, corrupt-file recovery, and real persisted fallback aggregation in Insights `流量排行`).
+- **Xo Engine Relay Timer Optimization (`xo-engine`)**: Replaced per-chunk `tokio::time::timeout` timer-wheel churn inside `relay_bidirectional_tracked()` with a single reused `tokio::pin!(sleep)` reset lazily every `250ms` and `biased;` `select!` cancellation priority.
+
 ## [0.1.7] — Live Streaming Telemetry, Zero-Drop Hot Reload, XHTTP `auto` Fix & UI Elevation
 
 ### Highlights

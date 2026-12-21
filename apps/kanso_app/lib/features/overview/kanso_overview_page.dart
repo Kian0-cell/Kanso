@@ -1674,14 +1674,42 @@ class _LiveConnectionTableCard extends StatelessWidget {
                   ),
           ),
           if (isEmpty)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 42),
-              child: Center(
-                child: Text(
-                  tab == _LiveTableTab.active
-                      ? (activeConns > 0 ? '连接正在握手中…' : '当前无活跃连接')
-                      : '暂无数据',
-                  style: KansoTypography.bodySecondary(t.textTertiary),
+            AnimatedSwitcher(
+              duration: KansoMotion.effectiveDuration(
+                context,
+                KansoMotion.durationFast,
+              ),
+              child: Padding(
+                key: ValueKey<_LiveTableTab>(tab),
+                padding: const EdgeInsets.symmetric(vertical: 42),
+                child: Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Container(
+                        width: 40,
+                        height: 40,
+                        decoration: BoxDecoration(
+                          color: t.surfaceSubtle,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          tab == _LiveTableTab.dns
+                              ? Icons.dns_outlined
+                              : Icons.swap_vert_rounded,
+                          size: 18,
+                          color: t.textTertiary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        tab == _LiveTableTab.active
+                            ? (activeConns > 0 ? '连接正在握手中…' : '当前无活跃连接')
+                            : '暂无记录',
+                        style: KansoTypography.bodySecondary(t.textTertiary),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             )
