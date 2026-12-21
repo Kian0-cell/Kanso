@@ -28,8 +28,11 @@ fn frb_api_capabilities_isolation_compile_sim_and_stats_roundtrip() {
     assert_eq!(audit.rejected_directives.len(), 1);
     assert_eq!(audit.host_app_only_scripts, vec!["t"]);
     let sync = caps.items.iter().find(|c| c.id == "e2ee_sync").unwrap();
-    assert!(!sync.supported);
-    assert_eq!(sync.phase_hint.as_deref(), Some("Phase 8"));
+    assert!(sync.supported);
+    assert!(sync.phase_hint.is_none());
+    let tier2 = caps.items.iter().find(|c| c.id == "tier2_protocols").unwrap();
+    assert!(tier2.supported);
+    assert!(tier2.phase_hint.is_none());
 
     // 2) Subscription flags toggle synchronously.
     frb_set_timeline_subscribed(&session, true);

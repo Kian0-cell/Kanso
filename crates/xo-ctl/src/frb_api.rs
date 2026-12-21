@@ -572,15 +572,15 @@ pub fn frb_get_capabilities() -> XoFrbCapabilitiesDto {
             },
             XoFrbCapabilityStatus {
                 id: "e2ee_sync".into(),
-                supported: false,
-                phase_hint: Some("Phase 8".into()),
-                detail: "WebDAV/S3/R2 end-to-end encrypted sync deferred to Phase 8".into(),
+                supported: true,
+                phase_hint: None,
+                detail: "xo-sync Argon2id + AES-256-GCM (WebDAV/S3/R2/LAN)".into(),
             },
             XoFrbCapabilityStatus {
                 id: "tier2_protocols".into(),
-                supported: false,
-                phase_hint: Some("Phase 8".into()),
-                detail: "VMess/TUIC v5/AnyTLS/WireGuard wire stacks deferred to Phase 8".into(),
+                supported: true,
+                phase_hint: None,
+                detail: "VMess AEAD / TUIC v5 / AnyTLS / WireGuard (gotatun) wired in xo-proto".into(),
             },
         ],
     }

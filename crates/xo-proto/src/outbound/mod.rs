@@ -6,6 +6,7 @@
 
 pub mod anytls;
 pub mod direct;
+pub mod http;
 pub mod hysteria2;
 pub mod reject;
 pub mod shadowsocks;
@@ -30,6 +31,7 @@ use crate::transport::XoTcpTransport;
 
 pub use anytls::XoAnyTlsOutbound;
 pub use direct::XoDirectOutbound;
+pub use http::XoHttpOutbound;
 pub use hysteria2::XoHysteria2Outbound;
 pub use reject::XoRejectOutbound;
 pub use shadowsocks::XoShadowsocksOutbound;
@@ -283,9 +285,33 @@ pub fn build_outbound(node: &XoProxyNodeIR) -> Result<Arc<dyn XoOutbound>, XoErr
                 ports.as_deref(),
             )))
         }
-        XoProtocolSpec::Http { .. } => Err(XoError::FeatureDeferred(
-            "HTTP outbound lands in Phase 2B".into(),
-        )),
+        XoProtocolSpec::Http { username, password } => {
+            if matches!(node.spec.security, XoSecuritySpec::None)
+                && (username.is_some() || password.is_some())
+                && !is_private_or_loopback_host(&node.server)
+            {
+                return Err(XoError::InsecurePlaintext(format!(
+                    "HTTP proxy node '{}' targets non-private host '{}' with credentials and no TLS",
+                    node.name, node.server
+                )));
+            }
+            if !matches!(node.spec.transport, XoTransportSpec::Tcp) {
+                return Err(XoError::InvalidConfig(format!(
+                    "unsupported HTTP outbound transport '{}'",
+                    node.spec.transport.tag()
+                )));
+            }
+            let security: Arc<dyn crate::traits::XoSecurity> =
+                Arc::from(build_security(&node.spec.security)?);
+            Ok(Arc::new(XoHttpOutbound::new(
+                node.name.clone(),
+                endpoint,
+                username.clone(),
+                password.clone(),
+                tcp_transport,
+                security,
+            )))
+        }
         // Tier 2 protocols wired in Phase 8A
         XoProtocolSpec::Vmess {
             uuid,
