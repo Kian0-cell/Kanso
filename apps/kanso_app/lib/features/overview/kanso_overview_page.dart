@@ -556,6 +556,24 @@ class _HeroIpCardState extends State<_HeroIpCard> {
       KansoConnectionVisualState.error => ('异常', t.statusError),
     };
 
+    // Derive honest real RTT for quality rating (`优/良/中/差`):
+    // prefer active node's measured RTT, else best healthy service probe RTT.
+    int? qualityRtt = state.activeNodeRttMs;
+    bool qualityErr = false;
+    if (qualityRtt == null) {
+      final okProbes = state.serviceProbes
+          .where((p) => !p.failed && !p.checking && p.rttMs != null)
+          .map((p) => p.rttMs!)
+          .toList()
+        ..sort();
+      if (okProbes.isNotEmpty) {
+        qualityRtt = okProbes.first;
+      } else if (state.serviceProbes.isNotEmpty &&
+          state.serviceProbes.every((p) => p.failed && !p.checking)) {
+        qualityErr = true;
+      }
+    }
+
     String uptimeLabel = '—';
     final since = state.connectedSince;
     if (since != null && isConnected) {
@@ -698,6 +716,11 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                             children: <Widget>[
                               KansoRuleChip(
                                 label: ip?.locationLabel ?? '点击刷新获取归属地',
+                              ),
+                              KansoQualityBadge(
+                                rttMs: qualityRtt,
+                                isError: qualityErr,
+                                solid: true,
                               ),
                               if (ip?.error != null)
                                 KansoRuleChip(
@@ -1348,6 +1371,14 @@ class _ProbeRow extends StatelessWidget {
                 .copyWith(fontWeight: FontWeight.w600, fontSize: 12),
           ),
           const Spacer(),
+          if (!probe.checking && (probe.rttMs != null || probe.failed)) ...<Widget>[
+            KansoQualityBadge(
+              rttMs: probe.rttMs,
+              isError: probe.failed,
+              compact: true,
+            ),
+            const SizedBox(width: 6),
+          ],
           KansoStatusDot(kind: tone, size: 5.5),
           const SizedBox(width: 6),
           Text(
