@@ -959,9 +959,43 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                       )
                     : BarChart(
                         BarChartData(
-                          gridData: const FlGridData(show: false),
+                          gridData: FlGridData(
+                            show: true,
+                            drawVerticalLine: false,
+                            horizontalInterval: null,
+                            getDrawingHorizontalLine: (_) => FlLine(
+                              color: t.borderHairline,
+                              strokeWidth: 1,
+                              dashArray: const <int>[4, 4],
+                            ),
+                          ),
                           borderData: FlBorderData(show: false),
                           titlesData: const FlTitlesData(show: false),
+                          barTouchData: BarTouchData(
+                            enabled: true,
+                            touchTooltipData: BarTouchTooltipData(
+                              tooltipBorderRadius: BorderRadius.circular(10),
+                              tooltipPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              getTooltipColor: (_) => t.surfaceElevated,
+                              tooltipBorder: BorderSide(
+                                color: t.borderHairline,
+                                width: KansoRadii.hairlineWidth(context),
+                              ),
+                              getTooltipItem: (group, groupIndex, rod, rodIndex) {
+                                return BarTooltipItem(
+                                  formatKansoBytes(rod.toY.round()),
+                                  KansoTypography.codeMono(t.textPrimary)
+                                      .copyWith(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
                           barGroups: (rep != null && rep.entries.isNotEmpty)
                               ? <BarChartGroupData>[
                                   for (var i = 0; i < rep.entries.length; i++)
@@ -973,9 +1007,12 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                                                   rep.entries[i].bytesDown)
                                               .toDouble(),
                                           color: t.chartDownload,
-                                          width: 16,
+                                          width: 18,
                                           borderRadius:
-                                              BorderRadius.circular(5),
+                                              const BorderRadius.vertical(
+                                            top: Radius.circular(6),
+                                            bottom: Radius.circular(2),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -995,7 +1032,10 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                                           color: t.chartDownload,
                                           width: 18,
                                           borderRadius:
-                                              BorderRadius.circular(6),
+                                              const BorderRadius.vertical(
+                                            top: Radius.circular(6),
+                                            bottom: Radius.circular(2),
+                                          ),
                                         ),
                                       ],
                                     ),

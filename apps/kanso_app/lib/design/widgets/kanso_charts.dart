@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../kanso_colors.dart';
+import '../kanso_motion.dart';
 import '../kanso_spacing.dart';
 import '../kanso_typography.dart';
 
@@ -52,10 +53,16 @@ class _SparklinePainter extends CustomPainter {
     if (samples.length < 2) {
       final p = Paint()
         ..color = mutedColor
-        ..strokeWidth = 1.0
+        ..strokeWidth = 1.2
+        ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke;
       final y = size.height / 2;
       canvas.drawLine(Offset(2, y), Offset(size.width - 2, y), p);
+      canvas.drawCircle(
+        Offset(size.width - 2, y),
+        2.0,
+        Paint()..color = mutedColor.withValues(alpha: 0.9),
+      );
       return;
     }
 
@@ -460,15 +467,15 @@ class KansoTimelineWaterfall extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        for (final stage in visible)
+        for (var i = 0; i < visible.length; i++)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.symmetric(vertical: 5),
             child: Row(
               children: <Widget>[
                 SizedBox(
                   width: 78,
                   child: Text(
-                    stage.label,
+                    visible[i].label,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: KansoTypography.bodySecondary(t.textSecondary),
@@ -478,15 +485,38 @@ class KansoTimelineWaterfall extends StatelessWidget {
                 Expanded(
                   child: LayoutBuilder(
                     builder: (context, constraints) {
-                      final frac = (stage.durationMicros / total).clamp(0.03, 1.0);
-                      return Align(
-                        alignment: Alignment.centerLeft,
-                        child: Container(
-                          height: 8,
-                          width: constraints.maxWidth * frac,
-                          decoration: BoxDecoration(
-                            color: stage.isMitm ? t.statusWarn : t.accent,
-                            borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      final targetFrac =
+                          (visible[i].durationMicros / total).clamp(0.03, 1.0);
+                      final disableAnim =
+                          MediaQuery.disableAnimationsOf(context);
+                      return Container(
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: t.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(KansoRadii.pill),
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween<double>(
+                              begin: disableAnim ? targetFrac : 0.0,
+                              end: targetFrac,
+                            ),
+                            duration: disableAnim
+                                ? Duration.zero
+                                : Duration(milliseconds: 360 + i * 45),
+                            curve: KansoMotion.curveEaseOut,
+                            builder: (_, v, _) => Container(
+                              height: 8,
+                              width: constraints.maxWidth * v,
+                              decoration: BoxDecoration(
+                                color: visible[i].isMitm
+                                    ? t.statusWarn
+                                    : t.accent,
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
+                              ),
+                            ),
                           ),
                         ),
                       );
@@ -497,9 +527,9 @@ class KansoTimelineWaterfall extends StatelessWidget {
                 SizedBox(
                   width: 64,
                   child: Text(
-                    stage.durationMicros >= 1000
-                        ? '${(stage.durationMicros / 1000).toStringAsFixed(1)} ms'
-                        : '${stage.durationMicros} µs',
+                    visible[i].durationMicros >= 1000
+                        ? '${(visible[i].durationMicros / 1000).toStringAsFixed(1)} ms'
+                        : '${visible[i].durationMicros} µs',
                     textAlign: TextAlign.right,
                     style: KansoTypography.metricInline(t.textPrimary),
                   ),
