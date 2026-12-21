@@ -40,6 +40,8 @@ class KansoOverviewPage extends ConsumerStatefulWidget {
 class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
   _LiveTableTab _tableTab = _LiveTableTab.active;
   Timer? _tickTimer;
+  final GlobalKey _memoryCardKey = GlobalKey();
+  final GlobalKey _lanCardKey = GlobalKey();
 
   bool get _isTestEnv =>
       !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
@@ -78,8 +80,10 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
   }
 
   void _openMemoryInspector() {
-    KansoInsetSheet.show<void>(
-      context,
+    showKansoAnchoredPopover<void>(
+      context: context,
+      anchorKey: _memoryCardKey,
+      width: 390,
       title: '内存与内核详情',
       child: _MemoryInspectorSheet(
         onRefresh: () {
@@ -125,8 +129,10 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     final httpPort = state.settings.localMixedPort;
     final socksPort = httpPort + 1;
     final lanIp = state.ipInfo?.localIp;
-    KansoInsetSheet.show<void>(
-      context,
+    showKansoAnchoredPopover<void>(
+      context: context,
+      anchorKey: _lanCardKey,
+      width: 420,
       title: '局域网与终端代理',
       child: _LanEnvSheet(
         httpPort: httpPort,
@@ -220,12 +226,15 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       },
     );
 
-    final lanCard = _LanIpCard(
-      ipInfo: state.ipInfo,
-      masked: state.ipMasked,
-      allowLan: state.settings.allowLan,
-      onToggleLan: notifier.toggleLanProxy,
-      onTap: _openLanEnvSheet,
+    final lanCard = KeyedSubtree(
+      key: _lanCardKey,
+      child: _LanIpCard(
+        ipInfo: state.ipInfo,
+        masked: state.ipMasked,
+        allowLan: state.settings.allowLan,
+        onToggleLan: notifier.toggleLanProxy,
+        onTap: _openLanEnvSheet,
+      ),
     );
     final profileCard = _ProfileCard(
       nodeCount: state.nodes.length,
@@ -236,12 +245,15 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       probes: state.serviceProbes,
       onRetest: notifier.probeServices,
     );
-    final memoryCard = _MemoryCard(
-      appRssBytes: state.appRssBytes,
-      kernelMemBytes: state.memBytes,
-      activeConns: state.activeConns,
-      savedEventCount: state.timelineEvents.length,
-      onTap: _openMemoryInspector,
+    final memoryCard = KeyedSubtree(
+      key: _memoryCardKey,
+      child: _MemoryCard(
+        appRssBytes: state.appRssBytes,
+        kernelMemBytes: state.memBytes,
+        activeConns: state.activeConns,
+        savedEventCount: state.timelineEvents.length,
+        onTap: _openMemoryInspector,
+      ),
     );
 
     final tableCard = _LiveConnectionTableCard(

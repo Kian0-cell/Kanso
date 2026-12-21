@@ -8,41 +8,80 @@ import '../kanso_motion.dart';
 import '../kanso_spacing.dart';
 import '../kanso_typography.dart';
 
+/// Resolve global screen [Rect] for an anchor widget's [GlobalKey].
+Rect? kansoAnchorRect(GlobalKey? anchorKey) {
+  final ctx = anchorKey?.currentContext;
+  if (ctx == null) return null;
+  final box = ctx.findRenderObject() as RenderBox?;
+  if (box == null || !box.hasSize) return null;
+  return box.localToGlobal(Offset.zero) & box.size;
+}
+
+/// Compute the normalized `ScaleTransition` origin [Alignment] inside
+/// [popupRect] pointing back toward [anchorRect.center], so the popover grows
+/// organically out of the clicked control.
+Alignment kansoOriginAlignment(Rect? anchorRect, Rect popupRect) {
+  if (anchorRect == null || popupRect.width <= 0 || popupRect.height <= 0) {
+    return Alignment.center;
+  }
+  final dx =
+      ((anchorRect.center.dx - popupRect.left) / popupRect.width) * 2.0 - 1.0;
+  final dy =
+      ((anchorRect.center.dy - popupRect.top) / popupRect.height) * 2.0 - 1.0;
+  return Alignment(dx.clamp(-1.0, 1.0), dy.clamp(-1.0, 1.0));
+}
+
 /// Single action item inside [showKansoPopupMenu].
+///
+/// Provide [children] to turn the row into a secondary submenu trigger that
+/// springs out directly from this row's edge when clicked or hovered.
 @immutable
 class KansoPopupAction {
   const KansoPopupAction({
     required this.icon,
     required this.label,
-    required this.onTap,
+    this.onTap,
     this.subtitle,
+    this.badge,
+    this.selected = false,
+    this.destructive = false,
     this.dividerBefore = false,
+    this.children,
   });
 
   final IconData icon;
   final String label;
   final String? subtitle;
-  final VoidCallback onTap;
+  final String? badge;
+  final bool selected;
+  final bool destructive;
+  final VoidCallback? onTap;
   final bool dividerBefore;
+  final List<KansoPopupAction>? children;
+
+  bool get hasSubmenu => children != null && children!.isNotEmpty;
 }
 
-/// Anchored floating popup menu with silky spring scale + fade + upward slide.
+double _estimateMenuHeight(List<KansoPopupAction> actions) {
+  var h = 14.0;
+  for (final a in actions) {
+    if (a.dividerBefore) h += 9.0;
+    h += a.subtitle != null ? 54.0 : 40.0;
+  }
+  return h;
+}
+
+/// Anchored floating popup menu with origin-locked spring scale + fade and
+/// chained secondary submenu popovers emerging directly from the clicked row.
 Future<void> showKansoPopupMenu({
   required BuildContext context,
   required List<KansoPopupAction> actions,
   GlobalKey? anchorKey,
+  Rect? anchorRect,
+  double width = 228.0,
   Alignment fallbackAlignment = Alignment.center,
 }) {
-  Rect? anchorRect;
-  final ctx = anchorKey?.currentContext;
-  if (ctx != null) {
-    final box = ctx.findRenderObject() as RenderBox?;
-    if (box != null && box.hasSize) {
-      final offset = box.localToGlobal(Offset.zero);
-      anchorRect = offset & box.size;
-    }
-  }
-
+  final resolvedAnchor = anchorRect ?? kansoAnchorRect(anchorKey);
   KansoHaptics.light();
 
   return showGeneralDialog<void>(
@@ -51,69 +90,413 @@ Future<void> showKansoPopupMenu({
     barrierLabel: '关闭菜单',
     barrierColor: KansoColors.transparent,
     transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (dialogCtx, _, _) {
-      final size = MediaQuery.sizeOf(dialogCtx);
-      const menuWidth = 216.0;
-      double? left;
-      double? top;
-      if (anchorRect != null) {
-        left = (anchorRect.center.dx - menuWidth / 2)
-            .clamp(12.0, math.max(12.0, size.width - menuWidth - 12.0));
-        final estHeight = actions.length * 46.0 + 18.0;
-        final fitsBelow = anchorRect.bottom + 10 + estHeight <= size.height - 16;
-        top = fitsBelow
-            ? anchorRect.bottom + 10
-            : (anchorRect.top - 10 - estHeight).clamp(16.0, size.height);
-      }
-
-      final menuBody = _KansoPopupCard(
-        width: menuWidth,
+    pageBuilder: (dialogCtx, animation, _) {
+      return _KansoAnchoredMenuLayer(
         actions: actions,
-        onSelect: (action) {
-          Navigator.of(dialogCtx).pop();
-          action.onTap();
-        },
-      );
-
-      if (left != null && top != null) {
-        return Stack(
-          children: <Widget>[
-            Positioned(
-              left: left,
-              top: top,
-              child: menuBody,
-            ),
-          ],
-        );
-      }
-
-      return Align(
-        alignment: fallbackAlignment,
-        child: menuBody,
+        anchorRect: resolvedAnchor,
+        width: width,
+        fallbackAlignment: fallbackAlignment,
+        animation: animation,
+        onDismiss: () => Navigator.of(dialogCtx).pop(),
       );
     },
-    transitionBuilder: (ctx, animation, _, child) {
-      if (MediaQuery.disableAnimationsOf(ctx)) return child;
+    transitionBuilder: (ctx, animation, _, child) => child,
+  );
+}
+
+/// Origin-anchored floating popover card for rich inspector content (memory,
+/// LAN proxy commands, node probe, quick details).
+Future<T?> showKansoAnchoredPopover<T>({
+  required BuildContext context,
+  required Widget child,
+  String? title,
+  GlobalKey? anchorKey,
+  Rect? anchorRect,
+  double width = 340.0,
+  double? maxHeight,
+  Alignment fallbackAlignment = Alignment.center,
+}) {
+  final resolvedAnchor = anchorRect ?? kansoAnchorRect(anchorKey);
+  KansoHaptics.light();
+
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭浮窗',
+    barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.28),
+    transitionDuration: const Duration(milliseconds: 240),
+    pageBuilder: (dialogCtx, animation, _) {
+      final size = MediaQuery.sizeOf(dialogCtx);
+      final effectiveWidth = math.min(width, size.width - 24.0);
+      final effectiveMaxH =
+          maxHeight ?? math.min(size.height * 0.78, 560.0);
+      final estH = math.min(effectiveMaxH, 360.0);
+
+      double left;
+      double top;
+      bool openingBelow = true;
+      if (resolvedAnchor != null) {
+        left = (resolvedAnchor.center.dx - effectiveWidth / 2)
+            .clamp(12.0, math.max(12.0, size.width - effectiveWidth - 12.0));
+        final fitsBelow =
+            resolvedAnchor.bottom + 10 + estH <= size.height - 16.0;
+        final fitsAbove = resolvedAnchor.top - 10 - estH >= 16.0;
+        if (fitsBelow) {
+          top = resolvedAnchor.bottom + 10;
+          openingBelow = true;
+        } else if (fitsAbove) {
+          top = resolvedAnchor.top - 10 - estH;
+          openingBelow = false;
+        } else {
+          top = (resolvedAnchor.center.dy - estH / 2)
+              .clamp(16.0, math.max(16.0, size.height - estH - 16.0));
+          openingBelow = true;
+        }
+      } else {
+        left = (size.width - effectiveWidth) / 2;
+        top = (size.height - estH) / 2;
+      }
+
+      final popupRect = Rect.fromLTWH(left, top, effectiveWidth, estH);
+      final origin = kansoOriginAlignment(resolvedAnchor, popupRect);
+      final t = dialogCtx.kanso;
+      final disableAnim = MediaQuery.disableAnimationsOf(dialogCtx);
       final curved = CurvedAnimation(
         parent: animation,
-        curve: const Cubic(0.18, 1.0, 0.28, 1.0),
+        curve: const Cubic(0.16, 1.0, 0.3, 1.0),
         reverseCurve: Curves.easeIn,
       );
-      return FadeTransition(
-        opacity: curved,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-          child: SlideTransition(
-            position: Tween<Offset>(
-              begin: const Offset(0, 0.04),
-              end: Offset.zero,
-            ).animate(curved),
-            child: child,
+
+      final card = Material(
+        type: MaterialType.transparency,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: effectiveWidth,
+            maxWidth: effectiveWidth,
+            maxHeight: effectiveMaxH,
+          ),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: t.surfaceElevated,
+              borderRadius: BorderRadius.circular(KansoRadii.outer),
+              border: Border.all(
+                color: t.glassRim,
+                width: KansoRadii.hairlineWidth(dialogCtx),
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: KansoColors.clearGlassScrim.withValues(alpha: 0.44),
+                  blurRadius: 34,
+                  offset: const Offset(0, 14),
+                ),
+              ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (title != null) ...<Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      KansoSpacing.s16,
+                      KansoSpacing.s12,
+                      KansoSpacing.s8,
+                      KansoSpacing.s8,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: KansoTypography.titleSection(t.textPrimary)
+                                .copyWith(fontSize: 15),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.of(dialogCtx).pop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: t.textSecondary,
+                          ),
+                          tooltip: '关闭',
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(
+                    height: KansoRadii.hairlineWidth(dialogCtx),
+                    thickness: KansoRadii.hairlineWidth(dialogCtx),
+                    color: t.borderHairline,
+                  ),
+                ],
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(KansoSpacing.s16),
+                    child: child,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       );
+
+      final animatedCard = disableAnim
+          ? card
+          : FadeTransition(
+              opacity: curved,
+              child: ScaleTransition(
+                alignment: origin,
+                scale: Tween<double>(begin: 0.78, end: 1.0).animate(curved),
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: Offset(0, openingBelow ? -0.04 : 0.04),
+                    end: Offset.zero,
+                  ).animate(curved),
+                  child: card,
+                ),
+              ),
+            );
+
+      return Stack(
+        children: <Widget>[
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTap: () => Navigator.of(dialogCtx).pop(),
+            ),
+          ),
+          if (resolvedAnchor != null)
+            Positioned(
+              left: left,
+              top: top,
+              child: animatedCard,
+            )
+          else
+            Align(
+              alignment: fallbackAlignment,
+              child: animatedCard,
+            ),
+        ],
+      );
     },
+    transitionBuilder: (ctx, animation, _, child) => child,
   );
+}
+
+class _KansoAnchoredMenuLayer extends StatefulWidget {
+  const _KansoAnchoredMenuLayer({
+    required this.actions,
+    required this.anchorRect,
+    required this.width,
+    required this.fallbackAlignment,
+    required this.animation,
+    required this.onDismiss,
+  });
+
+  final List<KansoPopupAction> actions;
+  final Rect? anchorRect;
+  final double width;
+  final Alignment fallbackAlignment;
+  final Animation<double> animation;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_KansoAnchoredMenuLayer> createState() =>
+      _KansoAnchoredMenuLayerState();
+}
+
+class _KansoAnchoredMenuLayerState extends State<_KansoAnchoredMenuLayer>
+    with SingleTickerProviderStateMixin {
+  int? _openSubmenuIndex;
+  Rect? _submenuAnchorRect;
+  late final AnimationController _subCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _subCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 190),
+    );
+  }
+
+  @override
+  void dispose() {
+    _subCtrl.dispose();
+    super.dispose();
+  }
+
+  void _openSubmenu(int index, Rect rowRect) {
+    if (_openSubmenuIndex == index) {
+      return;
+    }
+    setState(() {
+      _openSubmenuIndex = index;
+      _submenuAnchorRect = rowRect;
+    });
+    _subCtrl.forward(from: 0.0);
+  }
+
+  void _closeSubmenu() {
+    if (_openSubmenuIndex == null) return;
+    _subCtrl.reverse().then((_) {
+      if (mounted) {
+        setState(() {
+          _openSubmenuIndex = null;
+          _submenuAnchorRect = null;
+        });
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final menuWidth = math.min(widget.width, size.width - 24.0);
+    final estHeight = _estimateMenuHeight(widget.actions);
+    final anchor = widget.anchorRect;
+
+    double? left;
+    double? top;
+    bool below = true;
+    if (anchor != null) {
+      left = (anchor.center.dx - menuWidth / 2)
+          .clamp(12.0, math.max(12.0, size.width - menuWidth - 12.0));
+      final fitsBelow = anchor.bottom + 8 + estHeight <= size.height - 16;
+      if (fitsBelow) {
+        top = anchor.bottom + 8;
+        below = true;
+      } else {
+        top = (anchor.top - 8 - estHeight)
+            .clamp(16.0, math.max(16.0, size.height - estHeight - 16));
+        below = false;
+      }
+    }
+
+    final popupRect = left != null && top != null
+        ? Rect.fromLTWH(left, top, menuWidth, estHeight)
+        : Rect.fromCenter(
+            center: size.center(Offset.zero),
+            width: menuWidth,
+            height: estHeight,
+          );
+    final origin = kansoOriginAlignment(anchor, popupRect);
+    final curved = CurvedAnimation(
+      parent: widget.animation,
+      curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+      reverseCurve: Curves.easeIn,
+    );
+
+    final mainCard = _KansoPopupCard(
+      width: menuWidth,
+      actions: widget.actions,
+      activeSubmenuIndex: _openSubmenuIndex,
+      onOpenSubmenu: _openSubmenu,
+      onSelect: (action) {
+        widget.onDismiss();
+        action.onTap?.call();
+      },
+    );
+
+    final animatedMain = disableAnim
+        ? mainCard
+        : FadeTransition(
+            opacity: curved,
+            child: ScaleTransition(
+              alignment: origin,
+              scale: Tween<double>(begin: 0.72, end: 1.0).animate(curved),
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: Offset(0, below ? -0.05 : 0.05),
+                  end: Offset.zero,
+                ).animate(curved),
+                child: mainCard,
+              ),
+            ),
+          );
+
+    Widget? submenuLayer;
+    final subIdx = _openSubmenuIndex;
+    final subAnchor = _submenuAnchorRect;
+    if (subIdx != null && subAnchor != null) {
+      final parentAction = widget.actions[subIdx];
+      final subActions = parentAction.children ?? const <KansoPopupAction>[];
+      if (subActions.isNotEmpty) {
+        const subWidth = 216.0;
+        final subH = _estimateMenuHeight(subActions);
+        final openRight = subAnchor.right + 8 + subWidth <= size.width - 12.0;
+        final subLeft = openRight
+            ? subAnchor.right + 6
+            : (subAnchor.left - 6 - subWidth)
+                .clamp(12.0, math.max(12.0, size.width - subWidth - 12.0))
+                .toDouble();
+        final subTop = subAnchor.top
+            .clamp(12.0, math.max(12.0, size.height - subH - 12.0))
+            .toDouble();
+        final subRect = Rect.fromLTWH(subLeft, subTop, subWidth, subH);
+        final subOrigin = kansoOriginAlignment(subAnchor, subRect);
+        final subCurved = CurvedAnimation(
+          parent: _subCtrl,
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+          reverseCurve: Curves.easeIn,
+        );
+        final subCard = _KansoPopupCard(
+          width: subWidth,
+          actions: subActions,
+          onSelect: (action) {
+            widget.onDismiss();
+            action.onTap?.call();
+          },
+        );
+        submenuLayer = Positioned(
+          left: subLeft,
+          top: subTop,
+          child: disableAnim
+              ? subCard
+              : FadeTransition(
+                  opacity: subCurved,
+                  child: ScaleTransition(
+                    alignment: subOrigin,
+                    scale:
+                        Tween<double>(begin: 0.76, end: 1.0).animate(subCurved),
+                    child: SlideTransition(
+                      position: Tween<Offset>(
+                        begin: Offset(openRight ? -0.06 : 0.06, 0),
+                        end: Offset.zero,
+                      ).animate(subCurved),
+                      child: subCard,
+                    ),
+                  ),
+                ),
+        );
+      }
+    }
+
+    return Stack(
+      children: <Widget>[
+        Positioned.fill(
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () {
+              if (_openSubmenuIndex != null) {
+                _closeSubmenu();
+              } else {
+                widget.onDismiss();
+              }
+            },
+          ),
+        ),
+        if (left != null && top != null)
+          Positioned(left: left, top: top, child: animatedMain)
+        else
+          Align(alignment: widget.fallbackAlignment, child: animatedMain),
+        ?submenuLayer,
+      ],
+    );
+  }
 }
 
 class _KansoPopupCard extends StatelessWidget {
@@ -121,11 +504,15 @@ class _KansoPopupCard extends StatelessWidget {
     required this.width,
     required this.actions,
     required this.onSelect,
+    this.activeSubmenuIndex,
+    this.onOpenSubmenu,
   });
 
   final double width;
   final List<KansoPopupAction> actions;
   final ValueChanged<KansoPopupAction> onSelect;
+  final int? activeSubmenuIndex;
+  final void Function(int index, Rect rowRect)? onOpenSubmenu;
 
   @override
   Widget build(BuildContext context) {
@@ -144,8 +531,8 @@ class _KansoPopupCard extends StatelessWidget {
           ),
           boxShadow: <BoxShadow>[
             BoxShadow(
-              color: KansoColors.clearGlassScrim.withValues(alpha: 0.36),
-              blurRadius: 28,
+              color: KansoColors.clearGlassScrim.withValues(alpha: 0.42),
+              blurRadius: 30,
               offset: const Offset(0, 12),
             ),
           ],
@@ -154,8 +541,8 @@ class _KansoPopupCard extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: <Widget>[
-            for (final action in actions) ...<Widget>[
-              if (action.dividerBefore)
+            for (var i = 0; i < actions.length; i++) ...<Widget>[
+              if (actions[i].dividerBefore)
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 8,
@@ -163,50 +550,158 @@ class _KansoPopupCard extends StatelessWidget {
                   ),
                   child: Divider(height: 1, color: t.borderHairline),
                 ),
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                hoverColor: t.accentSoft,
-                onTap: () {
-                  KansoHaptics.selection();
-                  onSelect(action);
+              _KansoPopupMenuRow(
+                action: actions[i],
+                isSubmenuActive: activeSubmenuIndex == i,
+                onTap: (rowRect) {
+                  final action = actions[i];
+                  if (action.hasSubmenu) {
+                    KansoHaptics.selection();
+                    onOpenSubmenu?.call(i, rowRect);
+                  } else {
+                    KansoHaptics.selection();
+                    onSelect(action);
+                  }
                 },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  child: Row(
-                    children: <Widget>[
-                      Icon(action.icon, size: 17, color: t.textSecondary),
-                      const SizedBox(width: 11),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: <Widget>[
-                            Text(
-                              action.label,
-                              style: KansoTypography.bodyPrimary(t.textPrimary)
-                                  .copyWith(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            if (action.subtitle != null)
-                              Text(
-                                action.subtitle!,
-                                style: KansoTypography.bodySecondary(
-                                  t.textTertiary,
-                                ).copyWith(fontSize: 11),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                onHoverSubmenu: actions[i].hasSubmenu
+                    ? (rowRect) => onOpenSubmenu?.call(i, rowRect)
+                    : null,
               ),
             ],
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KansoPopupMenuRow extends StatefulWidget {
+  const _KansoPopupMenuRow({
+    required this.action,
+    required this.isSubmenuActive,
+    required this.onTap,
+    this.onHoverSubmenu,
+  });
+
+  final KansoPopupAction action;
+  final bool isSubmenuActive;
+  final ValueChanged<Rect> onTap;
+  final ValueChanged<Rect>? onHoverSubmenu;
+
+  @override
+  State<_KansoPopupMenuRow> createState() => _KansoPopupMenuRowState();
+}
+
+class _KansoPopupMenuRowState extends State<_KansoPopupMenuRow> {
+  final GlobalKey _rowKey = GlobalKey();
+  bool _hovered = false;
+  bool _pressed = false;
+
+  Rect _measure() {
+    final rect = kansoAnchorRect(_rowKey);
+    return rect ?? Rect.zero;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final a = widget.action;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final highlighted = _hovered || widget.isSubmenuActive;
+    final fg = a.destructive
+        ? t.statusError
+        : (a.selected ? t.accent : t.textPrimary);
+    final iconColor = a.destructive
+        ? t.statusError
+        : (a.selected || highlighted ? t.accent : t.textSecondary);
+    final bg = highlighted
+        ? (a.destructive
+            ? t.statusError.withValues(alpha: 0.12)
+            : t.accentSoft)
+        : (a.selected
+            ? t.accentSoft.withValues(alpha: 0.65)
+            : KansoColors.transparent);
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) {
+        setState(() => _hovered = true);
+        if (widget.onHoverSubmenu != null) {
+          widget.onHoverSubmenu!(_measure());
+        }
+      },
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        key: _rowKey,
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapCancel: () => setState(() => _pressed = false),
+        onTapUp: (_) {
+          setState(() => _pressed = false);
+          widget.onTap(_measure());
+        },
+        child: AnimatedScale(
+          scale: (_pressed && !disableAnim) ? 0.965 : 1.0,
+          duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
+          curve: KansoMotion.curveEaseOut,
+          child: AnimatedContainer(
+            duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: <Widget>[
+                Icon(a.icon, size: 17, color: iconColor),
+                const SizedBox(width: 11),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        a.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.bodyPrimary(fg).copyWith(
+                          fontSize: 13.5,
+                          fontWeight:
+                              a.selected ? FontWeight.w600 : FontWeight.w500,
+                        ),
+                      ),
+                      if (a.subtitle != null)
+                        Text(
+                          a.subtitle!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: KansoTypography.bodySecondary(t.textTertiary)
+                              .copyWith(fontSize: 11),
+                        ),
+                    ],
+                  ),
+                ),
+                if (a.badge != null) ...<Widget>[
+                  const SizedBox(width: 6),
+                  Text(
+                    a.badge!,
+                    style: KansoTypography.codeMono(t.textTertiary)
+                        .copyWith(fontSize: 11),
+                  ),
+                ],
+                if (a.hasSubmenu) ...<Widget>[
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    size: 16,
+                    color: highlighted ? t.accent : t.textTertiary,
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

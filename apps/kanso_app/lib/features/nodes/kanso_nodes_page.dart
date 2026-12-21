@@ -33,7 +33,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
           icon: Icons.cloud_download_outlined,
           label: '订阅链接',
           subtitle: '拉取 http / https 订阅',
-          onTap: () => _openImportSheet(mode: 'url'),
+          onTap: () => _openImportSheet(mode: 'url', anchorKey: anchorKey),
         ),
         KansoPopupAction(
           icon: Icons.upload_file_outlined,
@@ -45,14 +45,39 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
           icon: Icons.content_paste_outlined,
           label: '粘贴配置',
           subtitle: 'YAML / Base64 文本',
-          onTap: () => _openImportSheet(mode: 'yaml'),
+          onTap: () => _openImportSheet(mode: 'yaml', anchorKey: anchorKey),
         ),
         KansoPopupAction(
           icon: Icons.link_rounded,
           label: '单条节点',
           subtitle: 'VLESS / SS / Trojan / Hy2',
           dividerBefore: true,
-          onTap: () => _openImportSheet(mode: 'uri'),
+          onTap: () => _openImportSheet(mode: 'uri', anchorKey: anchorKey),
+        ),
+        KansoPopupAction(
+          icon: Icons.speed_rounded,
+          label: '测速与排序',
+          subtitle: '快速批量体检',
+          dividerBefore: true,
+          children: <KansoPopupAction>[
+            KansoPopupAction(
+              icon: Icons.network_ping_rounded,
+              label: '全部测延迟',
+              onTap: _testAllNodes,
+            ),
+            KansoPopupAction(
+              icon: Icons.sort_rounded,
+              label: '按延迟升序',
+              selected: _sortBy == 'rtt',
+              onTap: () => setState(() => _sortBy = 'rtt'),
+            ),
+            KansoPopupAction(
+              icon: Icons.sort_by_alpha_rounded,
+              label: '默认顺序',
+              selected: _sortBy == 'default',
+              onTap: () => setState(() => _sortBy = 'default'),
+            ),
+          ],
         ),
       ],
     );
@@ -110,7 +135,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
     }
   }
 
-  void _openImportSheet({String mode = 'url'}) {
+  void _openImportSheet({String mode = 'url', GlobalKey? anchorKey}) {
     final title = switch (mode) {
       'url' => '从订阅链接导入',
       'uri' => '导入单条节点 URI',
@@ -119,6 +144,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
     KansoInsetSheet.show<void>(
       context,
       title: title,
+      anchorKey: anchorKey,
       child: _ImportSubscriptionSheet(
         onImported: (result) {
           if (!mounted) return;

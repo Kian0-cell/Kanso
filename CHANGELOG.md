@@ -2,6 +2,20 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.10] — Origin-Anchored Popovers & Submenus, 300+ Built-In Routing Rules
+
+### Highlights
+- **Origin-Anchored Popovers & Chained Secondary Submenus (`kanso_app`)**:
+  - Added `kansoAnchorRect()` and `kansoOriginAlignment()` in `kanso_popup.dart` so `showKansoPopupMenu()`, `showKansoAnchoredPopover()`, and `KansoInsetSheet.show()` spring outward directly from the exact clicked button/card edge rather than the center of the screen.
+  - Added `children` secondary submenu support to `KansoPopupAction` with hover/click reveal, auto-flipping left near viewport edges, `selected` / `destructive` / `badge` states, and per-row hover & press spring micro-scale.
+  - Wired origin anchors across the Overview Memory Inspector card, LAN/Terminal Proxy card, Nodes import menu, and secondary `测速与排序` submenu.
+- **300+ Built-In Routing & Purification Rules (`xo-sub`)**:
+  - Expanded `crates/xo-sub/src/preset.rs` with zero external rule-list dependency (and zero `blackmatrix7/ios_rule_script`):
+    - **33 L0 Private/LAN/NTP/Captive-Portal rules** (intentionally excluding `198.18.0.0/15` so Fake-IP is never bypassed).
+    - **160+ L1 Proxy domains** covering IP/DNS leak checks, AI platforms, Google/YouTube, developer/cloud ecosystems, social/messaging, and streaming media.
+    - **110+ Built-in Domestic CN Direct domains** for instant offline direct routing (plus `GEOIP,CN,DIRECT,no-resolve` fallback).
+    - **45 Ad/Tracker `REJECT` suffixes** under `PurifyOnly`.
+
 ## [0.1.9] — HTTP CONNECT Outbound, Security Hardening (`Atomics` Freeze & Windows DPAPI) & Version Sync
 
 ### Highlights

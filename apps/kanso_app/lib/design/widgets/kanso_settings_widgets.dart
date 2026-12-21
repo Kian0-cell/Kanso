@@ -7,6 +7,7 @@ import '../kanso_motion.dart';
 import '../kanso_spacing.dart';
 import '../kanso_typography.dart';
 import 'kanso_indicators.dart';
+import 'kanso_popup.dart';
 import 'kanso_solid_card.dart';
 
 /// Effect scope badge rendered beside settings items (ARCHITECTURE.md §10.3).
@@ -221,14 +222,36 @@ class KansoInsetSheet {
     BuildContext context, {
     required String title,
     required Widget child,
+    GlobalKey? anchorKey,
+    Rect? anchorRect,
   }) {
     final isWide = MediaQuery.sizeOf(context).width >= 760;
+    final resolvedAnchor = anchorRect ?? kansoAnchorRect(anchorKey);
+    final screenSize = MediaQuery.sizeOf(context);
+    final estSheetW = screenSize.width < 592 ? screenSize.width - 32 : 560.0;
+    final estSheetH = screenSize.height * 0.65;
+    final estRect = isWide
+        ? Rect.fromCenter(
+            center: screenSize.center(Offset.zero),
+            width: estSheetW,
+            height: estSheetH,
+          )
+        : Rect.fromLTWH(
+            16,
+            screenSize.height - estSheetH - 16,
+            estSheetW,
+            estSheetH,
+          );
+    final origin = resolvedAnchor != null
+        ? kansoOriginAlignment(resolvedAnchor, estRect)
+        : (isWide ? Alignment.center : Alignment.bottomCenter);
+
     return showGeneralDialog<T>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '关闭弹窗',
-      barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.48),
-      transitionDuration: const Duration(milliseconds: 240),
+      barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.44),
+      transitionDuration: const Duration(milliseconds: 260),
       pageBuilder: (ctx, _, _) {
         final t = ctx.kanso;
         final sheet = Material(
@@ -322,17 +345,22 @@ class KansoInsetSheet {
         if (MediaQuery.disableAnimationsOf(ctx)) return child;
         final curved = CurvedAnimation(
           parent: animation,
-          curve: const Cubic(0.18, 1.0, 0.28, 1.0),
+          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
           reverseCurve: Curves.easeIn,
         );
         return FadeTransition(
           opacity: curved,
           child: ScaleTransition(
-            scale: Tween<double>(begin: isWide ? 0.93 : 0.98, end: 1.0)
-                .animate(curved),
+            alignment: origin,
+            scale: Tween<double>(
+              begin: resolvedAnchor != null ? 0.80 : (isWide ? 0.93 : 0.97),
+              end: 1.0,
+            ).animate(curved),
             child: SlideTransition(
               position: Tween<Offset>(
-                begin: Offset(0, isWide ? 0.04 : 0.14),
+                begin: resolvedAnchor != null
+                    ? Offset(origin.x * 0.04, origin.y * 0.04)
+                    : Offset(0, isWide ? 0.03 : 0.12),
                 end: Offset.zero,
               ).animate(curved),
               child: child,
