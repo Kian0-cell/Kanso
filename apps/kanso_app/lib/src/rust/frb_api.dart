@@ -252,6 +252,16 @@ Future<void> frbStopProxy() => RustLib.instance.api.crateFrbApiFrbStopProxy();
 XoFrbProxyTelemetryDto frbGetProxyTelemetry() =>
     RustLib.instance.api.crateFrbApiFrbGetProxyTelemetry();
 
+/// Protect local `kanso_state.json` contents at rest using Windows DPAPI (`XODPAPI1:` envelope).
+/// Returns the input unchanged on non-Windows targets.
+String frbProtectLocalJson({required String plaintext}) =>
+    RustLib.instance.api.crateFrbApiFrbProtectLocalJson(plaintext: plaintext);
+
+/// Unprotect local `kanso_state.json` DPAPI envelope back to UTF-8 JSON.
+/// Legacy plaintext JSON without `XODPAPI1:` passes through transparently.
+String frbUnprotectLocalJson({required String stored}) =>
+    RustLib.instance.api.crateFrbApiFrbUnprotectLocalJson(stored: stored);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<Arc < XoFrbSessionState >>>
 abstract class ArcXoFrbSessionState implements RustOpaqueInterface {}
 

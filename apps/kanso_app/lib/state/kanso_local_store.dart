@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:path_provider/path_provider.dart';
 
 import '../design/kanso_design.dart';
+import '../src/rust/frb_api.dart';
 import 'kanso_models.dart';
 
 /// Snapshot of user-owned data persisted across app restarts.
@@ -611,7 +612,11 @@ class KansoFileLocalStore implements KansoLocalStore {
       if (await file.exists()) {
         size = await file.length();
         final raw = await file.readAsString();
-        final decoded = jsonDecode(raw);
+        String jsonText = raw;
+        if (raw.startsWith('XODPAPI1:')) {
+          jsonText = frbUnprotectLocalJson(stored: raw);
+        }
+        final decoded = jsonDecode(jsonText);
         if (decoded is Map) {
           loaded = KansoPersistedSnapshot.fromJson(
             decoded.cast<String, Object?>(),
@@ -627,12 +632,21 @@ class KansoFileLocalStore implements KansoLocalStore {
   @override
   Future<void> save(KansoPersistedSnapshot snapshot) {
     final encoded = jsonEncode(snapshot.toJson());
-    _lastBytes = utf8.encode(encoded).length;
+    String payload = encoded;
+    if (!kIsWeb && Platform.isWindows) {
+      try {
+        payload = frbProtectLocalJson(plaintext: encoded);
+      } catch (_) {
+        // Fallback when RustLib is not initialized (e.g. pure Dart unit tests).
+        payload = encoded;
+      }
+    }
+    _lastBytes = utf8.encode(payload).length;
     _writeChain = _writeChain.then((_) async {
       try {
         await _file.parent.create(recursive: true);
         final tmp = File('${_file.path}.tmp');
-        await tmp.writeAsString(encoded, flush: true);
+        await tmp.writeAsString(payload, flush: true);
         if (await _file.exists()) {
           // On Windows rename cannot overwrite an existing file atomically in
           // all versions; replace safely via delete+rename fallback.

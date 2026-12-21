@@ -100,9 +100,12 @@ impl XoJsVm {
             .map_err(|e| XoError::MitmJsError(format!("encode ns: {e}")))?;
 
         let result = self.context.with(|ctx| {
-            // Defense-in-depth against CVE-2026-120440 even though rquickjs-sys 0.15.0 is patched.
+            // Defense-in-depth against CVE-2026-120440: delete AND permanently freeze
+            // `Atomics` / `SharedArrayBuffer` so untrusted scripts cannot restore or redefine them.
             let _ = ctx.eval::<(), _>(
-                "try { delete globalThis.Atomics; delete globalThis.SharedArrayBuffer; } catch (_) {}",
+                "try { delete globalThis.Atomics; delete globalThis.SharedArrayBuffer; \
+                 Object.defineProperty(globalThis, 'Atomics', { value: undefined, writable: false, configurable: false, enumerable: false }); \
+                 Object.defineProperty(globalThis, 'SharedArrayBuffer', { value: undefined, writable: false, configurable: false, enumerable: false }); } catch (_) {}",
             );
 
             // Bind bounded KV read/write bridge functions without exposing filesystem/env.

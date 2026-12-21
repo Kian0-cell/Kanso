@@ -58,6 +58,7 @@ flutter_rust_bridge = { optional = true, version = "=2.13.0" }
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",
     "Win32_Networking_WinInet",
+    "Win32_Security_Cryptography",
     "Win32_System_Registry",
 ] }
 

@@ -19,6 +19,7 @@ pub mod controller;
 #[cfg(feature = "frb")]
 pub mod frb_api;
 pub mod live_proxy;
+pub mod local_dpapi;
 pub mod paths;
 pub mod platform;
 pub mod reload_coord;

@@ -20,6 +20,12 @@ pub fn compile_js_to_bytecode(name: &str, source: &str) -> Result<Vec<u8>, XoErr
         .map_err(|e| XoError::ModuleParse(format!("failed to create quickjs context: {e}")))?;
 
     ctx.with(|ctx| {
+        // Defense-in-depth against CVE-2026-120440 during offline compilation.
+        let _ = ctx.eval::<(), _>(
+            "try { delete globalThis.Atomics; delete globalThis.SharedArrayBuffer; \
+             Object.defineProperty(globalThis, 'Atomics', { value: undefined, writable: false, configurable: false, enumerable: false }); \
+             Object.defineProperty(globalThis, 'SharedArrayBuffer', { value: undefined, writable: false, configurable: false, enumerable: false }); } catch (_) {}",
+        );
         let module = Module::declare(ctx, name, source).map_err(|e| {
             XoError::ModuleParse(format!("js syntax error in '{name}': {e}"))
         })?;

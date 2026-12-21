@@ -1304,6 +1304,22 @@ fn parse_profile_auto(raw: &str) -> Result<(XoProfileIR, String, Vec<String>), X
     Ok((parsed.profile, "yaml".into(), warns))
 }
 
+/// Protect local `kanso_state.json` contents at rest using Windows DPAPI (`XODPAPI1:` envelope).
+/// Returns the input unchanged on non-Windows targets.
+#[cfg(feature = "frb")]
+#[frb(sync)]
+pub fn frb_protect_local_json(plaintext: String) -> Result<String, XoFrbErrorDto> {
+    crate::local_dpapi::protect_local_json(&plaintext).map_err(Into::into)
+}
+
+/// Unprotect local `kanso_state.json` DPAPI envelope back to UTF-8 JSON.
+/// Legacy plaintext JSON without `XODPAPI1:` passes through transparently.
+#[cfg(feature = "frb")]
+#[frb(sync)]
+pub fn frb_unprotect_local_json(stored: String) -> Result<String, XoFrbErrorDto> {
+    crate::local_dpapi::unprotect_local_json(&stored).map_err(Into::into)
+}
+
 #[cfg(feature = "frb")]
 fn parse_preset(raw: &str) -> XoRulePreset {
     match raw.trim().to_ascii_lowercase().as_str() {

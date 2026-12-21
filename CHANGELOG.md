@@ -2,6 +2,15 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.9] — HTTP CONNECT Outbound, Security Hardening (`Atomics` Freeze & Windows DPAPI) & Version Sync
+
+### Highlights
+- **HTTP / HTTPS CONNECT Outbound (`xo-proto`)**: Implemented `XoHttpOutbound` with Basic Auth support, CRLF header injection guard, 16 KiB response header cap, `407` auth-failure mapping, and public plaintext credential refusal (`XO_INSECURE_PLAINTEXT`).
+- **QuickJS `Atomics` / `SharedArrayBuffer` Immutable Freeze (`xo-mitm` / `xo-module`)**: Hardened defense-in-depth against `CVE-2026-120440` (`rquickjs-sys 0.15.0`) by deleting `Atomics` and `SharedArrayBuffer` and redefining both as non-writable, non-configurable, non-enumerable `undefined` during both offline bytecode compilation and runtime sandbox initialization.
+- **Windows DPAPI Local Credential Encryption at Rest (`xo-ctl` / `kanso_app`)**: Added `crates/xo-ctl/src/local_dpapi.rs` (`CryptProtectData` / `CryptUnprotectData`, `CRYPTPROTECT_UI_FORBIDDEN`, `LocalFree` RAII, `XODPAPI1:<base64>` envelope) and wired `frb_protect_local_json` / `frb_unprotect_local_json` into `KansoFileLocalStore` to protect `private_db/kanso_state.json` at rest while transparently reading legacy plaintext JSON.
+- **Capability Matrix & Version Sync (`xo-ctl` / workspace)**: Updated `frb_api.rs` capability matrix to reflect implemented `e2ee_sync` and `tier2_protocols` (`supported: true`), and synchronized workspace & Flutter versions to `0.1.9` (`0.1.9+9`).
+- **Supply-Chain Verification**: Verified `cargo tree -i ring` is empty on the Windows host target (`aws-lc-rs` is active across all TLS/QUIC/WG paths). On `--target all`, `ring 0.17.14` remains solely as an upstream metadata edge from `gotatun-crypto 0.1.0` / `gotatun-noise 0.1.0` and `quinn-proto 0.11.19`.
+
 ## [0.1.8] — Complete UI Redesign, Velvet Carbon Indigo Palette, Quality Badges & Telemetry Persistence
 
 ### Highlights
