@@ -102,6 +102,26 @@ pub fn build_hy2_quic_config(
 
     let mut transport = quinn::TransportConfig::default();
     transport.congestion_controller_factory(Arc::new(XoBrutalControllerFactory::new(brutal_bps)));
+    #[cfg(not(feature = "ios-low-mem"))]
+    {
+        transport.stream_receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
+        transport.receive_window(quinn::VarInt::from_u32(64 * 1024 * 1024));
+        transport.send_window(64 * 1024 * 1024);
+        transport.datagram_receive_buffer_size(Some(4 * 1024 * 1024));
+        transport.datagram_send_buffer_size(4 * 1024 * 1024);
+    }
+    #[cfg(feature = "ios-low-mem")]
+    {
+        transport.stream_receive_window(quinn::VarInt::from_u32(2 * 1024 * 1024));
+        transport.receive_window(quinn::VarInt::from_u32(4 * 1024 * 1024));
+        transport.send_window(4 * 1024 * 1024);
+        transport.datagram_receive_buffer_size(Some(256 * 1024));
+        transport.datagram_send_buffer_size(256 * 1024);
+    }
+    transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
+    if let Ok(idle) = quinn::IdleTimeout::try_from(std::time::Duration::from_secs(60)) {
+        transport.max_idle_timeout(Some(idle));
+    }
     client_cfg.transport_config(Arc::new(transport));
     Ok(client_cfg)
 }

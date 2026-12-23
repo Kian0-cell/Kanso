@@ -9,18 +9,20 @@
 use bytes::Bytes;
 use xo_core::XoError;
 
-/// Encode raw stream bytes into a 5-byte gRPC frame wrapping protobuf `Hunk { bytes data = 1; }`.
+/// Encode raw stream bytes into a 5-byte gRPC frame wrapping protobuf `Hunk { bytes data = 1; }`
+/// using a single heap allocation.
 #[must_use]
 pub fn encode_grpc_gun_frame(data: &[u8]) -> Vec<u8> {
-    let mut proto = Vec::with_capacity(data.len().saturating_add(12));
-    proto.push(0x0a); // field 1, wire type 2 (length-delimited)
-    encode_varint(data.len() as u64, &mut proto);
-    proto.extend_from_slice(data);
-
-    let mut frame = Vec::with_capacity(5 + proto.len());
+    let mut frame = Vec::with_capacity(data.len().saturating_add(17));
     frame.push(0x00); // uncompressed flag
-    frame.extend_from_slice(&(proto.len() as u32).to_be_bytes());
-    frame.extend_from_slice(&proto);
+    frame.extend_from_slice(&0u32.to_be_bytes()); // length placeholder
+    frame.push(0x0a); // field 1, wire type 2 (length-delimited)
+    encode_varint(data.len() as u64, &mut frame);
+    frame.extend_from_slice(data);
+    let proto_len = frame.len().saturating_sub(5) as u32;
+    if let Some(len_slot) = frame.get_mut(1..5) {
+        len_slot.copy_from_slice(&proto_len.to_be_bytes());
+    }
     frame
 }
 
@@ -78,9 +80,33 @@ pub struct XoGrpcConfig {
 const GRPC_DUPLEX_BUF: usize = if cfg!(feature = "ios-low-mem") {
     32 * 1024
 } else {
-    128 * 1024
+    2 * 1024 * 1024
 };
-const GRPC_CHUNK_BUF: usize = 16 * 1024;
+const GRPC_CHUNK_BUF: usize = if cfg!(feature = "ios-low-mem") {
+    16 * 1024
+} else {
+    256 * 1024
+};
+const GRPC_H2_STREAM_WINDOW: u32 = if cfg!(feature = "ios-low-mem") {
+    2 * 1024 * 1024
+} else {
+    32 * 1024 * 1024
+};
+const GRPC_H2_CONN_WINDOW: u32 = if cfg!(feature = "ios-low-mem") {
+    4 * 1024 * 1024
+} else {
+    64 * 1024 * 1024
+};
+const GRPC_H2_MAX_FRAME_SIZE: u32 = if cfg!(feature = "ios-low-mem") {
+    16 * 1024
+} else {
+    512 * 1024
+};
+const GRPC_H2_MAX_SEND_BUF: usize = if cfg!(feature = "ios-low-mem") {
+    128 * 1024
+} else {
+    4 * 1024 * 1024
+};
 
 /// Dial an `XoStream` tunnelled over HTTP/2 gRPC (`gun` / `multiMode`).
 pub async fn dial_grpc_stream(
@@ -111,8 +137,10 @@ pub async fn dial_grpc_over_io(
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let (h2_send, conn) = h2::client::Builder::new()
-        .initial_window_size(4 * 1024 * 1024)
-        .initial_connection_window_size(8 * 1024 * 1024)
+        .initial_window_size(GRPC_H2_STREAM_WINDOW)
+        .initial_connection_window_size(GRPC_H2_CONN_WINDOW)
+        .max_frame_size(GRPC_H2_MAX_FRAME_SIZE)
+        .max_send_buffer_size(GRPC_H2_MAX_SEND_BUF)
         .handshake(io)
         .await
         .map_err(|e| XoError::TransportError(format!("gRPC h2 handshake: {e}")))?;
@@ -149,27 +177,18 @@ pub async fn dial_grpc_over_io(
             let Some(slice) = buf.get(..n) else {
                 break;
             };
-            let frame = encode_grpc_gun_frame(slice);
-            let mut off = 0usize;
-            while off < frame.len() {
-                let rem = frame.len().saturating_sub(off);
-                send_stream.reserve_capacity(rem);
+            let mut frame = Bytes::from(encode_grpc_gun_frame(slice));
+            while !frame.is_empty() {
+                send_stream.reserve_capacity(frame.len());
                 let granted = match std::future::poll_fn(|cx| send_stream.poll_capacity(cx)).await {
                     Some(Ok(cap)) if cap > 0 => cap,
                     _ => return,
                 };
-                let take = rem.min(granted);
-                let end = off.saturating_add(take);
-                let Some(chunk) = frame.get(off..end) else {
-                    return;
-                };
-                if send_stream
-                    .send_data(Bytes::copy_from_slice(chunk), false)
-                    .is_err()
-                {
+                let take = frame.len().min(granted);
+                let chunk = frame.split_to(take);
+                if send_stream.send_data(chunk, false).is_err() {
                     return;
                 }
-                off = end;
             }
         }
     });

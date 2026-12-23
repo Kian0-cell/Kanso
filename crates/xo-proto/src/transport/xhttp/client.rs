@@ -52,7 +52,7 @@ pub struct XoXHttpConfig {
 // Used solely for `packet-up` discrete POST chunking (streaming downlink and
 // `stream-one` / `stream-up` bypass duplex entirely via direct `h2` streams).
 #[cfg(not(feature = "ios-low-mem"))]
-const PACKET_UP_UPLINK_BUF_BYTES: usize = 4 * 1024 * 1024;
+const PACKET_UP_UPLINK_BUF_BYTES: usize = 8 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const PACKET_UP_UPLINK_BUF_BYTES: usize = 64 * 1024;
 
@@ -69,17 +69,17 @@ const H2_INITIAL_STREAM_WINDOW: u32 = 32 * 1024 * 1024;
 const H2_INITIAL_STREAM_WINDOW: u32 = 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_INITIAL_CONN_WINDOW: u32 = 64 * 1024 * 1024;
+const H2_INITIAL_CONN_WINDOW: u32 = 128 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_INITIAL_CONN_WINDOW: u32 = 2 * 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_FRAME_SIZE: u32 = 256 * 1024;
+const H2_MAX_FRAME_SIZE: u32 = 512 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_FRAME_SIZE: u32 = 16 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_SEND_BUF: usize = 4 * 1024 * 1024;
+const H2_MAX_SEND_BUF: usize = 8 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_SEND_BUF: usize = 128 * 1024;
 

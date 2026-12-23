@@ -17,9 +17,13 @@ pub struct XoXMuxConfig {
 
 impl Default for XoXMuxConfig {
     fn default() -> Self {
-        let max_conn = if ENGINE_CONN_POOL_SIZE == 0 { 1 } else { 4 };
+        let (max_conn, max_conc) = if ENGINE_CONN_POOL_SIZE == 0 {
+            (1, 16)
+        } else {
+            (8, 32)
+        };
         Self {
-            max_concurrency: 16,
+            max_concurrency: max_conc,
             max_connections: max_conn,
             max_reuse_times: 0,
             max_reusable_secs: 1800,

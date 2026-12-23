@@ -2,6 +2,25 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.11] — 821 Built-In Rules, Adaptive Relay & Full Protocol Speed/Memory Upgrade
+
+### Highlights
+- **821 Zero-Duplicate Built-In Routing & Purification Rules (`xo-sub`)**:
+  - Expanded `crates/xo-sub/src/preset.rs` with zero external dependencies and zero `blackmatrix7/ios_rule_script`:
+    - `PRIVATE_CIDRS` (17): RFC reserved ranges (excluding `198.18.0.0/15` for Fake-IP).
+    - `LOCAL_DIRECT_SUFFIXES` (29): LAN/mDNS/router admin, NTP, and OS captive portals.
+    - `CALIBRATED_PROXY_DOMAINS` (365): leak checks, AI/LLM platforms, Google/YouTube, dev/cloud/design, news/knowledge, social/IM, streaming, global gaming stores/platforms, crypto, and diagnostics.
+    - `BUILTIN_DIRECT_DOMAINS` (296): `.cn`, portals/video/live/music, e-commerce/travel, domestic banks/payment, domestic AI/cloud/mirrors, Apple/Microsoft China CDNs, Steam/Epic domestic CDNs, and domestic game publishers (plus `GEOIP,CN,DIRECT,no-resolve`).
+    - `PURIFY_REJECT_SUFFIXES` (114): ad/tracker/telemetry rejection in `PurifyOnly`.
+- **Adaptive Relay & Desktop Kernel Quotas (`xo-engine` / `xo-core`)**:
+  - Upgraded `relay_bidirectional_tracked()` to start each direction at a lean `16 KiB` buffer and automatically promote to `512 KiB` after `64 KiB` of bulk transfer (16× lower memory on small requests, larger reads on bulk downloads).
+  - Throttled `tokio::time::Instant::now()` checks inside the hot relay loop to every 16 chunks or half-close transitions to reduce QPC syscall overhead.
+  - Raised desktop quotas (`ios-low-mem` unchanged): `ENGINE_RELAY_BUF_BYTES` `256 KiB` → `512 KiB`, `DNS_CACHE_MAX_ENTRIES` `32,768` → `65,536`, `TUN_TCP_RX/TX_BUF_BYTES` `128 KiB` → `256 KiB`.
+- **gRPC Zero-Copy, Hysteria2 QUIC & XHTTP/XMUX Throughput Upgrades (`xo-proto`)**:
+  - **gRPC (`gun`)**: Single-allocation `encode_grpc_gun_frame()` + zero-copy `Bytes::from` / `split_to()`; desktop `GRPC_CHUNK_BUF` `16 KiB` → `256 KiB`, `GRPC_DUPLEX_BUF` `128 KiB` → `2 MiB`, H2 windows `32 MiB` stream / `64 MiB` conn / `512 KiB` max frame / `4 MiB` send buf.
+  - **Hysteria2 QUIC**: Explicit `quinn::TransportConfig` (`32 MiB` stream / `64 MiB` conn / `64 MiB` send / `4 MiB` datagram buffers on desktop; `2/4/4 MiB` + `256 KiB` on `ios-low-mem`), `15s` keep-alive, and `60s` idle timeout.
+  - **XHTTP / XMUX**: Desktop `H2_INITIAL_CONN_WINDOW` `64 MiB` → `128 MiB`, `H2_MAX_FRAME_SIZE` `256 KiB` → `512 KiB`, `H2_MAX_SEND_BUF` & `PACKET_UP_UPLINK_BUF_BYTES` `4 MiB` → `8 MiB`; `XoXMuxConfig` defaults `max_connections` `4` → `8`, `max_concurrency` `16` → `32`.
+
 ## [0.1.10] — Origin-Anchored Popovers & Submenus, 300+ Built-In Routing Rules
 
 ### Highlights

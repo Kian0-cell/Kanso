@@ -7,7 +7,7 @@ pub const IS_IOS_LOW_MEM: bool = cfg!(feature = "ios-low-mem");
 
 /// Maximum cached DNS responses in `XoDnsCache`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const DNS_CACHE_MAX_ENTRIES: usize = 32_768;
+pub const DNS_CACHE_MAX_ENTRIES: usize = 65_536;
 /// Maximum cached DNS responses in `XoDnsCache` under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const DNS_CACHE_MAX_ENTRIES: usize = 512;
@@ -89,8 +89,10 @@ pub const ENGINE_CONN_POOL_SIZE: usize = 256;
 pub const ENGINE_CONN_POOL_SIZE: usize = 0;
 
 /// Per-direction relay copy buffer size in bytes.
+/// Desktop uses adaptive promotion (`16 KiB` -> `512 KiB`) so tiny requests stay
+/// lean while bulk downloads ramp to large zero-overhead reads.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_RELAY_BUF_BYTES: usize = 256 * 1024;
+pub const ENGINE_RELAY_BUF_BYTES: usize = 512 * 1024;
 /// Per-direction relay copy buffer size in bytes under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_RELAY_BUF_BYTES: usize = 8 * 1024;
@@ -132,14 +134,14 @@ pub const TUN_MAX_TCP_CONNS: usize = 256;
 
 /// Per-connection TCP RX ring buffer size inside `smoltcp`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const TUN_TCP_RX_BUF_BYTES: usize = 128 * 1024;
+pub const TUN_TCP_RX_BUF_BYTES: usize = 256 * 1024;
 /// Per-connection TCP RX ring buffer size under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const TUN_TCP_RX_BUF_BYTES: usize = 32 * 1024;
 
 /// Per-connection TCP TX ring buffer size inside `smoltcp`.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const TUN_TCP_TX_BUF_BYTES: usize = 128 * 1024;
+pub const TUN_TCP_TX_BUF_BYTES: usize = 256 * 1024;
 /// Per-connection TCP TX ring buffer size under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const TUN_TCP_TX_BUF_BYTES: usize = 32 * 1024;
@@ -221,7 +223,7 @@ mod tests {
             assert_eq!(SUB_RULE_MAX_DEPTH, 8);
             assert_eq!(XoYamlLimits::default(), XoYamlLimits::low_mem());
         } else {
-            assert_eq!(DNS_CACHE_MAX_ENTRIES, 32_768);
+            assert_eq!(DNS_CACHE_MAX_ENTRIES, 65_536);
             assert_eq!(FAKE_IP_MAX_ENTRIES, 65_536);
             assert_eq!(SUB_RULE_MAX_DEPTH, 16);
         }

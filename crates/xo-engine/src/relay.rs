@@ -69,6 +69,15 @@ where
 {
     const HALF_CLOSE_GRACE: Duration = Duration::from_secs(15);
     const TIMER_RESET_GRANULARITY: Duration = Duration::from_millis(250);
+    // Start each direction with a lean buffer for fast TTFB and low burst memory,
+    // then promote to full `ENGINE_RELAY_BUF_BYTES` once bulk transfer begins.
+    const INITIAL_BUF_BYTES: usize = if ENGINE_RELAY_BUF_BYTES < 16 * 1024 {
+        ENGINE_RELAY_BUF_BYTES
+    } else {
+        16 * 1024
+    };
+    const PROMOTE_AFTER_BYTES: u64 = 64 * 1024;
+    const CLOCK_CHECK_MASK: u32 = 15;
 
     let start = Instant::now();
     let (mut c_rd, mut c_wr) = tokio::io::split(client);
@@ -81,23 +90,28 @@ where
     let up_client_eof = Arc::clone(&client_eof);
     let up_remote_eof = Arc::clone(&remote_eof);
     let up_fut = async move {
-        let mut buf = vec![0u8; ENGINE_RELAY_BUF_BYTES];
+        let mut buf = vec![0u8; INITIAL_BUF_BYTES];
+        let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
+        let mut chunks: u32 = 0;
         let mut last_reset = tokio::time::Instant::now();
         let mut last_wait = idle_timeout;
         let timer = tokio::time::sleep(last_wait);
         tokio::pin!(timer);
         loop {
-            let wait = if up_remote_eof.load(Ordering::Relaxed) {
+            let remote_closed = up_remote_eof.load(Ordering::Relaxed);
+            let wait = if remote_closed {
                 idle_timeout.min(HALF_CLOSE_GRACE)
             } else {
                 idle_timeout
             };
-            let now = tokio::time::Instant::now();
-            if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
-                timer.as_mut().reset(now + wait);
-                last_reset = now;
-                last_wait = wait;
+            if wait != last_wait || (chunks & CLOCK_CHECK_MASK) == 0 {
+                let now = tokio::time::Instant::now();
+                if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
+                    timer.as_mut().reset(now + wait);
+                    last_reset = now;
+                    last_wait = wait;
+                }
             }
             tokio::select! {
                 biased;
@@ -127,11 +141,16 @@ where
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);
+                                chunks = chunks.wrapping_add(1);
                                 if let Some(ref g) = global_up {
                                     g.fetch_add(add, Ordering::Relaxed);
                                 }
                                 if let Some(ref c) = conn_up {
                                     c.fetch_add(add, Ordering::Relaxed);
+                                }
+                                if !promoted && total >= PROMOTE_AFTER_BYTES {
+                                    buf.resize(ENGINE_RELAY_BUF_BYTES, 0);
+                                    promoted = true;
                                 }
                             }
                         }
@@ -145,24 +164,29 @@ where
     let down_client_eof = client_eof;
     let down_remote_eof = remote_eof;
     let down_fut = async move {
-        let mut buf = vec![0u8; ENGINE_RELAY_BUF_BYTES];
+        let mut buf = vec![0u8; INITIAL_BUF_BYTES];
+        let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
+        let mut chunks: u32 = 0;
         let mut ttfb_us = 0u64;
         let mut last_reset = tokio::time::Instant::now();
         let mut last_wait = idle_timeout;
         let timer = tokio::time::sleep(last_wait);
         tokio::pin!(timer);
         loop {
-            let wait = if down_client_eof.load(Ordering::Relaxed) {
+            let client_closed = down_client_eof.load(Ordering::Relaxed);
+            let wait = if client_closed {
                 idle_timeout.min(HALF_CLOSE_GRACE)
             } else {
                 idle_timeout
             };
-            let now = tokio::time::Instant::now();
-            if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
-                timer.as_mut().reset(now + wait);
-                last_reset = now;
-                last_wait = wait;
+            if wait != last_wait || (chunks & CLOCK_CHECK_MASK) == 0 {
+                let now = tokio::time::Instant::now();
+                if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
+                    timer.as_mut().reset(now + wait);
+                    last_reset = now;
+                    last_wait = wait;
+                }
             }
             tokio::select! {
                 biased;
@@ -196,11 +220,16 @@ where
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);
+                                chunks = chunks.wrapping_add(1);
                                 if let Some(ref g) = global_down {
                                     g.fetch_add(add, Ordering::Relaxed);
                                 }
                                 if let Some(ref c) = conn_down {
                                     c.fetch_add(add, Ordering::Relaxed);
+                                }
+                                if !promoted && total >= PROMOTE_AFTER_BYTES {
+                                    buf.resize(ENGINE_RELAY_BUF_BYTES, 0);
+                                    promoted = true;
                                 }
                             }
                         }
