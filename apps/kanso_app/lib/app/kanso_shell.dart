@@ -15,6 +15,8 @@ import '../features/overview/kanso_overview_page.dart';
 import '../features/settings/kanso_settings_page.dart';
 import '../state/kanso_models.dart';
 import '../state/kanso_providers.dart';
+import 'kanso_updater.dart';
+import 'kanso_window_bounds.dart';
 
 /// Adaptive 4+1 navigation shell (ARCHITECTURE.md §10.2).
 ///
@@ -805,18 +807,54 @@ class _CustomWindowBar extends StatefulWidget {
   State<_CustomWindowBar> createState() => _CustomWindowBarState();
 }
 
-class _CustomWindowBarState extends State<_CustomWindowBar> {
+class _CustomWindowBarState extends State<_CustomWindowBar>
+    with WidgetsBindingObserver {
   bool _pinned = false;
   bool _isMaximized = false;
+  bool _hasUpdate = false;
+  final GlobalKey _updateBtnKey = GlobalKey();
+  Timer? _boundsSaveTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     try {
       _isMaximized = WindowManager.instance.getCurrent()?.isMaximized ?? false;
     } catch (_) {
       // Ignore on unsupported hosts.
     }
+  }
+
+  @override
+  void dispose() {
+    _boundsSaveTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    _boundsSaveTimer?.cancel();
+    _boundsSaveTimer = Timer(const Duration(milliseconds: 600), () {
+      unawaited(KansoWindowBoundsStore.saveCurrent());
+    });
+  }
+
+  void _openUpdateCard() {
+    showKansoAnchoredPopover<void>(
+      context: context,
+      anchorKey: _updateBtnKey,
+      width: 390,
+      title: '检查与在线更新',
+      child: KansoUpdateCard(
+        onHasUpdate: (has) {
+          if (mounted && _hasUpdate != has) {
+            setState(() => _hasUpdate = has);
+          }
+        },
+      ),
+    );
   }
 
   void _togglePin() {
@@ -853,6 +891,10 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
   }
 
   Future<void> _close() async {
+    _boundsSaveTimer?.cancel();
+    try {
+      await KansoWindowBoundsStore.saveCurrent();
+    } catch (_) {}
     try {
       await widget.onBeforeClose?.call();
     } catch (_) {}
@@ -876,6 +918,35 @@ class _CustomWindowBarState extends State<_CustomWindowBar> {
                 onDoubleTap: _toggleMaximize,
                 child: const SizedBox.expand(),
               ),
+            ),
+          ),
+          IconButton(
+            key: _updateBtnKey,
+            iconSize: 13,
+            visualDensity: VisualDensity.compact,
+            tooltip: _hasUpdate ? '发现新版本，点击更新' : '检查在线更新',
+            onPressed: _openUpdateCard,
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: <Widget>[
+                Icon(
+                  Icons.system_update_alt_rounded,
+                  color: _hasUpdate ? t.accent : t.textTertiary,
+                ),
+                if (_hasUpdate)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: t.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
           IconButton(

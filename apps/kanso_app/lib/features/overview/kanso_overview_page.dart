@@ -80,10 +80,9 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
   }
 
   void _openMemoryInspector() {
-    showKansoAnchoredPopover<void>(
+    showKansoSideDrawer<void>(
       context: context,
-      anchorKey: _memoryCardKey,
-      width: 390,
+      width: 392,
       title: '内存与内核详情',
       child: _MemoryInspectorSheet(
         onRefresh: () {

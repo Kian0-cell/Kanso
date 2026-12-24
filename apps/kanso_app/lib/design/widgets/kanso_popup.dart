@@ -285,6 +285,121 @@ Future<T?> showKansoAnchoredPopover<T>({
   );
 }
 
+/// Full-height slide-over right side drawer for live inspector panels (e.g.
+/// memory & kernel telemetry) without obscuring the workspace center.
+Future<T?> showKansoSideDrawer<T>({
+  required BuildContext context,
+  required String title,
+  required Widget child,
+  double width = 392.0,
+}) {
+  KansoHaptics.light();
+  return showGeneralDialog<T>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: '关闭侧边栏',
+    barrierColor: KansoColors.clearGlassScrim.withValues(alpha: 0.30),
+    transitionDuration: const Duration(milliseconds: 280),
+    pageBuilder: (dialogCtx, _, _) {
+      final size = MediaQuery.sizeOf(dialogCtx);
+      final drawerWidth = math.min(width, math.max(300.0, size.width * 0.88));
+      final t = dialogCtx.kanso;
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Material(
+          type: MaterialType.transparency,
+          child: Container(
+            width: drawerWidth,
+            height: size.height,
+            decoration: BoxDecoration(
+              color: t.surfaceElevated,
+              border: Border(
+                left: BorderSide(
+                  color: t.glassRim,
+                  width: KansoRadii.hairlineWidth(dialogCtx),
+                ),
+              ),
+              boxShadow: <BoxShadow>[
+                BoxShadow(
+                  color: KansoColors.clearGlassScrim.withValues(alpha: 0.45),
+                  blurRadius: 36,
+                  offset: const Offset(-12, 0),
+                ),
+              ],
+            ),
+            child: SafeArea(
+              left: false,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      KansoSpacing.s20,
+                      KansoSpacing.s16,
+                      KansoSpacing.s12,
+                      KansoSpacing.s12,
+                    ),
+                    child: Row(
+                      children: <Widget>[
+                        Expanded(
+                          child: Text(
+                            title,
+                            style: KansoTypography.titleSection(t.textPrimary)
+                                .copyWith(fontSize: 16),
+                          ),
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => Navigator.of(dialogCtx).pop(),
+                          icon: Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: t.textSecondary,
+                          ),
+                          tooltip: '关闭',
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(
+                    height: KansoRadii.hairlineWidth(dialogCtx),
+                    thickness: KansoRadii.hairlineWidth(dialogCtx),
+                    color: t.borderHairline,
+                  ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(KansoSpacing.s20),
+                      child: child,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    },
+    transitionBuilder: (ctx, animation, _, child) {
+      if (MediaQuery.disableAnimationsOf(ctx)) return child;
+      final curved = CurvedAnimation(
+        parent: animation,
+        curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+        reverseCurve: Curves.easeInCubic,
+      );
+      return SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(1.0, 0.0),
+          end: Offset.zero,
+        ).animate(curved),
+        child: FadeTransition(
+          opacity: Tween<double>(begin: 0.72, end: 1.0).animate(curved),
+          child: child,
+        ),
+      );
+    },
+  );
+}
+
 class _KansoAnchoredMenuLayer extends StatefulWidget {
   const _KansoAnchoredMenuLayer({
     required this.actions,

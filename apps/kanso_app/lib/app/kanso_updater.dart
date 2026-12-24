@@ -1,0 +1,459 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+
+import '../design/kanso_design.dart';
+
+/// Metadata parsed from GitHub Releases API (`releases/latest`).
+class KansoReleaseInfo {
+  const KansoReleaseInfo({
+    required this.tagName,
+    required this.version,
+    required this.body,
+    required this.htmlUrl,
+    this.assetName,
+    this.downloadUrl,
+    this.assetSizeBytes,
+  });
+
+  final String tagName;
+  final String version;
+  final String body;
+  final String htmlUrl;
+  final String? assetName;
+  final String? downloadUrl;
+  final int? assetSizeBytes;
+}
+
+/// Compare two dotted SemVer strings (`0.1.12` vs `0.1.13`). Returns `true` if
+/// [remote] is strictly newer than [local].
+bool isKansoVersionNewer(String local, String remote) {
+  List<int> parse(String raw) {
+    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '');
+    final core = cleaned.split(RegExp(r'[+-]')).first;
+    return core
+        .split('.')
+        .map((p) => int.tryParse(p) ?? 0)
+        .toList(growable: false);
+  }
+
+  final a = parse(local);
+  final b = parse(remote);
+  final maxLen = a.length > b.length ? a.length : b.length;
+  for (var i = 0; i < maxLen; i++) {
+    final av = i < a.length ? a[i] : 0;
+    final bv = i < b.length ? b[i] : 0;
+    if (bv != av) return bv > av;
+  }
+  return false;
+}
+
+/// Fetch the latest GitHub Release for `Kian0-cell/Kanso`.
+Future<KansoReleaseInfo> fetchLatestKansoRelease() async {
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  try {
+    final uri = Uri.parse(
+      'https://api.github.com/repos/Kian0-cell/Kanso/releases/latest',
+    );
+    final req = await client.getUrl(uri);
+    req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
+    req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
+    final resp = await req.close().timeout(const Duration(seconds: 12));
+    if (resp.statusCode != 200) {
+      throw HttpException('GitHub API 返回 HTTP ${resp.statusCode}');
+    }
+    final text = await resp.transform(utf8.decoder).join();
+    final json = jsonDecode(text);
+    if (json is! Map) {
+      throw const FormatException('Release 响应格式无效');
+    }
+    final tag = (json['tag_name'] as String? ?? '').trim();
+    final ver = tag.replaceFirst(RegExp(r'^[vV]'), '');
+    final body = (json['body'] as String? ?? '').trim();
+    final htmlUrl = (json['html_url'] as String? ??
+            'https://github.com/Kian0-cell/Kanso/releases')
+        .trim();
+
+    String? assetName;
+    String? downloadUrl;
+    int? assetSize;
+    final assets = json['assets'];
+    if (assets is List) {
+      // Prefer Windows portable zip or exe.
+      Map<Object?, Object?>? picked;
+      for (final raw in assets) {
+        if (raw is! Map) continue;
+        final name = (raw['name'] as String? ?? '').toLowerCase();
+        if (name.contains('windows') &&
+            (name.endsWith('.zip') || name.endsWith('.exe'))) {
+          picked = raw;
+          if (name.endsWith('.zip')) break;
+        }
+      }
+      if (picked != null) {
+        assetName = picked['name'] as String?;
+        downloadUrl = picked['browser_download_url'] as String?;
+        final sz = picked['size'];
+        if (sz is int) assetSize = sz;
+      }
+    }
+
+    return KansoReleaseInfo(
+      tagName: tag.isEmpty ? 'unknown' : tag,
+      version: ver.isEmpty ? '0.0.0' : ver,
+      body: body.isEmpty ? '暂无更新说明。' : body,
+      htmlUrl: htmlUrl,
+      assetName: assetName,
+      downloadUrl: downloadUrl,
+      assetSizeBytes: assetSize,
+    );
+  } finally {
+    client.close(force: true);
+  }
+}
+
+/// Download a Windows release asset with progress callback, write a detached
+/// PowerShell self-updater script, launch it, and exit so files can replace.
+Future<void> downloadAndRestartWindowsUpdate({
+  required KansoReleaseInfo release,
+  required void Function(double progress, int received, int total) onProgress,
+}) async {
+  if (kIsWeb || !Platform.isWindows) {
+    throw UnsupportedError('当前平台不支持在线覆盖更新，请前往 Release 页面手动下载');
+  }
+  final url = release.downloadUrl;
+  final name = release.assetName ?? 'kanso_update.zip';
+  if (url == null || url.isEmpty) {
+    throw StateError('该版本未找到 Windows 构建产物');
+  }
+
+  final updateDir = Directory(
+    '${Directory.systemTemp.path}${Platform.pathSeparator}kanso_update_${DateTime.now().millisecondsSinceEpoch}',
+  );
+  await updateDir.create(recursive: true);
+  final outFile = File('${updateDir.path}${Platform.pathSeparator}$name');
+
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  try {
+    final req = await client.getUrl(Uri.parse(url));
+    req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
+    final resp = await req.close().timeout(const Duration(seconds: 60));
+    if (resp.statusCode != 200) {
+      throw HttpException('下载失败：HTTP ${resp.statusCode}');
+    }
+    final total = resp.contentLength > 0
+        ? resp.contentLength
+        : (release.assetSizeBytes ?? 0);
+    final sink = outFile.openWrite();
+    var received = 0;
+    try {
+      await for (final chunk in resp) {
+        sink.add(chunk);
+        received += chunk.length;
+        final ratio =
+            total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+        onProgress(ratio, received, total);
+      }
+    } finally {
+      await sink.flush();
+      await sink.close();
+    }
+  } finally {
+    client.close(force: true);
+  }
+
+  final currentExe = Platform.resolvedExecutable;
+  final installDir = File(currentExe).parent.path;
+  final currentPid = pid;
+  final scriptFile = File(
+    '${updateDir.path}${Platform.pathSeparator}apply_update.ps1',
+  );
+  final isZip = name.toLowerCase().endsWith('.zip');
+  final psPath = outFile.path.replaceAll("'", "''");
+  final psInstallDir = installDir.replaceAll("'", "''");
+  final psExe = currentExe.replaceAll("'", "''");
+  final psExtractDir =
+      '${updateDir.path}${Platform.pathSeparator}extracted'.replaceAll("'", "''");
+
+  final script = isZip
+      ? '''
+Start-Sleep -Milliseconds 600
+try { Wait-Process -Id $currentPid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+Expand-Archive -Path '$psPath' -DestinationPath '$psExtractDir' -Force
+\$src = Get-ChildItem -Path '$psExtractDir' -Recurse -Filter 'kanso_app.exe' | Select-Object -First 1
+if (\$src) {
+  Copy-Item -Path (Join-Path \$src.DirectoryName '*') -Destination '$psInstallDir' -Recurse -Force
+} else {
+  Copy-Item -Path (Join-Path '$psExtractDir' '*') -Destination '$psInstallDir' -Recurse -Force
+}
+Start-Process -FilePath '$psExe'
+'''
+      : '''
+Start-Sleep -Milliseconds 600
+try { Wait-Process -Id $currentPid -Timeout 15 -ErrorAction SilentlyContinue } catch {}
+Copy-Item -Path '$psPath' -Destination '$psExe' -Force
+Start-Process -FilePath '$psExe'
+''';
+
+  await scriptFile.writeAsString(script, flush: true);
+  await Process.start(
+    'powershell.exe',
+    <String>[
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-WindowStyle',
+      'Hidden',
+      '-File',
+      scriptFile.path,
+    ],
+    mode: ProcessStartMode.detached,
+  );
+  exit(0);
+}
+
+/// Compact anchored popover card displaying latest release notes, download
+/// progress, and a one-click Update & Restart button.
+class KansoUpdateCard extends StatefulWidget {
+  const KansoUpdateCard({
+    super.key,
+    required this.onHasUpdate,
+  });
+
+  final ValueChanged<bool> onHasUpdate;
+
+  @override
+  State<KansoUpdateCard> createState() => _KansoUpdateCardState();
+}
+
+class _KansoUpdateCardState extends State<KansoUpdateCard> {
+  String _currentVersion = '';
+  KansoReleaseInfo? _release;
+  String? _error;
+  bool _checking = true;
+  bool _downloading = false;
+  double _progress = 0;
+  int _received = 0;
+  int _total = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_check());
+  }
+
+  Future<void> _check() async {
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final current = info.version;
+      final rel = await fetchLatestKansoRelease();
+      final hasUpdate = isKansoVersionNewer(current, rel.version);
+      widget.onHasUpdate(hasUpdate);
+      if (!mounted) return;
+      setState(() {
+        _currentVersion = current;
+        _release = rel;
+        _checking = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = '检查更新失败：$e';
+        _checking = false;
+      });
+    }
+  }
+
+  Future<void> _startUpdate() async {
+    final rel = _release;
+    if (rel == null || _downloading) return;
+    setState(() {
+      _downloading = true;
+      _error = null;
+      _progress = 0;
+      _received = 0;
+      _total = rel.assetSizeBytes ?? 0;
+    });
+    try {
+      await downloadAndRestartWindowsUpdate(
+        release: rel,
+        onProgress: (p, rec, tot) {
+          if (!mounted) return;
+          setState(() {
+            _progress = p;
+            _received = rec;
+            _total = tot;
+          });
+        },
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _downloading = false;
+        _error = '$e';
+      });
+    }
+  }
+
+  String _fmtBytes(int bytes) {
+    if (bytes <= 0) return '0 B';
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final rel = _release;
+    final hasUpdate =
+        rel != null && isKansoVersionNewer(_currentVersion, rel.version);
+
+    if (_checking) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 20),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: <Widget>[
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2, color: t.accent),
+            ),
+            const SizedBox(width: 10),
+            Text(
+              '正在检查最新版本…',
+              style: KansoTypography.bodySecondary(t.textSecondary),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Row(
+          children: <Widget>[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: hasUpdate ? t.accentSoft : t.surfaceSubtle,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                hasUpdate
+                    ? '发现新版本 ${rel.tagName}'
+                    : (rel != null ? '已是最新 (${rel.tagName})' : '当前 v$_currentVersion'),
+                style: KansoTypography.codeMono(
+                  hasUpdate ? t.accent : t.textSecondary,
+                ).copyWith(fontSize: 11.5, fontWeight: FontWeight.w600),
+              ),
+            ),
+            const Spacer(),
+            if (_currentVersion.isNotEmpty)
+              Text(
+                '当前 v$_currentVersion',
+                style: KansoTypography.codeMono(t.textTertiary)
+                    .copyWith(fontSize: 11),
+              ),
+          ],
+        ),
+        if (_error != null) ...<Widget>[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: t.statusError.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              _error!,
+              style: KansoTypography.bodySecondary(t.statusError)
+                  .copyWith(fontSize: 12),
+            ),
+          ),
+        ],
+        if (rel != null) ...<Widget>[
+          const SizedBox(height: 12),
+          Text(
+            '更新内容',
+            style: KansoTypography.bodySecondary(t.textPrimary)
+                .copyWith(fontSize: 12, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 6),
+          Container(
+            constraints: const BoxConstraints(maxHeight: 210),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: t.surfaceSubtle,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                rel.body,
+                style: KansoTypography.bodySecondary(t.textSecondary)
+                    .copyWith(fontSize: 12, height: 1.5),
+              ),
+            ),
+          ),
+        ],
+        if (_downloading) ...<Widget>[
+          const SizedBox(height: 12),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: LinearProgressIndicator(
+              value: _total > 0 ? _progress : null,
+              minHeight: 6,
+              backgroundColor: t.surfaceSubtle,
+              color: t.accent,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            _total > 0
+                ? '下载中 ${_fmtBytes(_received)} / ${_fmtBytes(_total)} (${(_progress * 100).round()}%)'
+                : '下载中 ${_fmtBytes(_received)}…',
+            style: KansoTypography.codeMono(t.textTertiary)
+                .copyWith(fontSize: 11),
+          ),
+        ],
+        const SizedBox(height: 14),
+        Row(
+          children: <Widget>[
+            KansoActionButton(
+              label: '重新检查',
+              icon: Icons.refresh_rounded,
+              onPressed: _downloading ? null : _check,
+            ),
+            const Spacer(),
+            if (rel != null && rel.downloadUrl != null && hasUpdate)
+              KansoActionButton(
+                label: _downloading ? '更新中…' : '下载并更新重启',
+                icon: Icons.system_update_alt_rounded,
+                primary: true,
+                loading: _downloading,
+                onPressed: _downloading ? null : _startUpdate,
+              )
+            else if (rel != null && rel.downloadUrl != null)
+              KansoActionButton(
+                label: _downloading ? '下载中…' : '重新下载并重启',
+                icon: Icons.download_rounded,
+                loading: _downloading,
+                onPressed: _downloading ? null : _startUpdate,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}

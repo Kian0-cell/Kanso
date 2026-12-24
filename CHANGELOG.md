@@ -2,6 +2,17 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.13] — Side Drawer Memory Inspector, Window Bounds Memory, In-App Updater & VLESS Zero-Churn
+
+### Highlights
+- **Memory Inspector Side Drawer (`kanso_app`)**: Added `showKansoSideDrawer<T>` and switched the Overview Memory Card from a modal popover to a smooth full-height right-edge slide-over panel with scrim dismiss and accessibility motion fallback.
+- **Persistent Window Size, Position & Maximized State (`kanso_app`)**: Added `KansoWindowBoundsStore` (`<appSupportDir>/private_db/window_state.json`) to restore saved bounds on startup and auto-save on resize/move (600ms debounced) and close.
+- **In-App Online Updater Beside Pin Button (`kanso_app`)**: Added `KansoUpdateCard` and an update icon button (with accent dot badge when newer versions are available) right next to the window pin button. Fetches GitHub Releases API (`releases/latest`), displays real release notes & download progress bar, and runs a detached PowerShell updater script to replace files and restart cleanly on Windows.
+- **VLESS Zero-Churn Read Scratch & Raw Passthrough Memory Release (`xo-proto`)**:
+  - Reused a lazily initialized `read_scratch` buffer (`64 KiB` desktop / `8 KiB` `ios-low-mem`) in `XoVlessStream::poll_read_more()` instead of allocating/zeroing `32 KiB` on every `poll_read` call.
+  - Released `read_scratch` and `in_buf` (`Vec::new()`) immediately upon transitioning to steady-state `VlessReadStage::Raw` passthrough.
+  - Inlined protobuf `addons` length patching inside `encode_vless_request()` to eliminate a heap allocation per VLESS dial.
+
 ## [0.1.12] — DPAPI Persistence Fix, Real Keep-Alive RTT Probe & SS/WS Speed/Memory Upgrade
 
 ### Highlights

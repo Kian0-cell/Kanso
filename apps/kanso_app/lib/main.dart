@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app/kanso_app.dart';
+import 'app/kanso_window_bounds.dart';
 import 'state/kanso_frb_bridge.dart';
 import 'state/kanso_local_store.dart';
 import 'state/kanso_providers.dart';
@@ -31,6 +32,7 @@ Future<void> main() async {
   // envelopes (`XODPAPI1:`) decrypt cleanly on every startup.
   final frbBridge = await KansoFrbCoreBridge.tryInit();
   final localStore = await KansoFileLocalStore.open();
+  await KansoWindowBoundsStore.restore();
   runApp(
     ProviderScope(
       overrides: [

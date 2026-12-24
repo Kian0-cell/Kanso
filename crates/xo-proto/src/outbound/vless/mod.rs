@@ -84,14 +84,17 @@ pub fn encode_vless_request(
     out.push(0x00); // version
     out.extend_from_slice(uuid);
 
-    // Optional protobuf Addons (`field 1 = string flow`)
+    // Optional protobuf Addons (`field 1 = string flow`) written inline (zero extra alloc).
     if let Some(f) = flow.filter(|s| !s.is_empty()) {
-        let mut addons = Vec::with_capacity(f.len() + 4);
-        addons.push(0x0a); // field 1, wire type 2
-        crate::transport::grpc::encode_varint(f.len() as u64, &mut addons);
-        addons.extend_from_slice(f.as_bytes());
-        out.push(addons.len() as u8);
-        out.extend_from_slice(&addons);
+        let len_pos = out.len();
+        out.push(0x00); // addons length placeholder
+        out.push(0x0a); // field 1, wire type 2
+        crate::transport::grpc::encode_varint(f.len() as u64, &mut out);
+        out.extend_from_slice(f.as_bytes());
+        let addons_len = out.len().saturating_sub(len_pos + 1);
+        if let Some(slot) = out.get_mut(len_pos) {
+            *slot = addons_len as u8;
+        }
     } else {
         out.push(0x00);
     }
@@ -370,6 +373,7 @@ pub struct XoVlessStream {
     vision_rem_content: usize,
     vision_rem_padding: usize,
     direct_read_bypass: Option<Arc<AtomicBool>>,
+    read_scratch: Vec<u8>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -417,6 +421,7 @@ impl XoVlessStream {
             vision_rem_content: 0,
             vision_rem_padding: 0,
             direct_read_bypass,
+            read_scratch: Vec::new(),
         }
     }
 
@@ -473,12 +478,15 @@ impl XoVlessStream {
 
     fn poll_read_more(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<usize>> {
         self.compact_in();
-        let mut tmp = if cfg!(feature = "ios-low-mem") {
-            vec![0u8; 8 * 1024]
-        } else {
-            vec![0u8; 32 * 1024]
-        };
-        let mut rb = ReadBuf::new(&mut tmp);
+        if self.read_scratch.is_empty() {
+            let cap = if cfg!(feature = "ios-low-mem") {
+                8 * 1024
+            } else {
+                64 * 1024
+            };
+            self.read_scratch.resize(cap, 0);
+        }
+        let mut rb = ReadBuf::new(&mut self.read_scratch);
         match Pin::new(&mut self.inner).poll_read(cx, &mut rb) {
             Poll::Ready(Ok(())) => {
                 let n = rb.filled().len();
@@ -665,6 +673,13 @@ impl AsyncRead for XoVlessStream {
                         this.in_pos = this.in_pos.saturating_add(take);
                         this.compact_in();
                         return Poll::Ready(Ok(()));
+                    }
+                    // Release framing scratch memory once permanently in Raw passthrough.
+                    if this.read_scratch.capacity() > 0 {
+                        this.read_scratch = Vec::new();
+                    }
+                    if this.in_buf.capacity() > 0 {
+                        this.in_buf = Vec::new();
                     }
                     return Pin::new(&mut this.inner).poll_read(cx, buf);
                 }
