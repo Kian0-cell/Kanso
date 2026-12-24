@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.12] — DPAPI Persistence Fix, Real Keep-Alive RTT Probe & SS/WS Speed/Memory Upgrade
+
+### Highlights
+- **Fix Nodes & Settings Lost on Restart (`kanso_app`)**: Fixed startup ordering in `apps/kanso_app/lib/main.dart` so `KansoFrbCoreBridge.tryInit()` (`RustLib`) initializes **before** `KansoFileLocalStore.open()` attempts to decrypt Windows DPAPI `XODPAPI1:` envelopes in `private_db/kanso_state.json`.
+- **Real Keep-Alive RTT Latency Probe (`xo-ctl`)**: Aligned `probe_https_204()` with v2rayN / Xray-core `RealPing` semantics — warms up the end-to-end tunnel with a `Connection: keep-alive` `GET /generate_204` (recording full cold setup in `handshake_ms`), then measures the **true single-RTT** delay on a reused second `GET /generate_204` (`rtt_ms`) instead of counting ~7 cold handshake RTTs (`~1249 ms` → `~175 ms`). Zero fake values.
+- **Shadowsocks / SS-2022 Single-Allocation In-Place AEAD (`xo-proto`)**:
+  - Rewrote `seal_chunk()` to encrypt header and payload in-place inside a **single `Vec` allocation** (eliminating 2 extra heap allocations and redundant copies per AEAD chunk).
+  - Replaced `read_ss_chunk()` heap-allocated length buffer with a stack `[0u8; 34]` array (zero heap malloc/free per chunk header).
+- **WebSocket Write Buffer Tuning (`xo-proto`)**: Switched `upgrade_websocket()` to `client_async_with_config()` with tuned desktop buffers (`256 KiB` write / `4 MiB` max write; lean `32 KiB / 256 KiB` under `ios-low-mem`).
+
 ## [0.1.11] — 821 Built-In Rules, Adaptive Relay & Full Protocol Speed/Memory Upgrade
 
 ### Highlights

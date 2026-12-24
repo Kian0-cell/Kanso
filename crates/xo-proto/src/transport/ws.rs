@@ -62,7 +62,18 @@ pub async fn upgrade_websocket(
         .body(())
         .map_err(|e| XoError::TransportError(format!("ws request build: {e}")))?;
 
-    let (ws, _resp) = tokio_tungstenite::client_async(req, stream)
+    let ws_cfg = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default()
+        .write_buffer_size(if cfg!(feature = "ios-low-mem") {
+            32 * 1024
+        } else {
+            256 * 1024
+        })
+        .max_write_buffer_size(if cfg!(feature = "ios-low-mem") {
+            256 * 1024
+        } else {
+            4 * 1024 * 1024
+        });
+    let (ws, _resp) = tokio_tungstenite::client_async_with_config(req, stream, Some(ws_cfg))
         .await
         .map_err(|e| XoError::TransportError(format!("ws handshake failed: {e}")))?;
 

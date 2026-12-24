@@ -27,8 +27,10 @@ Future<void> main() async {
     }
   }
 
-  final localStore = await KansoFileLocalStore.open();
+  // Initialize FRB/RustLib BEFORE opening local store so Windows DPAPI
+  // envelopes (`XODPAPI1:`) decrypt cleanly on every startup.
   final frbBridge = await KansoFrbCoreBridge.tryInit();
+  final localStore = await KansoFileLocalStore.open();
   runApp(
     ProviderScope(
       overrides: [

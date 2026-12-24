@@ -170,26 +170,29 @@ impl SsCipher {
     }
 }
 
-/// Encrypt a single framed AEAD chunk (`[2B BE len + tag][payload + tag]`).
+/// Encrypt a single framed AEAD chunk (`[2B BE len + tag][payload + tag]`)
+/// using a single allocation with in-place encryption (zero extra copies).
 fn seal_chunk(cipher: &mut SsCipher, payload: &[u8]) -> Result<Vec<u8>, XoError> {
     if payload.len() > MAX_SS_CHUNK_LEN {
         return Err(XoError::TransportError("SS chunk exceeds 0x3FFF".into()));
     }
     let tag = cipher.tag_len();
-    let mut out = Vec::with_capacity(2 + tag + payload.len() + tag);
-    let mut len_buf = vec![0u8; 2 + tag];
-    if let Some(hdr) = len_buf.get_mut(..2) {
-        hdr.copy_from_slice(&(payload.len() as u16).to_be_bytes());
+    let hdr_len = 2 + tag;
+    let body_len = payload.len() + tag;
+    let mut out = vec![0u8; hdr_len + body_len];
+    if let Some(len_bytes) = out.get_mut(..2) {
+        len_bytes.copy_from_slice(&(payload.len() as u16).to_be_bytes());
     }
-    cipher.encrypt_in_place(&mut len_buf);
-    out.extend_from_slice(&len_buf);
-
-    let mut data_buf = vec![0u8; payload.len() + tag];
-    if let Some(dst) = data_buf.get_mut(..payload.len()) {
+    if let Some(hdr_slice) = out.get_mut(..hdr_len) {
+        cipher.encrypt_in_place(hdr_slice);
+    }
+    let body_end = hdr_len + payload.len();
+    if let Some(dst) = out.get_mut(hdr_len..body_end) {
         dst.copy_from_slice(payload);
     }
-    cipher.encrypt_in_place(&mut data_buf);
-    out.extend_from_slice(&data_buf);
+    if let Some(body_slice) = out.get_mut(hdr_len..hdr_len + body_len) {
+        cipher.encrypt_in_place(body_slice);
+    }
     Ok(out)
 }
 
@@ -198,9 +201,13 @@ async fn read_ss_chunk<S: AsyncRead + Unpin>(
     cipher: &mut SsCipher,
 ) -> io::Result<Vec<u8>> {
     let tag = cipher.tag_len();
-    let mut len_buf = vec![0u8; 2 + tag];
-    stream.read_exact(&mut len_buf).await?;
-    if !cipher.decrypt_in_place(&mut len_buf) {
+    let hdr_len = 2 + tag;
+    let mut len_stack = [0u8; 34]; // max 2B len + 32B tag (zero heap alloc)
+    let len_buf = len_stack.get_mut(..hdr_len).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "SS tag length exceeds stack cap")
+    })?;
+    stream.read_exact(len_buf).await?;
+    if !cipher.decrypt_in_place(len_buf) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "SS AEAD chunk length decryption failed",

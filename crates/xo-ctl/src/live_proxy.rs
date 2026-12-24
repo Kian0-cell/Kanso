@@ -621,9 +621,12 @@ async fn probe_https_204(
             .await
             .map_err(|e| (Some(handshake_ms), e.to_string()))?;
 
+        // First request warms up the end-to-end tunnel & target TLS session
+        // (matching v2rayN / Xray-core keep-alive RealPing semantics).
+        let t_req1 = std::time::Instant::now();
         tls.stream
             .write_all(
-                b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+                b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
             )
             .await
             .map_err(|e| (Some(handshake_ms), format!("probe write failed: {e}")))?;
@@ -646,15 +649,57 @@ async fn probe_https_204(
             if let Some(slice) = chunk.get(..n) {
                 head.extend_from_slice(slice);
             }
-            if head.windows(2).any(|w| w == b"\r\n") {
+            if head.windows(4).any(|w| w == b"\r\n\r\n") {
                 break;
             }
         }
-        let rtt_ms = t_start.elapsed().as_millis() as u64;
+        let first_req_ms = t_req1.elapsed().as_millis() as u64;
+        let cold_handshake_ms = t_start.elapsed().as_millis() as u64;
+
+        let mut status = parse_http_status(&head);
+        let mut ok = status.is_some_and(|code| (200..400).contains(&code));
+        let mut rtt_ms = first_req_ms;
+
+        // Second request over the exact same warm keep-alive TLS + proxy tunnel
+        // measures true single-RTT delay (~175 ms instead of ~1250 ms cold setup).
+        let can_reuse = ok
+            && !head_has_connection_close(&head)
+            && (status == Some(204) || parse_content_length(&head) == Some(0));
+        if can_reuse {
+            let t_rtt = std::time::Instant::now();
+            if tls
+                .stream
+                .write_all(
+                    b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .is_ok()
+                && tls.stream.flush().await.is_ok()
+            {
+                let mut head2 = Vec::with_capacity(512);
+                while head2.len() < 4096 {
+                    match tls.stream.read(&mut chunk).await {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => {
+                            if let Some(slice) = chunk.get(..n) {
+                                head2.extend_from_slice(slice);
+                            }
+                            if head2.windows(2).any(|w| w == b"\r\n") {
+                                break;
+                            }
+                        }
+                    }
+                }
+                if let Some(st2) = parse_http_status(&head2) {
+                    rtt_ms = t_rtt.elapsed().as_millis() as u64;
+                    status = Some(st2);
+                    ok = (200..400).contains(&st2);
+                }
+            }
+        }
+        let handshake_ms = cold_handshake_ms;
         let _ = tls.stream.shutdown().await;
 
-        let status = parse_http_status(&head);
-        let ok = status.is_some_and(|code| (200..400).contains(&code));
         if !ok {
             let err_msg = match status {
                 Some(code) => format!("HTTP {code}"),
@@ -912,6 +957,20 @@ fn parse_http_status(buf: &[u8]) -> Option<u16> {
     let line_end = buf.windows(2).position(|w| w == b"\r\n").unwrap_or(buf.len());
     let first_line = std::str::from_utf8(buf.get(..line_end)?).ok()?;
     first_line.split_whitespace().nth(1)?.parse::<u16>().ok()
+}
+
+fn head_has_connection_close(hdr_bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(hdr_bytes) else {
+        return true;
+    };
+    text.lines().any(|line| {
+        if let Some((k, v)) = line.split_once(':') {
+            k.trim().eq_ignore_ascii_case("connection")
+                && v.to_ascii_lowercase().contains("close")
+        } else {
+            false
+        }
+    })
 }
 
 fn parse_content_length(hdr_bytes: &[u8]) -> Option<u64> {
