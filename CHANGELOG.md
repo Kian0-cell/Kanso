@@ -2,6 +2,18 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.14] — XHTTP `packet-up` Pipelining, VLESS AEAD In-Place & Zero-Overhead Memory Release
+
+### Highlights
+- **XHTTP `packet-up` Zero-Copy & 4-Way Pipelined Uplink (`xo-proto`)**:
+  - Replaced `vec![0u8; PACKET_UP_CHUNK_BYTES]` + `Bytes::copy_from_slice()` with `BytesMut::split().freeze()` zero-copy handoff into `h2::SendStream::send_data`.
+  - Replaced strict stop-and-wait POST sequencing (which capped uplink throughput on high-RTT links) with a `JoinSet` `4`-way concurrent pipeline on desktop (`1` under `ios-low-mem`), propagating non-2xx/errors via `CancellationToken` and draining in-flight requests cleanly on EOF.
+- **VLESS Post-Quantum AEAD In-Place & Zero-Copy (`xo-proto`)**:
+  - Reused `write_buf` in `XoVlessEncStream::poll_write()` via `seal_in_place_separate_tag` (eliminating 2 heap allocations + 1 full payload copy per encrypted record).
+  - Eliminated duplicate `plain.to_vec()` copy in `open_with_nonce()` (`buf.truncate(plain_len); Ok(buf)`).
+- **Vision In-Place Random Padding (`xo-proto`)**: Eliminated separate `padding: Vec<u8>` allocation and copy by filling directly into the resized output buffer.
+- **HTTPUpgrade Prefix Memory Release (`xo-proto`)**: Freed `XoPrefixedStream::prefix` immediately once consumed (`Vec::new()`).
+
 ## [0.1.13] — Side Drawer Memory Inspector, Window Bounds Memory, In-App Updater & VLESS Zero-Churn
 
 ### Highlights

@@ -1039,19 +1039,43 @@ fn spawn_packet_up_upload<R>(
     R: tokio::io::AsyncRead + Unpin + Send + 'static,
 {
     tokio::spawn(async move {
-        let mut buf = vec![0u8; PACKET_UP_CHUNK_BYTES];
+        let max_in_flight = if cfg!(feature = "ios-low-mem") {
+            1usize
+        } else {
+            4usize
+        };
+        let mut inflight = tokio::task::JoinSet::new();
+        let mut read_buf = bytes::BytesMut::with_capacity(PACKET_UP_CHUNK_BYTES);
         let mut seq = 0u64;
         loop {
+            while inflight.len() >= max_in_flight {
+                let joined = tokio::select! {
+                    () = cancel.cancelled() => return,
+                    r = inflight.join_next() => r,
+                };
+                match joined {
+                    Some(Ok(true)) => {}
+                    Some(Ok(false)) | Some(Err(_)) => {
+                        cancel.cancel();
+                        return;
+                    }
+                    None => break,
+                }
+            }
+            if read_buf.capacity() < PACKET_UP_CHUNK_BYTES {
+                read_buf.reserve(PACKET_UP_CHUNK_BYTES);
+            }
             let n = tokio::select! {
-                () = cancel.cancelled() => break,
-                res = reader.read(&mut buf) => match res {
+                () = cancel.cancelled() => return,
+                res = reader.read_buf(&mut read_buf) => match res {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 }
             };
-            let Some(slice) = buf.get(..n) else {
+            if n == 0 {
                 break;
-            };
+            }
+            let payload = read_buf.split().freeze();
             let Ok(mut sender) = (tokio::select! {
                 () = cancel.cancelled() => return,
                 r = h2_send.clone().ready() => r,
@@ -1075,35 +1099,45 @@ fn spawn_packet_up_upload<R>(
                 cancel.cancel();
                 break;
             };
-            if let Err(err) = post_body.send_data(Bytes::copy_from_slice(slice), true) {
+            if let Err(err) = post_body.send_data(payload, true) {
                 tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST body failed");
                 cancel.cancel();
                 break;
             }
-            let res = tokio::select! {
-                () = cancel.cancelled() => return,
-                r = resp_fut => r,
-            };
-            match res {
-                Ok(resp) => {
-                    if !resp.status().is_success() {
-                        tracing::warn!(
-                            target: "xo::proto",
-                            seq,
-                            status = %resp.status(),
-                            "XHTTP packet-up POST returned non-2xx status"
-                        );
-                        cancel.cancel();
-                        break;
+            let cur_seq = seq;
+            let post_cancel = cancel.clone();
+            inflight.spawn(async move {
+                let res = tokio::select! {
+                    () = post_cancel.cancelled() => return false,
+                    r = resp_fut => r,
+                };
+                match res {
+                    Ok(resp) => {
+                        if !resp.status().is_success() {
+                            tracing::warn!(
+                                target: "xo::proto",
+                                seq = cur_seq,
+                                status = %resp.status(),
+                                "XHTTP packet-up POST returned non-2xx status"
+                            );
+                            false
+                        } else {
+                            true
+                        }
+                    }
+                    Err(err) => {
+                        tracing::debug!(target: "xo::proto", seq = cur_seq, error = %err, "XHTTP packet-up POST response failed");
+                        false
                     }
                 }
-                Err(err) => {
-                    tracing::debug!(target: "xo::proto", seq, error = %err, "XHTTP packet-up POST response failed");
-                    cancel.cancel();
-                    break;
-                }
-            }
+            });
             seq = seq.saturating_add(1);
+        }
+        while let Some(res) = inflight.join_next().await {
+            if !matches!(res, Ok(true)) {
+                cancel.cancel();
+                break;
+            }
         }
     });
 }

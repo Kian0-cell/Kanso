@@ -198,11 +198,13 @@ impl XoVisionCodec {
         if let Some(slice) = content.get(..content_len) {
             out.extend_from_slice(slice);
         }
-        let mut padding = vec![0u8; pad_len];
         if pad_len > 0 {
-            getrandom::fill(&mut padding)
-                .map_err(|e| XoError::TransportError(format!("vision pad fill: {e}")))?;
-            out.extend_from_slice(&padding);
+            let pad_start = out.len();
+            out.resize(pad_start + pad_len, 0);
+            if let Some(pad_slice) = out.get_mut(pad_start..) {
+                getrandom::fill(pad_slice)
+                    .map_err(|e| XoError::TransportError(format!("vision pad fill: {e}")))?;
+            }
         }
         if command == CMD_PADDING_END {
             self.padding_active = false;

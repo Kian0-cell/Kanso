@@ -996,32 +996,35 @@ impl AsyncWrite for XoVlessEncStream {
         let mut hdr = [0u8; 5];
         encode_header(&mut hdr, take + AEAD_TAG_LEN);
         let need_rekey = this.out_aead.nonce == MAX_NONCE;
-        let ct = this
-            .out_aead
-            .seal_next(plain, &hdr)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
 
-        let mut frame = Vec::with_capacity(
-            this.pre_write.as_ref().map_or(0, Vec::len) + 5 + ct.len(),
-        );
+        // Reuse `this.write_buf` in-place to eliminate 2 heap allocations + 1 copy per record.
+        let pre_len = this.pre_write.as_ref().map_or(0, Vec::len);
+        let total_cap = pre_len + 5 + take + AEAD_TAG_LEN;
+        this.write_buf.clear();
+        this.write_buf.reserve(total_cap);
         if let Some(pre) = this.pre_write.take() {
-            frame.extend_from_slice(&pre);
+            this.write_buf.extend_from_slice(&pre);
         }
-        let rec_start = frame.len();
-        frame.extend_from_slice(&hdr);
-        frame.extend_from_slice(&ct);
+        let rec_start = this.write_buf.len();
+        this.write_buf.extend_from_slice(&hdr);
+        let plain_start = this.write_buf.len();
+        this.write_buf.extend_from_slice(plain);
+        let tag = this
+            .out_aead
+            .seal_in_place_slice(&mut this.write_buf, plain_start, &hdr)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        this.write_buf.extend_from_slice(tag.as_ref());
 
-        if need_rekey && let Some(rec_slice) = frame.get(rec_start..) {
+        if need_rekey && let Some(rec_slice) = this.write_buf.get(rec_start..) {
             this.out_aead = VlessAead::new(rec_slice, &this.united_key, this.use_aes)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         }
 
         if let Some(ref mut xor) = this.xor {
-            xor.xor_out(&mut frame)
+            xor.xor_out(&mut this.write_buf)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         }
 
-        this.write_buf = frame;
         this.write_pos = 0;
         let _ = this.drain_write_buf(cx)?;
         Poll::Ready(Ok(take))
@@ -1080,6 +1083,21 @@ impl VlessAead {
         Ok(buf)
     }
 
+    fn seal_in_place_slice(
+        &mut self,
+        buf: &mut [u8],
+        plain_start: usize,
+        aad: &[u8],
+    ) -> Result<aws_lc_rs::aead::Tag, XoError> {
+        let n = self.next_nonce();
+        let target = buf
+            .get_mut(plain_start..)
+            .ok_or_else(|| XoError::TransportError("VLESS AEAD slice out of bounds".into()))?;
+        self.key
+            .seal_in_place_separate_tag(Nonce::assume_unique_for_key(n), Aad::from(aad), target)
+            .map_err(|_| XoError::TransportError("VLESS AEAD seal failed".into()))
+    }
+
     fn open_next(&mut self, ciphertext: &[u8], aad: &[u8]) -> Result<Vec<u8>, XoError> {
         let n = self.next_nonce();
         self.open_with_nonce(&n, ciphertext, aad)
@@ -1092,11 +1110,13 @@ impl VlessAead {
         aad: &[u8],
     ) -> Result<Vec<u8>, XoError> {
         let mut buf = ciphertext.to_vec();
-        let plain = self
+        let plain_len = self
             .key
             .open_in_place(Nonce::assume_unique_for_key(*nonce), Aad::from(aad), &mut buf)
-            .map_err(|_| XoError::TransportError("VLESS AEAD open failed".into()))?;
-        Ok(plain.to_vec())
+            .map_err(|_| XoError::TransportError("VLESS AEAD open failed".into()))?
+            .len();
+        buf.truncate(plain_len);
+        Ok(buf)
     }
 }
 

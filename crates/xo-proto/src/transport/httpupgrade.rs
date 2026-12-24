@@ -100,6 +100,10 @@ impl<S: AsyncRead + Unpin> AsyncRead for XoPrefixedStream<S> {
                 buf.put_slice(src);
             }
             this.pos += n;
+            if this.pos >= this.prefix.len() {
+                this.prefix = Vec::new();
+                this.pos = 0;
+            }
             return Poll::Ready(Ok(()));
         }
         Pin::new(&mut this.inner).poll_read(cx, buf)
