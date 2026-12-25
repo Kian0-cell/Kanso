@@ -40,6 +40,9 @@ jaq-std.workspace = true
 jaq-json.workspace = true
 rquickjs.workspace = true
 
+[target.'cfg(target_os = "ios")'.dependencies]
+rquickjs = { workspace = true, features = ["bindgen"] }
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = [
     "Win32_Foundation",

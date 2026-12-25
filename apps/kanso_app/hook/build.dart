@@ -12,6 +12,12 @@ Future<void> main(List<String> args) async {
         env['TEMP'] = driveTmp.path;
         env['TMP'] = driveTmp.path;
       }
+    } else if (Platform.isMacOS) {
+      // Forward LIBCLANG_PATH so rquickjs-sys bindgen finds Xcode's libclang on iOS builds.
+      final libclang = Platform.environment['LIBCLANG_PATH'];
+      if (libclang != null && libclang.isNotEmpty) {
+        env['LIBCLANG_PATH'] = libclang;
+      }
     }
     await FlutterRustBridgeNativeAssetsBuilder(
       assetName: 'src/rust/frb_generated.io.dart',

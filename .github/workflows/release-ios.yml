@@ -51,6 +51,7 @@ jobs:
         shell: bash
         working-directory: apps/kanso_app
         run: |
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
           flutter pub get
           flutter build ios --release --no-codesign --config-only
           XCODE_ARGS=(-scheme Runner -configuration Release -sdk iphoneos -derivedDataPath build/ios/DerivedData)
