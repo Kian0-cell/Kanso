@@ -2,6 +2,12 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.22] — Fix `xo-tun` `XoXRayEvent` Initializers
+
+### Highlights
+- **Workspace Build Fix (`crates/xo-tun/src/router_bridge.rs`)**:
+  - Added `process_name: None` to all three `XoXRayEvent` initializers in `xo-tun` so `xo-helper`, `xo-ffi`, and full workspace release builds compile cleanly.
+
 ## [0.1.21] — Windows Process Attribution, Accurate GiB Traffic Ring, Zero-Flicker Graphite Accent & iOS Bindgen Fix
 
 ### Highlights
