@@ -52,9 +52,103 @@ bool isKansoVersionNewer(String local, String remote) {
   return false;
 }
 
+/// Probe whether a local TCP port on 127.0.0.1 is actively accepting connections.
+Future<bool> _isLocalPortOpen(int port) async {
+  try {
+    final sock = await Socket.connect(
+      InternetAddress.loopbackIPv4,
+      port,
+      timeout: const Duration(milliseconds: 180),
+    );
+    await sock.close();
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Read active Windows system HTTP proxy from Internet Settings registry.
+Future<String?> _readWindowsSystemProxy() async {
+  if (kIsWeb || !Platform.isWindows) return null;
+  try {
+    final res = await Process.run(
+      'reg',
+      const <String>[
+        'query',
+        r'HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings',
+      ],
+    ).timeout(const Duration(seconds: 2));
+    if (res.exitCode != 0) return null;
+    final out = res.stdout.toString();
+    final enabledMatch = RegExp(r'ProxyEnable\s+REG_DWORD\s+0x([0-9a-fA-F]+)')
+        .firstMatch(out);
+    if (enabledMatch == null || int.tryParse(enabledMatch.group(1)!, radix: 16) == 0) {
+      return null;
+    }
+    final serverMatch =
+        RegExp(r'ProxyServer\s+REG_SZ\s+([^\r\n]+)').firstMatch(out);
+    final raw = serverMatch?.group(1)?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    // Handle both `127.0.0.1:7890` and `http=127.0.0.1:7890;https=127.0.0.1:7890`.
+    if (raw.contains('=')) {
+      for (final part in raw.split(';')) {
+        final kv = part.trim().split('=');
+        if (kv.length == 2 &&
+            (kv[0].toLowerCase() == 'https' || kv[0].toLowerCase() == 'http')) {
+          final hostPort = kv[1].trim();
+          if (hostPort.isNotEmpty) return hostPort;
+        }
+      }
+      return null;
+    }
+    return raw.replaceFirst(RegExp(r'^https?://'), '');
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Create an [HttpClient] that automatically routes through Kanso's active
+/// local mixed proxy or the Windows system proxy (with direct fallback).
+Future<HttpClient> _createUpdaterHttpClient({
+  int localProxyPort = 7890,
+  Duration connectionTimeout = const Duration(seconds: 25),
+}) async {
+  String? proxyHostPort;
+  if (await _isLocalPortOpen(localProxyPort)) {
+    proxyHostPort = '127.0.0.1:$localProxyPort';
+  } else {
+    proxyHostPort = await _readWindowsSystemProxy();
+  }
+
+  final client = HttpClient()..connectionTimeout = connectionTimeout;
+  if (proxyHostPort != null && proxyHostPort.isNotEmpty) {
+    final spec = 'PROXY $proxyHostPort; DIRECT';
+    client.findProxy = (_) => spec;
+  } else {
+    client.findProxy = HttpClient.findProxyFromEnvironment;
+  }
+  return client;
+}
+
+String _formatUpdaterError(Object error) {
+  final raw = error.toString();
+  if (error is TimeoutException ||
+      raw.contains('timed out') ||
+      raw.contains('Connection refused') ||
+      raw.contains('Failed host lookup')) {
+    return '连接 GitHub 超时或受限，请先开启代理（或检查网络）后重试。';
+  }
+  return raw;
+}
+
 /// Fetch the latest GitHub Release for `Kian0-cell/Kanso`.
-Future<KansoReleaseInfo> fetchLatestKansoRelease() async {
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+Future<KansoReleaseInfo> fetchLatestKansoRelease({
+  int localProxyPort = 7890,
+}) async {
+  final client = await _createUpdaterHttpClient(
+    localProxyPort: localProxyPort,
+    connectionTimeout: const Duration(seconds: 15),
+  );
   try {
     final uri = Uri.parse(
       'https://api.github.com/repos/Kian0-cell/Kanso/releases/latest',
@@ -62,7 +156,7 @@ Future<KansoReleaseInfo> fetchLatestKansoRelease() async {
     final req = await client.getUrl(uri);
     req.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
     req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
-    final resp = await req.close().timeout(const Duration(seconds: 12));
+    final resp = await req.close().timeout(const Duration(seconds: 20));
     if (resp.statusCode != 200) {
       throw HttpException('GitHub API 返回 HTTP ${resp.statusCode}');
     }
@@ -137,11 +231,15 @@ Future<void> downloadAndRestartWindowsUpdate({
   await updateDir.create(recursive: true);
   final outFile = File('${updateDir.path}${Platform.pathSeparator}$name');
 
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+  final client = await _createUpdaterHttpClient(
+    connectionTimeout: const Duration(seconds: 25),
+  );
   try {
     final req = await client.getUrl(Uri.parse(url));
+    req.followRedirects = true;
+    req.maxRedirects = 8;
     req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
-    final resp = await req.close().timeout(const Duration(seconds: 60));
+    final resp = await req.close().timeout(const Duration(seconds: 120));
     if (resp.statusCode != 200) {
       throw HttpException('下载失败：HTTP ${resp.statusCode}');
     }
@@ -283,7 +381,7 @@ class _KansoUpdateCardState extends State<KansoUpdateCard> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = '检查更新失败：$e';
+        _error = '检查更新失败：${_formatUpdaterError(e)}';
         _checking = false;
       });
     }
@@ -315,7 +413,7 @@ class _KansoUpdateCardState extends State<KansoUpdateCard> {
       if (!mounted) return;
       setState(() {
         _downloading = false;
-        _error = '$e';
+        _error = _formatUpdaterError(e);
       });
     }
   }
