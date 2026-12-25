@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.19] — Dedicated Strategy Groups Page & Smart China Direct Connectivity Probing
+
+### Highlights
+- **Dedicated Strategy Groups Workspace (`KansoGroupsPage`, `Ctrl+3`)**:
+  - Added a standalone **策略组** page to the sidebar and linked the Overview Strategy Groups card directly to it.
+  - Features a 3-card summary strip (global run mode switcher, active primary outbound with live RTT, fastest tested node), split-pane group list with custom group creation/deletion (`select` / `url-test` / `fallback` / `load-balance` + Fail-Closed toggle), 2/3-column Bento member grid (`DIRECT` / `REJECT` + all imported nodes), per-node latency probing, and one-click **测速选优** (auto-pick fastest node).
+- **Smart China Direct vs. Proxy Exit Latency Probing (`kanso_app`)**:
+  - Automatically probes domestic direct targets (**百度 / 哔哩哔哩**) when disconnected, in Direct mode, or exiting through a China mainland IP — showing accurate domestic `优 · xx ms` latency instead of displaying an overseas proxy node's RTT next to a China IP.
+  - Automatically switches back to global **Google / GitHub** probes when connected through an overseas proxy exit.
+
 ## [0.1.18] — Live In-Process Xo Kernel Memory Telemetry & Unsigned iOS IPA Build Fix
 
 ### Highlights
