@@ -73,8 +73,10 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
     }
     final sampleTotal = sampleProxy + sampleDirect;
 
-    // 2. Compute true total volume from hourlyBuckets & cumulative counters
-    //    so totals never get artificially capped by the 1,000-event ring.
+    // 2. Compute true range volume strictly from real per-hour buckets:
+    //    - `今日`: buckets since local midnight (resets daily at 00:00)
+    //    - `本周`: buckets over the last 7 days
+    //    - `全部`: all-time cumulative counters (`totalUpBytes + totalDownBytes`)
     var bucketTotal = 0;
     for (final h in s.hourlyBuckets) {
       if (_range != _TrafficRingRange.all && h.hourBucket < cutoffHour) {
@@ -84,14 +86,11 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
     }
 
     final cumulativeTotal = s.totalUpBytes + s.totalDownBytes;
-    var trueTotal = bucketTotal > sampleTotal ? bucketTotal : sampleTotal;
+    final int trueTotal;
     if (_range == _TrafficRingRange.all) {
-      if (cumulativeTotal > trueTotal) trueTotal = cumulativeTotal;
-    } else if (_range == _TrafficRingRange.today) {
-      final todayReported = s.todayTotalBytes ?? cumulativeTotal;
-      if (todayReported > trueTotal) trueTotal = todayReported;
-    } else if (cumulativeTotal > trueTotal) {
-      trueTotal = cumulativeTotal;
+      trueTotal = cumulativeTotal > bucketTotal ? cumulativeTotal : bucketTotal;
+    } else {
+      trueTotal = bucketTotal > sampleTotal ? bucketTotal : sampleTotal;
     }
 
     if (trueTotal <= 0) {

@@ -170,7 +170,7 @@ class KansoPersistedSnapshot {
               )
               .toList(growable: false),
           'hourlyBuckets': hourlyBuckets
-              .take(48)
+              .take(720)
               .map(
                 (h) => <String, Object?>{
                   'hourBucket': h.hourBucket,

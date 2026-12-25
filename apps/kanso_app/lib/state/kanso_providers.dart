@@ -259,6 +259,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   List<KansoTimelineRow> _baseEvents = const <KansoTimelineRow>[];
   List<KansoDnsEvent> _baseDnsEvents = const <KansoDnsEvent>[];
   List<KansoHourlyBucket> _baseHourly = const <KansoHourlyBucket>[];
+  final Map<int, KansoHourlyBucket> _sessionHourlyLive =
+      <int, KansoHourlyBucket>{};
   int _tickSincePersist = 0;
   bool _dirtyTelemetry = false;
 
@@ -272,7 +274,13 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     if (snap == null) return const KansoAppState();
     final settings = snap.settings ?? const KansoSettingsState();
     KansoHaptics.enabled = settings.hapticsEnabled;
-    final totalAll = snap.totalUpBytes + snap.totalDownBytes;
+    final now = DateTime.now();
+    final todayStartHour =
+        DateTime(now.year, now.month, now.day).millisecondsSinceEpoch ~/
+            3600000;
+    final restoredTodayBytes = snap.hourlyBuckets
+        .where((h) => h.hourBucket >= todayStartHour)
+        .fold<int>(0, (sum, h) => sum + h.bytesUp + h.bytesDown);
     final restoredActiveName = snap.activeNodeName ??
         (snap.nodes.isNotEmpty ? snap.nodes.first.displayName : null);
     int? restoredActiveRtt;
@@ -298,7 +306,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       settings: settings,
       totalUpBytes: snap.totalUpBytes,
       totalDownBytes: snap.totalDownBytes,
-      todayTotalBytes: totalAll > 0 ? totalAll : null,
+      todayTotalBytes: restoredTodayBytes,
       peakUpBps: snap.peakUpBps,
       peakDownBps: snap.peakDownBps,
       dnsTotalQueries: snap.dnsTotalQueries,
@@ -393,6 +401,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _baseEvents = const <KansoTimelineRow>[];
     _baseDnsEvents = const <KansoDnsEvent>[];
     _baseHourly = const <KansoHourlyBucket>[];
+    _sessionHourlyLive.clear();
     state = state.copyWith(
       totalUpBytes: 0,
       totalDownBytes: 0,
@@ -518,6 +527,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _baseEvents = state.timelineEvents;
       _baseDnsEvents = state.dnsQueries;
       _baseHourly = state.hourlyBuckets;
+      _sessionHourlyLive.clear();
       _lastSessionUp = 0;
       _lastSessionDown = 0;
       _clearedRequestCutoffEventId = 0;
@@ -684,7 +694,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
     final sorted = map.values.toList()
       ..sort((a, b) => a.hourBucket.compareTo(b.hourBucket));
-    return sorted.length > 48 ? sorted.sublist(sorted.length - 48) : sorted;
+    return sorted.length > 720 ? sorted.sublist(sorted.length - 720) : sorted;
   }
 
   void _startTelemetryPolling() {
@@ -727,7 +737,30 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final cappedDns =
           mergedDns.length > dnsLimit ? mergedDns.sublist(0, dnsLimit) : mergedDns;
 
-      final mergedHourly = _mergeHourlyBuckets(_baseHourly, t.hourlyBuckets);
+      final nowTick = DateTime.now();
+      final curHour = nowTick.millisecondsSinceEpoch ~/ 3600000;
+      if (deltaUp > 0 || deltaDown > 0) {
+        final prevH = _sessionHourlyLive[curHour];
+        _sessionHourlyLive[curHour] = KansoHourlyBucket(
+          hourBucket: curHour,
+          bytesUp: (prevH?.bytesUp ?? 0) + deltaUp,
+          bytesDown: (prevH?.bytesDown ?? 0) + deltaDown,
+          connCount: (prevH?.connCount ?? 0) +
+              (t.activeConns > 0 ? 1 : 0),
+          blockedCount: prevH?.blockedCount ?? 0,
+        );
+      }
+      final mergedHourly = _mergeHourlyBuckets(
+        _baseHourly,
+        _sessionHourlyLive.values.toList(growable: false),
+      );
+      final todayStartHour =
+          DateTime(nowTick.year, nowTick.month, nowTick.day)
+                  .millisecondsSinceEpoch ~/
+              3600000;
+      final realTodayTotal = mergedHourly
+          .where((h) => h.hourBucket >= todayStartHour)
+          .fold<int>(0, (sum, h) => sum + h.bytesUp + h.bytesDown);
 
       if (deltaUp > 0 ||
           deltaDown > 0 ||
@@ -767,7 +800,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
             deltaDown > state.peakDownBps ? deltaDown : state.peakDownBps,
         totalUpBytes: cumUp,
         totalDownBytes: cumDown,
-        todayTotalBytes: cumUp + cumDown,
+        todayTotalBytes: realTodayTotal,
         activeConns: t.activeConns,
         activeConnList: t.activeConnList,
         timelineEvents: cappedEvents,

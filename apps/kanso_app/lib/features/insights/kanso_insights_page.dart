@@ -813,12 +813,23 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
     final rep = state.trafficReport;
 
     final hasReport = rep != null && rep.entries.isNotEmpty;
-    final persistedTotalBytes = state.totalUpBytes + state.totalDownBytes;
+    final now = DateTime.now();
+    final windowCutoff = switch (state.statsWindow) {
+      KansoStatsWindow.day => DateTime(now.year, now.month, now.day),
+      KansoStatsWindow.week => now.subtract(const Duration(days: 7)),
+      KansoStatsWindow.month => now.subtract(const Duration(days: 30)),
+    };
+    final windowCutoffHour = windowCutoff.millisecondsSinceEpoch ~/ 3600000;
+    final windowBuckets = state.hourlyBuckets
+        .where((h) => h.hourBucket >= windowCutoffHour)
+        .toList(growable: false);
+    final windowUpBytes = windowBuckets.fold<int>(0, (a, h) => a + h.bytesUp);
+    final windowDownBytes =
+        windowBuckets.fold<int>(0, (a, h) => a + h.bytesDown);
+    final windowBucketTotal = windowUpBytes + windowDownBytes;
     final totalBytes = (rep?.currentTotalBytes ?? 0) > 0
         ? rep!.currentTotalBytes
-        : ((state.todayTotalBytes ?? 0) > persistedTotalBytes
-            ? state.todayTotalBytes!
-            : persistedTotalBytes);
+        : windowBucketTotal;
 
     // Build real fallback aggregates from persisted timeline events.
     List<KansoTrafficRow> aggregateBy(String? Function(KansoTimelineRow e) keyOf) {
@@ -956,7 +967,7 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              '↓ ${formatKansoBytes(state.totalDownBytes)}   ↑ ${formatKansoBytes(state.totalUpBytes)}',
+                              '↓ ${formatKansoBytes(windowDownBytes)}   ↑ ${formatKansoBytes(windowUpBytes)}',
                               style: KansoTypography.codeMono(t.textSecondary)
                                   .copyWith(fontSize: 12),
                             ),
@@ -997,7 +1008,7 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 ],
               );
 
-              final hasLiveBuckets = state.hourlyBuckets.isNotEmpty;
+              final hasLiveBuckets = windowBuckets.isNotEmpty;
               final rightChart = SizedBox(
                 height: 170,
                 child: (rep == null || rep.entries.isEmpty) && !hasLiveBuckets
@@ -1069,15 +1080,14 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                                 ]
                               : <BarChartGroupData>[
                                   for (var i = 0;
-                                      i < state.hourlyBuckets.length;
+                                      i < windowBuckets.length;
                                       i++)
                                     BarChartGroupData(
                                       x: i,
                                       barRods: <BarChartRodData>[
                                         BarChartRodData(
-                                          toY: (state.hourlyBuckets[i].bytesUp +
-                                                  state.hourlyBuckets[i]
-                                                      .bytesDown)
+                                          toY: (windowBuckets[i].bytesUp +
+                                                  windowBuckets[i].bytesDown)
                                               .toDouble(),
                                           color: t.chartDownload,
                                           width: 18,
