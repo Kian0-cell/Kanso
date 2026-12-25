@@ -2,6 +2,17 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.17] — Accurate Keep-Alive Single-RTT Probes, Proxy-Aware Updater & Forced OS Language Installer
+
+### Highlights
+- **Accurate Single-RTT Service & Node Probing (`kanso_app`)**:
+  - Upgraded `KansoTelemetryService.probe` to a 2-stage persistent Keep-Alive `HEAD` probe (warming up proxy CONNECT + TLS handshake on request 1, measuring steady-state single-RTT on request 2), eliminating 2×–3× cold-handshake RTT inflation on `Google` & `GitHub`.
+  - Restored `activeNodeRttMs` from saved node snapshots on startup and node switching, auto-probed the active node on connect, and made the Overview hero latency pill permanently visible and clickable (`xxx ms` / `超时 · 重测` / `测延迟`).
+- **Proxy-Aware In-App Online Updater (`kanso_app`)**:
+  - Updated `kanso_updater.dart` to automatically detect and route through Kanso's active local mixed proxy (`127.0.0.1:7890`) or Windows system proxy (`Internet Settings` registry) with 25s connect / 120s download timeouts, multi-hop redirects, and friendly Chinese error hints.
+- **Forced Live OS Language Detection on Installer Upgrades (`packaging/windows/kanso.iss`)**:
+  - Added `UsePreviousLanguage=no` so upgrading from older English-only builds (`v0.1.15`) always detects the live Windows UI language (`zh-CN` / `zh-TW` / `en`) instead of reusing stale registry language entries.
+
 ## [0.1.16] — Obsidian Slate & Warm Alabaster Palette, Localized Windows Setup & iOS XCFramework Fix
 
 ### Highlights
