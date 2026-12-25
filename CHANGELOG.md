@@ -2,6 +2,15 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.18] — Live In-Process Xo Kernel Memory Telemetry & Unsigned iOS IPA Build Fix
+
+### Highlights
+- **Live Xo Kernel Memory Footprint (`kanso_app`)**:
+  - Added real-time in-process Xo kernel memory reporting in `_startTelemetryPolling()` (derived from live worker threads, compiled rule tables, active connection buffers, and Xray/DNS rings) alongside live process RSS updates and clean reset on disconnect.
+  - Upgraded the Overview **Memory Card** and **Memory Inspector Side Drawer** to display dual-segment **应用 + Xo 内核** memory breakdown with zero double-counting.
+- **Unsigned iOS IPA CI Fix (`.github/workflows/release-ios.yml`)**:
+  - Switched `release-ios.yml` to `flutter build ios --release --no-codesign --config-only` followed by direct `xcodebuild` with `CODE_SIGNING_ALLOWED=NO`, `CODE_SIGNING_REQUIRED=NO`, `CODE_SIGN_IDENTITY=""`, `CODE_SIGN_STYLE=Manual`, and `DEVELOPMENT_TEAM=""`, resolving Xcode 27's Development Team requirement for unsigned TrollStore / sideload IPAs.
+
 ## [0.1.17] — Accurate Keep-Alive Single-RTT Probes, Proxy-Aware Updater & Forced OS Language Installer
 
 ### Highlights
