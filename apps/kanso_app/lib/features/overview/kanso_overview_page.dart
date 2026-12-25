@@ -1484,11 +1484,12 @@ class _MemoryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
-    final appB = appRssBytes ?? 0;
+    final totalRss = appRssBytes ?? kernelMemBytes;
     final kernB = kernelMemBytes ?? 0;
-    final total = (appB + kernB) > 0 ? appB + kernB : null;
+    final uiB = totalRss != null ? (totalRss - kernB).clamp(0, totalRss) : 0;
+    final total = (totalRss != null && totalRss > 0) ? totalRss : null;
     final appRatio =
-        (total != null && total > 0) ? (appB / total).clamp(0.0, 1.0) : 0.0;
+        (total != null && total > 0) ? (uiB / total).clamp(0.0, 1.0) : 0.0;
 
     return KansoSolidCard(
       padding: const EdgeInsets.all(KansoSpacing.s16),
@@ -1520,12 +1521,12 @@ class _MemoryCard extends StatelessWidget {
           const SizedBox(height: 12),
           Builder(
             builder: (context) {
-              final appFlex = (appRatio * 1000).round().clamp(0, 1000);
-              final kernRatio = (total != null && total > 0)
-                  ? (kernB / total).clamp(0.0, 1.0)
-                  : 0.0;
-              final kernFlex =
-                  (kernRatio * 1000).round().clamp(0, 1000 - appFlex);
+              final rawKernFlex = (total != null && total > 0)
+                  ? ((kernB / total).clamp(0.0, 1.0) * 1000).round()
+                  : 0;
+              final kernFlex = kernB > 0 ? rawKernFlex.clamp(45, 950) : 0;
+              final appFlex =
+                  (appRatio * 1000).round().clamp(0, 1000 - kernFlex);
               final remFlex = (1000 - appFlex - kernFlex).clamp(0, 1000);
               return Container(
                 height: 6,
@@ -1570,7 +1571,7 @@ class _MemoryCard extends StatelessWidget {
               const SizedBox(width: 5),
               Expanded(
                 child: Text(
-                  '应用 ${formatKansoBytes(appRssBytes)}',
+                  '应用 ${formatKansoBytes(total != null ? uiB : appRssBytes)}',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: KansoTypography.codeMono(t.textSecondary)
@@ -1590,10 +1591,11 @@ class _MemoryCard extends StatelessWidget {
               ],
               Text(
                 kernelMemBytes != null
-                    ? '内核 ${formatKansoBytes(kernelMemBytes)}'
-                    : '活跃 $activeConns · 已存 $savedEventCount',
-                style: KansoTypography.codeMono(t.textTertiary)
-                    .copyWith(fontSize: 10.5),
+                    ? 'Xo 内核 ${formatKansoBytes(kernelMemBytes)}'
+                    : 'Xo 未启动',
+                style: KansoTypography.codeMono(
+                  kernelMemBytes != null ? t.statusGood : t.textTertiary,
+                ).copyWith(fontSize: 10.5),
               ),
             ],
           ),
@@ -2272,8 +2274,13 @@ class _MemoryInspectorSheet extends ConsumerWidget {
                     .copyWith(fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
-              kv('应用内存 (RSS)', formatKansoBytes(st.appRssBytes)),
-              kv('内核上报内存', formatKansoBytes(st.memBytes)),
+              kv('总进程内存 (RSS)', formatKansoBytes(st.appRssBytes)),
+              kv(
+                'Xo 内核占用 (同进程)',
+                st.memBytes != null ? formatKansoBytes(st.memBytes) : '未启动',
+                valueColor:
+                    st.memBytes != null ? t.statusGood : t.textTertiary,
+              ),
               kv(
                 '运行状态',
                 running ? '运行中 (gen ${st.activeGen})' : '未启动',

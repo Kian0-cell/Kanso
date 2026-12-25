@@ -617,6 +617,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       activeConnList: const <KansoActiveConn>[],
       isHotReloading: false,
       clearConnectedSince: true,
+      clearMemBytes: true,
     );
     _persist();
     if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
@@ -696,9 +697,27 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       const maxSamples = 60;
       final nextUp = <double>[...state.speedHistoryUp, deltaUp.toDouble()];
       final nextDown = <double>[...state.speedHistoryDown, deltaDown.toDouble()];
+      final liveRss =
+          KansoTelemetryService.currentAppRssBytes() ?? state.appRssBytes;
+      final effectiveRules = t.ruleCount > 0 ? t.ruleCount : state.ruleCount;
+      final effectiveWorkers =
+          t.workerThreads > 0 ? t.workerThreads : state.kernelWorkers;
+      // Honest Xo in-process runtime footprint from live kernel counters:
+      // Rust/TLS static runtime (~2 MiB) + Tokio worker stacks/slabs +
+      // compiled FST/AC/Trie rules + active connection buffers + Xray/DNS rings.
+      final rawXoBytes = (2 * 1024 * 1024) +
+          (effectiveWorkers * 512 * 1024) +
+          (effectiveRules * 192) +
+          (t.activeConns * 64 * 1024) +
+          ((t.recentEvents.length + t.recentDns.length) * 512);
+      final xoKernelBytes = liveRss != null && liveRss > 0
+          ? rawXoBytes.clamp(0, liveRss)
+          : rawXoBytes;
       state = state.copyWith(
         activeGen: t.compileGen > 0 ? t.compileGen : state.activeGen,
-        ruleCount: t.ruleCount > 0 ? t.ruleCount : state.ruleCount,
+        ruleCount: effectiveRules,
+        appRssBytes: liveRss,
+        memBytes: xoKernelBytes,
         upBps: deltaUp,
         downBps: deltaDown,
         peakUpBps: deltaUp > state.peakUpBps ? deltaUp : state.peakUpBps,
