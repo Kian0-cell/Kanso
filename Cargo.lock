@@ -3763,7 +3763,7 @@ dependencies = [
 
 [[package]]
 name = "xo-cli"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "clap",
  "rustls",
@@ -3786,7 +3786,7 @@ dependencies = [
 
 [[package]]
 name = "xo-core"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "ipnet",
  "serde",
@@ -3796,7 +3796,7 @@ dependencies = [
 
 [[package]]
 name = "xo-ctl"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "flutter_rust_bridge",
  "rusqlite",
@@ -3821,7 +3821,7 @@ dependencies = [
 
 [[package]]
 name = "xo-diag"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "regex-lite",
  "serde",
@@ -3835,7 +3835,7 @@ dependencies = [
 
 [[package]]
 name = "xo-dns"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "aws-lc-rs",
  "ipnet",
@@ -3855,7 +3855,7 @@ dependencies = [
 
 [[package]]
 name = "xo-echod"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "arc-swap",
  "aws-lc-rs",
@@ -3887,7 +3887,7 @@ dependencies = [
 
 [[package]]
 name = "xo-engine"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "arc-swap",
  "rustc-hash",
@@ -3906,7 +3906,7 @@ dependencies = [
 
 [[package]]
 name = "xo-ffi"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "arc-swap",
  "postcard",
@@ -3928,7 +3928,7 @@ dependencies = [
 
 [[package]]
 name = "xo-helper"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "arc-swap",
  "clap",
@@ -3957,7 +3957,7 @@ dependencies = [
 
 [[package]]
 name = "xo-ipc"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "postcard",
  "serde",
@@ -3972,7 +3972,7 @@ dependencies = [
 
 [[package]]
 name = "xo-mitm"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "brotli",
  "bytes",
@@ -4006,7 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "xo-module"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "jaq-core",
  "jaq-json",
@@ -4023,7 +4023,7 @@ dependencies = [
 
 [[package]]
 name = "xo-proto"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -4063,7 +4063,7 @@ dependencies = [
 
 [[package]]
 name = "xo-router"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "daachorse",
  "fst",
@@ -4083,7 +4083,7 @@ dependencies = [
 
 [[package]]
 name = "xo-sub"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "base64 0.23.1",
  "daachorse",
@@ -4107,7 +4107,7 @@ dependencies = [
 
 [[package]]
 name = "xo-sync"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -4126,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "xo-tls"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -4146,7 +4146,7 @@ dependencies = [
 
 [[package]]
 name = "xo-tun"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "arc-swap",
  "etherparse",

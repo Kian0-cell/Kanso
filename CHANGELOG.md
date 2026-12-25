@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.23] — Configurable Recent Request Retention (`1000` / `5000` / `无限`) & Clear Recent Requests Only
+
+### Highlights
+- **Configurable Recent Request Limit (`Settings → 同步与数据`)**:
+  - Added persisted `maxHistoryEvents` setting (`1000` / `5000` / `无限`) applied live during telemetry polling and local DPAPI persistence (`ios-low-mem` retains 128 cap).
+- **Clear Recent Requests Only (`仅清请求`)**:
+  - Added dedicated `clearRecentRequestsOnly()` action in both **设置 → 同步与数据** and **洞察** header, clearing only recent connection rows with a live event-ID cutoff while preserving cumulative traffic totals, peak speeds, hourly buckets, DNS logs, nodes, and settings.
+- **Timer Cleanup Fix (`kanso_motion.dart`)**:
+  - Switched `KansoEntranceTransition` stagger delay to a cancellable `Timer` disposed cleanly on widget unmount.
+
 ## [0.1.22] — Fix `xo-tun` `XoXRayEvent` Initializers
 
 ### Highlights
