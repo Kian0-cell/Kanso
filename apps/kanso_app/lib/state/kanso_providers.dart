@@ -501,6 +501,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         unawaited(refreshIpInfo(proxyPortOverride: started.httpPort));
         unawaited(probeServices(proxyPortOverride: started.httpPort));
+        if (node.nodeJson.isNotEmpty) {
+          unawaited(probeNode(node, measureSpeed: false));
+        }
       }
     } catch (e) {
       final msg = e is StateError ? e.message : e.toString();
