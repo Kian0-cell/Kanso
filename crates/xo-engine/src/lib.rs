@@ -7,6 +7,7 @@ pub mod engine;
 pub mod group;
 pub mod health_probe;
 pub mod pool;
+pub mod proc_lookup;
 pub mod relay;
 pub mod reload;
 pub mod scene;

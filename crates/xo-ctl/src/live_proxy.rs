@@ -1000,12 +1000,19 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
         .into_iter()
         .rev()
         .take(MAX_EVENTS)
-        .map(|ev| XoLiveEvent {
-            event_id: ev.event_id,
-            compile_gen: ev.compile_gen,
-            rule_id: ev.rule_id,
-            inbound_proto: ev.inbound_proto,
-            target_display: ev.target_display,
+        .map(|ev| {
+            let encoded_proto = match ev.process_name {
+                Some(ref proc_name) if !proc_name.is_empty() => {
+                    format!("{}|{}", ev.inbound_proto, proc_name)
+                }
+                _ => ev.inbound_proto,
+            };
+            XoLiveEvent {
+                event_id: ev.event_id,
+                compile_gen: ev.compile_gen,
+                rule_id: ev.rule_id,
+                inbound_proto: encoded_proto,
+                target_display: ev.target_display,
             outbound_label: ev.outbound_label,
             action: ev.action,
             bytes_up: ev.bytes_up,
@@ -1025,6 +1032,7 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
                 xo_engine::XoEndReason::ErrorCode => "error",
             }
             .to_owned(),
+            }
         })
         .collect();
 

@@ -39,8 +39,11 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
     };
 
     final cutoffMs = cutoff.millisecondsSinceEpoch;
-    var proxy = 0;
-    var direct = 0;
+    final cutoffHour = cutoffMs ~/ 3600000;
+
+    // 1. Sample proxy vs direct ratio from recent timeline + live connections.
+    var sampleProxy = 0;
+    var sampleDirect = 0;
     for (final ev in s.timelineEvents) {
       if (ev.tsUnixMs > 0 && ev.tsUnixMs < cutoffMs) continue;
       final bytes = ev.bytesUp + ev.bytesDown;
@@ -50,20 +53,57 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
           outUpper == 'REJECT' ||
           actUpper == 'DIRECT' ||
           actUpper == 'REJECT') {
-        direct += bytes;
+        sampleDirect += bytes;
       } else {
-        proxy += bytes;
+        sampleProxy += bytes;
       }
+    }
+    for (final c in s.activeConnList) {
+      final bytes = c.bytesUp + c.bytesDown;
+      final outUpper = c.outboundLabel.toUpperCase();
+      final actUpper = c.action.toUpperCase();
+      if (outUpper == 'DIRECT' ||
+          outUpper == 'REJECT' ||
+          actUpper == 'DIRECT' ||
+          actUpper == 'REJECT') {
+        sampleDirect += bytes;
+      } else {
+        sampleProxy += bytes;
+      }
+    }
+    final sampleTotal = sampleProxy + sampleDirect;
+
+    // 2. Compute true total volume from hourlyBuckets & cumulative counters
+    //    so totals never get artificially capped by the 1,000-event ring.
+    var bucketTotal = 0;
+    for (final h in s.hourlyBuckets) {
+      if (_range != _TrafficRingRange.all && h.hourBucket < cutoffHour) {
+        continue;
+      }
+      bucketTotal += h.bytesUp + h.bytesDown;
     }
 
-    var total = proxy + direct;
-    if (total == 0 && _range == _TrafficRingRange.all) {
-      total = s.totalUpBytes + s.totalDownBytes;
-      if (total > 0) {
-        proxy = total;
-      }
+    final cumulativeTotal = s.totalUpBytes + s.totalDownBytes;
+    var trueTotal = bucketTotal > sampleTotal ? bucketTotal : sampleTotal;
+    if (_range == _TrafficRingRange.all) {
+      if (cumulativeTotal > trueTotal) trueTotal = cumulativeTotal;
+    } else if (_range == _TrafficRingRange.today) {
+      final todayReported = s.todayTotalBytes ?? cumulativeTotal;
+      if (todayReported > trueTotal) trueTotal = todayReported;
+    } else if (cumulativeTotal > trueTotal) {
+      trueTotal = cumulativeTotal;
     }
-    return (proxyBytes: proxy, directBytes: direct, totalBytes: total);
+
+    if (trueTotal <= 0) {
+      return (proxyBytes: 0, directBytes: 0, totalBytes: 0);
+    }
+    if (sampleTotal <= 0) {
+      return (proxyBytes: trueTotal, directBytes: 0, totalBytes: trueTotal);
+    }
+    final proxyRatio = (sampleProxy / sampleTotal).clamp(0.0, 1.0);
+    final proxy = (trueTotal * proxyRatio).round();
+    final direct = (trueTotal - proxy).clamp(0, trueTotal);
+    return (proxyBytes: proxy, directBytes: direct, totalBytes: trueTotal);
   }
 
   @override

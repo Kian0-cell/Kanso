@@ -1454,8 +1454,7 @@ class KansoSplitMetric extends StatelessWidget {
     final numPart = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
     final unitPart = spaceIdx > 0 ? trimmed.substring(spaceIdx + 1) : '';
 
-    final rich = RichText(
-      key: ValueKey<String>(trimmed),
+    return RichText(
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       text: TextSpan(
@@ -1479,32 +1478,6 @@ class KansoSplitMetric extends StatelessWidget {
             ),
         ],
       ),
-    );
-
-    if (MediaQuery.disableAnimationsOf(context)) return rich;
-
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 180),
-      switchInCurve: KansoMotion.curveEaseOut,
-      switchOutCurve: Curves.easeIn,
-      layoutBuilder: (currentChild, previousChildren) => Stack(
-        alignment: Alignment.centerLeft,
-        children: <Widget>[
-          ...previousChildren,
-          ?currentChild,
-        ],
-      ),
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: SlideTransition(
-          position: Tween<Offset>(
-            begin: const Offset(0, 0.14),
-            end: Offset.zero,
-          ).animate(animation),
-          child: child,
-        ),
-      ),
-      child: rich,
     );
   }
 }

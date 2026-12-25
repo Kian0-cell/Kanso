@@ -260,46 +260,56 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
           .toList(growable: false),
       recentEvents: t.recentEvents
           .map(
-            (ev) => KansoTimelineRow(
-              eventId: ev.eventId.toInt(),
-              compileGen: ev.compileGen.toInt(),
-              ruleId: ev.ruleId,
-              tsUnixMs: nowMs,
-              inboundProto: ev.inboundProto,
-              targetDisplay: ev.targetDisplay,
-              outboundLabel: ev.outboundLabel,
-              action: ev.action,
-              bytesUp: ev.bytesUp.toInt(),
-              bytesDown: ev.bytesDown.toInt(),
-              endReason: ev.endReason,
-              stages: <KansoWaterfallStage>[
-                if (ev.tRouteUs.toInt() > 0)
-                  KansoWaterfallStage(
-                    label: '规则匹配',
-                    durationMicros: ev.tRouteUs.toInt(),
-                  ),
-                if (ev.tDnsUs.toInt() > 0)
-                  KansoWaterfallStage(
-                    label: 'DNS 解析',
-                    durationMicros: ev.tDnsUs.toInt(),
-                  ),
-                if (ev.tHandshakeUs.toInt() > 0)
-                  KansoWaterfallStage(
-                    label: '连接握手',
-                    durationMicros: ev.tHandshakeUs.toInt(),
-                  ),
-                if (ev.tTtfbUs.toInt() > 0)
-                  KansoWaterfallStage(
-                    label: '首字节',
-                    durationMicros: ev.tTtfbUs.toInt(),
-                  ),
-                if (ev.tEndUs.toInt() > 0)
-                  KansoWaterfallStage(
-                    label: '总耗时',
-                    durationMicros: ev.tEndUs.toInt(),
-                  ),
-              ],
-            ),
+            (ev) {
+              final rawProto = ev.inboundProto;
+              final sep = rawProto.indexOf('|');
+              final proto = sep > 0 ? rawProto.substring(0, sep) : rawProto;
+              final procName =
+                  sep > 0 && sep + 1 < rawProto.length
+                      ? rawProto.substring(sep + 1)
+                      : null;
+              return KansoTimelineRow(
+                eventId: ev.eventId.toInt(),
+                compileGen: ev.compileGen.toInt(),
+                ruleId: ev.ruleId,
+                tsUnixMs: nowMs,
+                inboundProto: proto,
+                targetDisplay: ev.targetDisplay,
+                processName: procName,
+                outboundLabel: ev.outboundLabel,
+                action: ev.action,
+                bytesUp: ev.bytesUp.toInt(),
+                bytesDown: ev.bytesDown.toInt(),
+                endReason: ev.endReason,
+                stages: <KansoWaterfallStage>[
+                  if (ev.tRouteUs.toInt() > 0)
+                    KansoWaterfallStage(
+                      label: '规则匹配',
+                      durationMicros: ev.tRouteUs.toInt(),
+                    ),
+                  if (ev.tDnsUs.toInt() > 0)
+                    KansoWaterfallStage(
+                      label: 'DNS 解析',
+                      durationMicros: ev.tDnsUs.toInt(),
+                    ),
+                  if (ev.tHandshakeUs.toInt() > 0)
+                    KansoWaterfallStage(
+                      label: '连接握手',
+                      durationMicros: ev.tHandshakeUs.toInt(),
+                    ),
+                  if (ev.tTtfbUs.toInt() > 0)
+                    KansoWaterfallStage(
+                      label: '首字节',
+                      durationMicros: ev.tTtfbUs.toInt(),
+                    ),
+                  if (ev.tEndUs.toInt() > 0)
+                    KansoWaterfallStage(
+                      label: '总耗时',
+                      durationMicros: ev.tEndUs.toInt(),
+                    ),
+                ],
+              );
+            },
           )
           .toList(growable: false),
       recentDns: t.recentDns

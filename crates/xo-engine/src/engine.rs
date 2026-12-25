@@ -391,6 +391,7 @@ fn select_outbound(
     network: &str,
     platform: XoPlatform,
     global_bypass_private: bool,
+    process_name: Option<String>,
 ) -> XoRouteChoice {
     let t_route_start = Instant::now();
     let host_raw = target.host_string();
@@ -456,7 +457,7 @@ fn select_outbound(
         network: network.to_owned(),
         protocol: None,
         platform,
-        process_name: None,
+        process_name,
         process_path: None,
         user_agent: None,
         url: None,
@@ -539,6 +540,7 @@ async fn handle_socks5_conn(
 
     match req {
         XoSocks5InboundRequest::Connect { target } => {
+            let process_name = crate::proc_lookup::resolve_local_tcp_process(peer);
             let choice = select_outbound(
                 &snap,
                 &dns_ring,
@@ -546,6 +548,7 @@ async fn handle_socks5_conn(
                 "tcp",
                 cfg.platform,
                 cfg.global_bypass_private,
+                process_name.clone(),
             );
             let event_id = xray.next_event_id();
             let domain = target.host_string();
@@ -573,6 +576,7 @@ async fn handle_socks5_conn(
                     rule_id: choice.rule_id,
                     inbound_proto: "socks5-tcp".into(),
                     target_display: target.to_string(),
+                    process_name,
                     outbound_label: choice.outbound.label().into(),
                     action: choice.action,
                     sniffed: false,
@@ -640,6 +644,7 @@ async fn handle_socks5_conn(
                         rule_id: choice.rule_id,
                         inbound_proto: "socks5-tcp".into(),
                         target_display: target.to_string(),
+                        process_name,
                         outbound_label: choice.outbound.label().into(),
                         action: choice.action,
                         sniffed: false,
@@ -707,6 +712,7 @@ async fn handle_socks5_conn(
                 rule_id: choice.rule_id,
                 inbound_proto: "socks5-tcp".into(),
                 target_display: target.to_string(),
+                process_name,
                 outbound_label: choice.outbound.label().into(),
                 action: choice.action,
                 sniffed: false,
@@ -835,6 +841,7 @@ async fn handle_http_conn(
         } => (target, false, rewritten_request),
     };
 
+    let process_name = crate::proc_lookup::resolve_local_tcp_process(peer);
     let choice = select_outbound(
         &snap,
         &dns_ring,
@@ -842,6 +849,7 @@ async fn handle_http_conn(
         "tcp",
         cfg.platform,
         cfg.global_bypass_private,
+        process_name.clone(),
     );
     let event_id = xray.next_event_id();
     let domain = target.host_string();
@@ -867,6 +875,7 @@ async fn handle_http_conn(
             rule_id: choice.rule_id,
             inbound_proto: inbound_proto.into(),
             target_display: target.to_string(),
+            process_name,
             outbound_label: choice.outbound.label().into(),
             action: choice.action,
             sniffed: false,
@@ -929,6 +938,7 @@ async fn handle_http_conn(
                 rule_id: choice.rule_id,
                 inbound_proto: inbound_proto.into(),
                 target_display: target.to_string(),
+                process_name,
                 outbound_label: choice.outbound.label().into(),
                 action: choice.action,
                 sniffed: false,
@@ -1001,6 +1011,7 @@ async fn handle_http_conn(
         rule_id: choice.rule_id,
         inbound_proto: inbound_proto.into(),
         target_display: target.to_string(),
+        process_name,
         outbound_label: choice.outbound.label().into(),
         action: choice.action,
         sniffed: false,

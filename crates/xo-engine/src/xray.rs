@@ -41,6 +41,9 @@ pub struct XoXRayEvent {
     pub inbound_proto: String,
     /// Target host:port string.
     pub target_display: String,
+    /// Local client executable basename when attributed (e.g. `chrome.exe`).
+    #[serde(default)]
+    pub process_name: Option<String>,
     /// Outbound label used.
     pub outbound_label: String,
     /// Terminal action (`"PROXY"`, `"DIRECT"`, `"REJECT"`, etc.).
