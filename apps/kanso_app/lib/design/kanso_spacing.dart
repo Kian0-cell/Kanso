@@ -15,7 +15,7 @@ class KansoSpacing {
   static const double s24 = 24;
 
   static const double sidebarExpanded = 188;
-  static const double sidebarCollapsed = 74;
+  static const double sidebarCollapsed = 62;
   static const double settingsNavWidth = 200;
   static const double settingsFormMaxWidth = 680;
 
@@ -63,4 +63,19 @@ class KansoRadii {
     final minPhysical = dpr > 0 ? 1.0 / dpr : base;
     return snapped < minPhysical ? minPhysical : snapped;
   }
+}
+
+/// Continuous-curvature Squircle shapes (`RoundedSuperellipseBorder`) for
+/// native Apple/Linear-grade card, popover, and sheet silhouettes.
+class KansoShapes {
+  KansoShapes._();
+
+  static RoundedSuperellipseBorder squircle(
+    double radius, {
+    BorderSide side = BorderSide.none,
+  }) =>
+      RoundedSuperellipseBorder(
+        borderRadius: BorderRadius.circular(radius),
+        side: side,
+      );
 }

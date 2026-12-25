@@ -384,185 +384,260 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                     ),
                   ),
                 )
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(
-                    KansoSpacing.s24,
-                    0,
-                    KansoSpacing.s24,
-                    104,
-                  ),
-                  itemCount: filtered.length,
-                  separatorBuilder: (_, _) =>
-                      const SizedBox(height: KansoSpacing.s8),
-                  itemBuilder: (context, index) {
-                    final node = filtered[index];
-                    final isActiveOutbound =
-                        state.activeNodeName == node.displayName;
-                    final isTesting =
-                        state.testingNodeHashes.contains(node.endpointHashHex);
-                    return KansoEntranceTransition(
-                      index: index,
-                      motionTier: state.settings.motionTier,
-                      child: KansoSolidCard(
-                        selected: isActiveOutbound,
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: KansoSpacing.s16,
-                          vertical: KansoSpacing.s12,
-                        ),
-                        onTap: () {
-                          KansoHaptics.light();
-                          _openNodeEditor(node);
-                        },
-                        child: Row(
-                          children: <Widget>[
-                            Container(
-                              width: 40,
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: isActiveOutbound
-                                    ? t.accent
-                                    : t.surfaceSubtle,
-                                borderRadius: BorderRadius.circular(13),
-                              ),
-                              child: Text(
-                                node.protocol.isEmpty
-                                    ? 'X'
-                                    : node.protocol[0].toUpperCase(),
-                                style: KansoTypography.titleSection(
-                                  isActiveOutbound
-                                      ? t.onAccent
-                                      : t.textSecondary,
-                                ).copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: <Widget>[
-                                  Row(
-                                    children: <Widget>[
-                                      Flexible(
-                                        child: Text(
-                                          node.displayName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: KansoTypography.bodyPrimary(
-                                            t.textPrimary,
-                                          ).copyWith(
-                                            fontWeight: isActiveOutbound
-                                                ? FontWeight.w600
-                                                : FontWeight.w500,
-                                          ),
-                                        ),
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    final availW = (constraints.maxWidth - KansoSpacing.s24 * 2)
+                        .clamp(280.0, 4096.0);
+                    final cols = availW >= 1060
+                        ? 3
+                        : (availW >= 660 ? 2 : 1);
+                    const gap = 14.0;
+                    final cardW = cols == 1
+                        ? availW
+                        : (availW - gap * (cols - 1)) / cols;
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(
+                        KansoSpacing.s24,
+                        0,
+                        KansoSpacing.s24,
+                        104,
+                      ),
+                      child: Wrap(
+                        spacing: gap,
+                        runSpacing: gap,
+                        children: <Widget>[
+                          for (var index = 0;
+                              index < filtered.length;
+                              index++) ...<Widget>[
+                            Builder(
+                              builder: (context) {
+                                final node = filtered[index];
+                                final isActiveOutbound =
+                                    state.activeNodeName == node.displayName;
+                                final isTesting = state.testingNodeHashes
+                                    .contains(node.endpointHashHex);
+                                return SizedBox(
+                                  width: cardW,
+                                  child: KansoEntranceTransition(
+                                    index: index,
+                                    motionTier: state.settings.motionTier,
+                                    child: KansoSolidCard(
+                                      selected: isActiveOutbound,
+                                      padding: const EdgeInsets.all(
+                                        KansoSpacing.s16,
                                       ),
-                                      if (isActiveOutbound) ...<Widget>[
-                                        const SizedBox(width: 8),
-                                        const KansoRuleChip(
-                                          label: '当前出口',
-                                          tone: KansoStatusKind.good,
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 5),
-                                  Wrap(
-                                    spacing: 6,
-                                    runSpacing: 4,
-                                    children: <Widget>[
-                                      KansoRuleChip(
-                                        label: node.protocol.toUpperCase(),
-                                      ),
-                                      if (node.encryption.isNotEmpty)
-                                        KansoRuleChip(
-                                          label: node.encryption,
-                                          tone: KansoStatusKind.neutral,
-                                        ),
-                                      KansoRuleChip(label: node.security),
-                                      KansoRuleChip(label: node.transport),
-                                      if (node.downBps != null)
-                                        KansoRuleChip(
-                                          label:
-                                              '↓ ${formatKansoRate(node.downBps)}',
-                                          tone: KansoStatusKind.good,
-                                        ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                            if (!isActiveOutbound) ...<Widget>[
-                              KansoFilterPill(
-                                label: '设为出口',
-                                selected: false,
-                                onTap: () async {
-                                  await ref
-                                      .read(kansoAppProvider.notifier)
-                                      .selectActiveNode(node);
-                                  if (!context.mounted) return;
-                                  KansoToast.show(
-                                    context,
-                                    message: '已切换当前出口：${node.displayName}',
-                                    tone: KansoStatusKind.good,
-                                  );
-                                },
-                              ),
-                              const SizedBox(width: 8),
-                            ],
-                            Tooltip(
-                              message: '点击查看测速详情 / 重测延迟',
-                              child: KansoAnimatedPress(
-                                onTap: () {
-                                  _openNodeProbeSheet(
-                                    node,
-                                    autoRunLatency:
-                                        node.rttMs == null && !node.isError,
-                                  );
-                                },
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 4,
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: <Widget>[
-                                      KansoSparkline(samples: node.sparkline),
-                                      const SizedBox(width: KansoSpacing.s12),
-                                      if (isTesting)
-                                        const SizedBox(
-                                          width: 15,
-                                          height: 15,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 1.8,
+                                      onTap: () {
+                                        KansoHaptics.light();
+                                        _openNodeEditor(node);
+                                      },
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Row(
+                                            children: <Widget>[
+                                              Container(
+                                                width: 36,
+                                                height: 36,
+                                                alignment: Alignment.center,
+                                                decoration: ShapeDecoration(
+                                                  color: isActiveOutbound
+                                                      ? t.accent
+                                                      : t.surfaceSubtle,
+                                                  shape:
+                                                      KansoShapes.squircle(11),
+                                                ),
+                                                child: Text(
+                                                  node.protocol.isEmpty
+                                                      ? 'X'
+                                                      : node.protocol[0]
+                                                          .toUpperCase(),
+                                                  style: KansoTypography
+                                                      .titleSection(
+                                                    isActiveOutbound
+                                                        ? t.onAccent
+                                                        : t.textSecondary,
+                                                  ).copyWith(
+                                                    fontSize: 15,
+                                                    fontWeight: FontWeight.w700,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: <Widget>[
+                                                    Row(
+                                                      children: <Widget>[
+                                                        Flexible(
+                                                          child: Text(
+                                                            node.displayName,
+                                                            maxLines: 1,
+                                                            overflow:
+                                                                TextOverflow
+                                                                    .ellipsis,
+                                                            style: KansoTypography
+                                                                .bodyPrimary(
+                                                              t.textPrimary,
+                                                            ).copyWith(
+                                                              fontSize: 14,
+                                                              fontWeight:
+                                                                  isActiveOutbound
+                                                                      ? FontWeight
+                                                                          .w700
+                                                                      : FontWeight
+                                                                          .w600,
+                                                            ),
+                                                          ),
+                                                        ),
+                                                        if (isActiveOutbound) ...<Widget>[
+                                                          const SizedBox(
+                                                            width: 6,
+                                                          ),
+                                                          const KansoRuleChip(
+                                                            label: '当前出口',
+                                                            tone:
+                                                                KansoStatusKind
+                                                                    .good,
+                                                          ),
+                                                        ],
+                                                      ],
+                                                    ),
+                                                    const SizedBox(height: 3),
+                                                    Text(
+                                                      '${node.protocol.toUpperCase()} · ${node.security} · ${node.transport}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: KansoTypography
+                                                          .codeMono(
+                                                        t.textTertiary,
+                                                      ).copyWith(fontSize: 11),
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
                                           ),
-                                        )
-                                      else
-                                        KansoLatencyBadge(
-                                          rttMs: node.rttMs,
-                                          isError: node.isError,
-                                        ),
-                                    ],
+                                          if (node.encryption.isNotEmpty ||
+                                              node.downBps != null) ...<Widget>[
+                                            const SizedBox(height: 10),
+                                            Wrap(
+                                              spacing: 6,
+                                              runSpacing: 4,
+                                              children: <Widget>[
+                                                if (node.downBps != null)
+                                                  KansoRuleChip(
+                                                    label:
+                                                        '↓ ${formatKansoRate(node.downBps)}',
+                                                    tone: KansoStatusKind.good,
+                                                  ),
+                                                if (node.encryption.isNotEmpty)
+                                                  KansoRuleChip(
+                                                    label: node.encryption,
+                                                    tone:
+                                                        KansoStatusKind.neutral,
+                                                  ),
+                                              ],
+                                            ),
+                                          ],
+                                          const SizedBox(height: 12),
+                                          Divider(
+                                            height: 1,
+                                            color: t.borderHairline,
+                                          ),
+                                          const SizedBox(height: 10),
+                                          Row(
+                                            children: <Widget>[
+                                              Tooltip(
+                                                message:
+                                                    '点击查看测速详情 / 重测延迟',
+                                                child: KansoAnimatedPress(
+                                                  onTap: () {
+                                                    _openNodeProbeSheet(
+                                                      node,
+                                                      autoRunLatency:
+                                                          node.rttMs == null &&
+                                                              !node.isError,
+                                                    );
+                                                  },
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: <Widget>[
+                                                      KansoSparkline(
+                                                        samples: node.sparkline,
+                                                      ),
+                                                      const SizedBox(width: 8),
+                                                      if (isTesting)
+                                                        const SizedBox(
+                                                          width: 14,
+                                                          height: 14,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                            strokeWidth: 1.8,
+                                                          ),
+                                                        )
+                                                      else
+                                                        KansoLatencyBadge(
+                                                          rttMs: node.rttMs,
+                                                          isError: node.isError,
+                                                        ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ),
+                                              const Spacer(),
+                                              if (!isActiveOutbound) ...<Widget>[
+                                                KansoFilterPill(
+                                                  label: '切换',
+                                                  selected: false,
+                                                  onTap: () async {
+                                                    await ref
+                                                        .read(
+                                                          kansoAppProvider
+                                                              .notifier,
+                                                        )
+                                                        .selectActiveNode(node);
+                                                    if (!context.mounted) {
+                                                      return;
+                                                    }
+                                                    KansoToast.show(
+                                                      context,
+                                                      message:
+                                                          '已切换当前出口：${node.displayName}',
+                                                      tone:
+                                                          KansoStatusKind.good,
+                                                    );
+                                                  },
+                                                ),
+                                                const SizedBox(width: 6),
+                                              ],
+                                              KansoFilterPill(
+                                                label: '测速',
+                                                icon: Icons.speed_rounded,
+                                                selected: false,
+                                                onTap: () {
+                                                  if (isTesting) return;
+                                                  _openNodeProbeSheet(
+                                                    node,
+                                                    autoRunSpeed: true,
+                                                  );
+                                                },
+                                              ),
+                                            ],
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            KansoFilterPill(
-                              label: '测速',
-                              icon: Icons.speed_rounded,
-                              selected: false,
-                              onTap: () {
-                                if (isTesting) return;
-                                _openNodeProbeSheet(
-                                  node,
-                                  autoRunSpeed: true,
                                 );
                               },
                             ),
                           ],
-                        ),
+                        ],
                       ),
                     );
                   },

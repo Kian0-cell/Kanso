@@ -11,6 +11,7 @@ import '../../state/kanso_ip_info.dart';
 import '../../state/kanso_models.dart';
 import '../../state/kanso_providers.dart';
 import '../../state/kanso_service_probe.dart';
+import 'widgets/kanso_traffic_ring_card.dart';
 
 enum _LiveTableTab { active, recent, dns }
 
@@ -268,6 +269,10 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       groups: state.groups,
       onOpenNodes: widget.onOpenNodes,
     );
+    final trafficRingCard = KansoTrafficRingCard(
+      state: state,
+      onOpenRanking: widget.onOpenTrafficRanking,
+    );
     final quickActionsCard = _QuickActionsCard(
       testing: state.testingNodeHashes.isNotEmpty,
       reloading: state.isHotReloading,
@@ -457,7 +462,7 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
           ),
           const SizedBox(height: 14),
 
-          // Band 4: Equal-Height 2 : 1 Live Monitor & Strategy Groups Band
+          // Band 4: Equal-Height 2 : 1 Live Monitor & Traffic Ring / Groups Band
           KansoEntranceTransition(
             index: 3,
             motionTier: state.settings.motionTier,
@@ -467,7 +472,16 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
                 children: <Widget>[
                   Expanded(flex: 2, child: tableCard),
                   const SizedBox(width: 14),
-                  Expanded(child: groupCard),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        trafficRingCard,
+                        const SizedBox(height: 14),
+                        Expanded(child: groupCard),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -708,15 +722,37 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                                 widget.onRefreshIp();
                               }
                             },
-                            child: Text(
-                              shownIp,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: KansoTypography.codeMono(t.textPrimary)
-                                  .copyWith(
-                                fontSize: 25,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: -0.5,
+                            child: AnimatedSwitcher(
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 260),
+                              switchInCurve: const Cubic(0.16, 1.0, 0.3, 1.0),
+                              switchOutCurve: Curves.easeIn,
+                              layoutBuilder: (cur, prev) => Stack(
+                                alignment: Alignment.centerLeft,
+                                children: <Widget>[...prev, ?cur],
+                              ),
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: SlideTransition(
+                                  position: Tween<Offset>(
+                                    begin: const Offset(0, 0.16),
+                                    end: Offset.zero,
+                                  ).animate(anim),
+                                  child: child,
+                                ),
+                              ),
+                              child: Text(
+                                shownIp,
+                                key: ValueKey<String>(shownIp),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KansoTypography.codeMono(t.textPrimary)
+                                    .copyWith(
+                                  fontSize: 25,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.5,
+                                ),
                               ),
                             ),
                           ),
@@ -733,6 +769,15 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                                 isError: qualityErr,
                                 solid: true,
                               ),
+                              if (qualityRtt != null && !qualityErr)
+                                KansoRuleChip(
+                                  label: '$qualityRtt ms',
+                                  tone: qualityRtt <= 260
+                                      ? KansoStatusKind.good
+                                      : (qualityRtt <= 500
+                                          ? KansoStatusKind.warn
+                                          : KansoStatusKind.error),
+                                ),
                               if (ip?.error != null)
                                 KansoRuleChip(
                                   label: ip!.error!,
@@ -938,12 +983,7 @@ class _OutboundStripCard extends StatelessWidget {
       }
     }
     active ??= state.nodes.isEmpty ? null : state.nodes.first;
-    final detail = active != null
-        ? '${active.protocol} · ${active.encryption.isNotEmpty ? active.encryption : active.security} · ${active.transport}'
-        : '';
-    final desc = active != null
-        ? '${active.displayName}${detail.isNotEmpty ? ' ($detail)' : ''}'
-        : '未选择配置，全部直连';
+    final desc = active?.displayName ?? '未选择配置，全部直连';
     return KansoSolidCard(
       padding: const EdgeInsets.symmetric(
         horizontal: KansoSpacing.s16,

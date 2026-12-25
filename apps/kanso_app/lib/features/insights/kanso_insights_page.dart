@@ -365,93 +365,119 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                         ),
                       ),
                     )
-                  : ListView.separated(
-                      itemCount: filteredConns.length,
-                      separatorBuilder: (_, _) =>
-                          const SizedBox(height: KansoSpacing.s8),
-                      itemBuilder: (ctx, i) {
-                        final e = filteredConns[i];
-                        final isSel = _selectedEvent?.eventId == e.eventId;
-                        return KansoAnimatedPress(
-                          onTap: () => setState(() => _selectedEvent = e),
-                          child: KansoSolidCard(
-                            padding: const EdgeInsets.all(KansoSpacing.s12),
-                            selected: isSel,
-                            child: Row(
-                              children: <Widget>[
-                                Container(
-                                  width: 34,
-                                  height: 34,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: t.surfaceSubtle,
-                                    borderRadius: BorderRadius.circular(10),
+                  : KansoSolidCard(
+                      padding: const EdgeInsets.all(6),
+                      child: ListView.separated(
+                        itemCount: filteredConns.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          indent: 48,
+                          color: t.borderHairline,
+                        ),
+                        itemBuilder: (ctx, i) {
+                          final e = filteredConns[i];
+                          final isSel = _selectedEvent?.eventId == e.eventId;
+                          return KansoAnimatedPress(
+                            onTap: () => setState(() => _selectedEvent = e),
+                            child: AnimatedContainer(
+                              duration: KansoMotion.durationFast,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 9,
+                              ),
+                              decoration: ShapeDecoration(
+                                color: isSel
+                                    ? t.accentSoft
+                                    : KansoColors.transparent,
+                                shape: KansoShapes.squircle(12),
+                              ),
+                              child: Row(
+                                children: <Widget>[
+                                  Container(
+                                    width: 30,
+                                    height: 30,
+                                    alignment: Alignment.center,
+                                    decoration: ShapeDecoration(
+                                      color: isSel
+                                          ? t.accent.withValues(alpha: 0.22)
+                                          : t.surfaceSubtle,
+                                      shape: KansoShapes.squircle(9),
+                                    ),
+                                    child: Text(
+                                      e.targetDisplay.isEmpty
+                                          ? '•'
+                                          : e.targetDisplay[0].toUpperCase(),
+                                      style: KansoTypography.bodySecondary(
+                                        isSel ? t.accent : t.textSecondary,
+                                      ).copyWith(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
                                   ),
-                                  child: Text(
-                                    e.targetDisplay.isEmpty
-                                        ? '•'
-                                        : e.targetDisplay[0].toUpperCase(),
-                                    style: KansoTypography.bodyPrimary(
-                                      t.textSecondary,
-                                    ).copyWith(fontWeight: FontWeight.w700),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      Text(
-                                        e.targetDisplay,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: KansoTypography.bodyPrimary(
-                                          t.textPrimary,
-                                        ).copyWith(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: <Widget>[
+                                        Text(
+                                          e.targetDisplay,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: KansoTypography.bodyPrimary(
+                                            t.textPrimary,
+                                          ).copyWith(
+                                            fontSize: 12.5,
+                                            fontWeight: isSel
+                                                ? FontWeight.w600
+                                                : FontWeight.w500,
+                                          ),
                                         ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Row(
-                                        children: <Widget>[
-                                          KansoRuleChip(
-                                            label: e.action,
-                                            tone: e.action == 'REJECT'
-                                                ? KansoStatusKind.error
-                                                : (e.action == 'DIRECT'
-                                                    ? KansoStatusKind.good
-                                                    : KansoStatusKind.neutral),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          Flexible(
-                                            child: Text(
-                                              e.outboundLabel,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style:
-                                                  KansoTypography.bodySecondary(
-                                                t.textTertiary,
-                                              ).copyWith(fontSize: 11),
+                                        const SizedBox(height: 3),
+                                        Row(
+                                          children: <Widget>[
+                                            KansoRuleChip(
+                                              label: e.action,
+                                              tone: e.action == 'REJECT'
+                                                  ? KansoStatusKind.error
+                                                  : (e.action == 'DIRECT'
+                                                      ? KansoStatusKind.good
+                                                      : KansoStatusKind.neutral),
                                             ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
+                                            const SizedBox(width: 6),
+                                            Flexible(
+                                              child: Text(
+                                                e.outboundLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: KansoTypography
+                                                    .bodySecondary(
+                                                  t.textTertiary,
+                                                ).copyWith(fontSize: 11),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ],
+                                    ),
                                   ),
-                                ),
-                                Text(
-                                  formatKansoBytes(e.bytesUp + e.bytesDown),
-                                  style: KansoTypography.codeMono(
-                                    t.textSecondary,
-                                  ).copyWith(fontSize: 11.5),
-                                ),
-                              ],
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    formatKansoBytes(e.bytesUp + e.bytesDown),
+                                    style: KansoTypography.codeMono(
+                                      isSel ? t.accent : t.textSecondary,
+                                    ).copyWith(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
+                      ),
                     )),
         ),
       ],

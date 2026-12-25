@@ -176,14 +176,16 @@ Future<T?> showKansoAnchoredPopover<T>({
             maxHeight: effectiveMaxH,
           ),
           child: DecoratedBox(
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: t.surfaceElevated,
-              borderRadius: BorderRadius.circular(KansoRadii.outer),
-              border: Border.all(
-                color: t.glassRim,
-                width: KansoRadii.hairlineWidth(dialogCtx),
+              shape: KansoShapes.squircle(
+                KansoRadii.outer,
+                side: BorderSide(
+                  color: t.glassRim,
+                  width: KansoRadii.hairlineWidth(dialogCtx),
+                ),
               ),
-              boxShadow: <BoxShadow>[
+              shadows: <BoxShadow>[
                 BoxShadow(
                   color: KansoColors.clearGlassScrim.withValues(alpha: 0.44),
                   blurRadius: 34,
@@ -637,14 +639,16 @@ class _KansoPopupCard extends StatelessWidget {
       child: Container(
         width: width,
         padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: t.surfaceElevated,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-            color: t.glassRim,
-            width: KansoRadii.hairlineWidth(context),
+          shape: KansoShapes.squircle(
+            18,
+            side: BorderSide(
+              color: t.glassRim,
+              width: KansoRadii.hairlineWidth(context),
+            ),
           ),
-          boxShadow: <BoxShadow>[
+          shadows: <BoxShadow>[
             BoxShadow(
               color: KansoColors.clearGlassScrim.withValues(alpha: 0.42),
               blurRadius: 30,
@@ -1450,7 +1454,8 @@ class KansoSplitMetric extends StatelessWidget {
     final numPart = spaceIdx > 0 ? trimmed.substring(0, spaceIdx) : trimmed;
     final unitPart = spaceIdx > 0 ? trimmed.substring(spaceIdx + 1) : '';
 
-    return RichText(
+    final rich = RichText(
+      key: ValueKey<String>(trimmed),
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       text: TextSpan(
@@ -1474,6 +1479,32 @@ class KansoSplitMetric extends StatelessWidget {
             ),
         ],
       ),
+    );
+
+    if (MediaQuery.disableAnimationsOf(context)) return rich;
+
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 180),
+      switchInCurve: KansoMotion.curveEaseOut,
+      switchOutCurve: Curves.easeIn,
+      layoutBuilder: (currentChild, previousChildren) => Stack(
+        alignment: Alignment.centerLeft,
+        children: <Widget>[
+          ...previousChildren,
+          ?currentChild,
+        ],
+      ),
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.14),
+            end: Offset.zero,
+          ).animate(animation),
+          child: child,
+        ),
+      ),
+      child: rich,
     );
   }
 }

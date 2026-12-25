@@ -526,6 +526,24 @@ pub struct XoNodeProbeResult {
 /// 3. When `measure_speed` is `true`, streams `25 MiB` `keep-alive` chunks from
 ///    `speed.cloudflare.com` across a `10s` sustained window (zero artificial speed cap)
 ///    to measure true line rate without hitting Cloudflare's per-request `100 MiB` `403` limit.
+fn shared_probe_runtime() -> Result<&'static tokio::runtime::Runtime, String> {
+    static PROBE_RT: std::sync::OnceLock<Result<tokio::runtime::Runtime, String>> =
+        std::sync::OnceLock::new();
+    let res = PROBE_RT.get_or_init(|| {
+        let probe_workers = if cfg!(feature = "ios-low-mem") { 1 } else { 2 };
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(probe_workers)
+            .thread_name("xo-probe")
+            .enable_all()
+            .build()
+            .map_err(|e| format!("probe runtime init failed: {e}"))
+    });
+    match res {
+        Ok(rt) => Ok(rt),
+        Err(e) => Err(e.clone()),
+    }
+}
+
 #[must_use]
 pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNodeProbeResult {
     let outbound = match validate_node_json(node_json).and_then(|n| build_outbound(&n)) {
@@ -544,12 +562,7 @@ pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNo
         }
     };
 
-    let probe_workers = if cfg!(feature = "ios-low-mem") { 1 } else { 2 };
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(probe_workers)
-        .enable_all()
-        .build()
-    {
+    let rt = match shared_probe_runtime() {
         Ok(rt) => rt,
         Err(e) => {
             return XoNodeProbeResult {
@@ -559,15 +572,15 @@ pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNo
                 http_status: None,
                 down_bps: None,
                 speed_bytes: 0,
-                error: Some(format!("probe runtime init failed: {e}")),
+                error: Some(e),
                 speed_error: None,
             };
         }
     };
 
     let timeout = std::time::Duration::from_millis(timeout_ms.clamp(1_000, 30_000));
-    let res = rt.block_on(async move {
-        let lat = probe_https_204(&outbound, timeout).await;
+    rt.block_on(async move {
+        let lat = probe_http_204(&outbound, timeout).await;
         if !lat.ok || !measure_speed {
             return lat;
         }
@@ -583,63 +596,52 @@ pub fn probe_node(node_json: &str, measure_speed: bool, timeout_ms: u64) -> XoNo
                 ..lat
             },
         }
-    });
-    rt.shutdown_timeout(std::time::Duration::from_millis(300));
-    res
+    })
 }
 
-async fn probe_https_204(
+/// Fast single-RTT proxy delay probe via `http://www.gstatic.com/generate_204`
+/// (matching v2rayN / Clash / sing-box semantics: encrypted end-to-end by the
+/// proxy tunnel without paying an extra inner TLS 1.3 handshake round-trip).
+async fn probe_http_204(
     outbound: &Arc<dyn xo_proto::XoOutbound>,
     timeout: std::time::Duration,
 ) -> XoNodeProbeResult {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_util::sync::CancellationToken;
     use xo_proto::{XoDialContext, XoNetwork, XoStageTiming, XoTargetAddr};
-    use xo_tls::{XoTlsConnectOptions, XoTlsProfile, connect_tls};
 
     let fut = async {
         let t_start = std::time::Instant::now();
         let mut dctx = XoDialContext {
-            target: XoTargetAddr::from_host_port("www.google.com", 443),
+            target: XoTargetAddr::from_host_port("www.gstatic.com", 80),
             inbound_source: SocketAddr::from(([127, 0, 0, 1], 0)),
             network: XoNetwork::Tcp,
             sniffed_domain: None,
             cancel: CancellationToken::new(),
             timing: XoStageTiming::default(),
         };
-        let tunnel = outbound.dial_tcp(&mut dctx).await.map_err(|e| (None, e.to_string()))?;
+        let mut tunnel = outbound
+            .dial_tcp(&mut dctx)
+            .await
+            .map_err(|e| (None, e.to_string()))?;
         let handshake_ms = t_start.elapsed().as_millis() as u64;
 
-        let tls_opts = XoTlsConnectOptions {
-            sni: "www.google.com".to_owned(),
-            alpn: vec!["http/1.1".to_owned()],
-            profile: XoTlsProfile::chrome_latest(),
-            skip_cert_verify: false,
-            ech_config: None,
-        };
-        let mut tls = connect_tls(tunnel, &tls_opts)
-            .await
-            .map_err(|e| (Some(handshake_ms), e.to_string()))?;
-
-        // First request warms up the end-to-end tunnel & target TLS session
-        // (matching v2rayN / Xray-core keep-alive RealPing semantics).
-        let t_req1 = std::time::Instant::now();
-        tls.stream
+        let t_req = std::time::Instant::now();
+        tunnel
             .write_all(
-                b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
+                b"GET /generate_204 HTTP/1.1\r\nHost: www.gstatic.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n",
             )
             .await
             .map_err(|e| (Some(handshake_ms), format!("probe write failed: {e}")))?;
-        tls.stream
+        tunnel
             .flush()
             .await
             .map_err(|e| (Some(handshake_ms), format!("probe flush failed: {e}")))?;
 
-        let mut head = Vec::with_capacity(512);
-        let mut chunk = [0u8; 512];
-        while head.len() < 4096 {
-            let n = tls
-                .stream
+        let mut head = Vec::with_capacity(256);
+        let mut chunk = [0u8; 256];
+        while head.len() < 2048 {
+            let n = tunnel
                 .read(&mut chunk)
                 .await
                 .map_err(|e| (Some(handshake_ms), format!("probe read failed: {e}")))?;
@@ -649,57 +651,15 @@ async fn probe_https_204(
             if let Some(slice) = chunk.get(..n) {
                 head.extend_from_slice(slice);
             }
-            if head.windows(4).any(|w| w == b"\r\n\r\n") {
+            if head.windows(2).any(|w| w == b"\r\n") {
                 break;
             }
         }
-        let first_req_ms = t_req1.elapsed().as_millis() as u64;
-        let cold_handshake_ms = t_start.elapsed().as_millis() as u64;
+        let rtt_ms = t_req.elapsed().as_millis() as u64;
+        let _ = tunnel.shutdown().await;
 
-        let mut status = parse_http_status(&head);
-        let mut ok = status.is_some_and(|code| (200..400).contains(&code));
-        let mut rtt_ms = first_req_ms;
-
-        // Second request over the exact same warm keep-alive TLS + proxy tunnel
-        // measures true single-RTT delay (~175 ms instead of ~1250 ms cold setup).
-        let can_reuse = ok
-            && !head_has_connection_close(&head)
-            && (status == Some(204) || parse_content_length(&head) == Some(0));
-        if can_reuse {
-            let t_rtt = std::time::Instant::now();
-            if tls
-                .stream
-                .write_all(
-                    b"GET /generate_204 HTTP/1.1\r\nHost: www.google.com\r\nUser-Agent: Kanso/0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n",
-                )
-                .await
-                .is_ok()
-                && tls.stream.flush().await.is_ok()
-            {
-                let mut head2 = Vec::with_capacity(512);
-                while head2.len() < 4096 {
-                    match tls.stream.read(&mut chunk).await {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            if let Some(slice) = chunk.get(..n) {
-                                head2.extend_from_slice(slice);
-                            }
-                            if head2.windows(2).any(|w| w == b"\r\n") {
-                                break;
-                            }
-                        }
-                    }
-                }
-                if let Some(st2) = parse_http_status(&head2) {
-                    rtt_ms = t_rtt.elapsed().as_millis() as u64;
-                    status = Some(st2);
-                    ok = (200..400).contains(&st2);
-                }
-            }
-        }
-        let handshake_ms = cold_handshake_ms;
-        let _ = tls.stream.shutdown().await;
-
+        let status = parse_http_status(&head);
+        let ok = status.is_some_and(|code| (200..400).contains(&code));
         if !ok {
             let err_msg = match status {
                 Some(code) => format!("HTTP {code}"),
@@ -959,20 +919,6 @@ fn parse_http_status(buf: &[u8]) -> Option<u16> {
     first_line.split_whitespace().nth(1)?.parse::<u16>().ok()
 }
 
-fn head_has_connection_close(hdr_bytes: &[u8]) -> bool {
-    let Ok(text) = std::str::from_utf8(hdr_bytes) else {
-        return true;
-    };
-    text.lines().any(|line| {
-        if let Some((k, v)) = line.split_once(':') {
-            k.trim().eq_ignore_ascii_case("connection")
-                && v.to_ascii_lowercase().contains("close")
-        } else {
-            false
-        }
-    })
-}
-
 fn parse_content_length(hdr_bytes: &[u8]) -> Option<u64> {
     let text = std::str::from_utf8(hdr_bytes).ok()?;
     for line in text.lines() {
@@ -1046,13 +992,14 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
         })
         .collect();
 
+    const MAX_EVENTS: usize = if cfg!(feature = "ios-low-mem") { 128 } else { 1_000 };
     let recent_events = inst
         .engine
         .xray()
         .snapshot()
         .into_iter()
         .rev()
-        .take(128)
+        .take(MAX_EVENTS)
         .map(|ev| XoLiveEvent {
             event_id: ev.event_id,
             compile_gen: ev.compile_gen,
@@ -1088,7 +1035,7 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
         .snapshot()
         .into_iter()
         .rev()
-        .take(128)
+        .take(MAX_EVENTS)
         .map(|d| XoLiveDnsEvent {
             event_id: d.event_id,
             ts_unix_ms: d.ts_unix_ms,

@@ -656,8 +656,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         ...t.recentEvents,
         ..._baseEvents,
       ];
-      final cappedEvents = mergedEvents.length > 128
-          ? mergedEvents.sublist(0, 128)
+      final maxHist = (!kIsWeb && Platform.isIOS) ? 128 : 1000;
+      final cappedEvents = mergedEvents.length > maxHist
+          ? mergedEvents.sublist(0, maxHist)
           : mergedEvents;
 
       final mergedDns = <KansoDnsEvent>[
@@ -665,7 +666,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         ..._baseDnsEvents,
       ];
       final cappedDns =
-          mergedDns.length > 128 ? mergedDns.sublist(0, 128) : mergedDns;
+          mergedDns.length > maxHist ? mergedDns.sublist(0, maxHist) : mergedDns;
 
       final mergedHourly = _mergeHourlyBuckets(_baseHourly, t.hourlyBuckets);
 

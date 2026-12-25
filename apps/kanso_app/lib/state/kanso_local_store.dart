@@ -117,7 +117,7 @@ class KansoPersistedSnapshot {
           'dnsTotalQueries': dnsTotalQueries,
           'dnsCacheHits': dnsCacheHits,
           'timelineEvents': timelineEvents
-              .take(128)
+              .take((!kIsWeb && Platform.isIOS) ? 128 : 1000)
               .map(
                 (e) => <String, Object?>{
                   'eventId': e.eventId,
@@ -149,7 +149,7 @@ class KansoPersistedSnapshot {
               )
               .toList(growable: false),
           'dnsQueries': dnsQueries
-              .take(128)
+              .take((!kIsWeb && Platform.isIOS) ? 128 : 1000)
               .map(
                 (d) => <String, Object?>{
                   'eventId': d.eventId,
@@ -613,7 +613,7 @@ class KansoFileLocalStore implements KansoLocalStore {
         size = await file.length();
         final raw = await file.readAsString();
         String jsonText = raw;
-        if (raw.startsWith('XODPAPI1:')) {
+        if (raw.startsWith('XODPAPI1:') || raw.startsWith('XODPAPI2:')) {
           jsonText = frbUnprotectLocalJson(stored: raw);
         }
         final decoded = jsonDecode(jsonText);

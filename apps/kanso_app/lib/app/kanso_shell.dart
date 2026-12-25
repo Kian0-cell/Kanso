@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../design/kanso_design.dart';
@@ -399,53 +400,36 @@ class _DesktopSidebar extends StatelessWidget {
                 KansoAnimatedPress(
                   onTap: onToggleCollapse,
                   child: Tooltip(
-                    message: '展开侧栏',
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(9),
-                          child: Image.asset(
-                            'assets/icons/kanso_logo_dark.png',
-                            width: 30,
-                            height: 30,
-                            errorBuilder: (_, _, _) => Icon(
-                              Icons.blur_on_rounded,
-                              size: 22,
-                              color: t.accent,
-                            ),
+                    message: 'Kanso · 展开侧栏',
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      alignment: Alignment.center,
+                      decoration: ShapeDecoration(
+                        color: t.surface,
+                        shape: KansoShapes.squircle(
+                          11,
+                          side: BorderSide(
+                            color: t.borderHairline,
+                            width: KansoRadii.hairlineWidth(context),
                           ),
                         ),
-                        const SizedBox(height: 3),
-                        Text(
-                          'Kanso',
-                          style: KansoTypography.badgeMicro(t.textSecondary)
-                              .copyWith(
-                            fontSize: 9.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
+                      ),
+                      child: Icon(
+                        Icons.menu_rounded,
+                        size: 18,
+                        color: t.textSecondary,
+                      ),
                     ),
                   ),
                 )
               else ...<Widget>[
-                const SizedBox(width: 6),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(7),
-                  child: Image.asset(
-                    'assets/icons/kanso_logo_dark.png',
-                    width: 26,
-                    height: 26,
-                    errorBuilder: (_, _, _) => Icon(
-                      Icons.blur_on_rounded,
-                      size: 20,
-                      color: t.accent,
-                    ),
-                  ),
+                const SizedBox(width: 8),
+                Text(
+                  'Kanso',
+                  style: KansoTypography.titleSection(t.textPrimary)
+                      .copyWith(fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(width: 10),
-                Text('Kanso', style: KansoTypography.titleSection(t.textPrimary)),
                 const Spacer(),
                 IconButton(
                   iconSize: 18,
@@ -514,56 +498,34 @@ class _DesktopSidebar extends StatelessWidget {
                 ),
                 child: Row(
                   children: <Widget>[
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(6),
-                      child: Image.asset(
-                        'assets/icons/xo_core_badge_dark.png',
-                        width: 22,
-                        height: 22,
-                        errorBuilder: (_, _, _) => Icon(
-                          Icons.memory_rounded,
-                          size: 16,
-                          color: t.accent,
-                        ),
-                      ),
+                    KansoPulseDot(
+                      size: 7,
+                      active: connectionState ==
+                              KansoConnectionVisualState.connected ||
+                          connectionState ==
+                              KansoConnectionVisualState.connecting,
+                      color: switch (connectionState) {
+                        KansoConnectionVisualState.connected => t.statusGood,
+                        KansoConnectionVisualState.connecting => t.statusWarn,
+                        KansoConnectionVisualState.error => t.statusError,
+                        KansoConnectionVisualState.disconnected =>
+                          t.textTertiary,
+                      },
                     ),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: <Widget>[
-                          Row(
-                            children: <Widget>[
-                              Text(
-                                'Xo Kernel',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style:
-                                    KansoTypography.bodySecondary(t.textPrimary)
-                                        .copyWith(
-                                  fontWeight: FontWeight.w600,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              const SizedBox(width: 5),
-                              KansoPulseDot(
-                                size: 6.5,
-                                active: connectionState ==
-                                        KansoConnectionVisualState.connected ||
-                                    connectionState ==
-                                        KansoConnectionVisualState.connecting,
-                                color: switch (connectionState) {
-                                  KansoConnectionVisualState.connected =>
-                                    t.statusGood,
-                                  KansoConnectionVisualState.connecting =>
-                                    t.statusWarn,
-                                  KansoConnectionVisualState.error =>
-                                    t.statusError,
-                                  KansoConnectionVisualState.disconnected =>
-                                    t.textTertiary,
-                                },
-                              ),
-                            ],
+                          Text(
+                            'Xo Kernel',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KansoTypography.bodySecondary(t.textPrimary)
+                                .copyWith(
+                              fontWeight: FontWeight.w600,
+                              fontSize: 12,
+                            ),
                           ),
                           Text(
                             connectionState ==
@@ -585,24 +547,6 @@ class _DesktopSidebar extends StatelessWidget {
                   ],
                 ),
               ),
-              ),
-            ),
-          ] else ...<Widget>[
-            const SizedBox(height: KansoSpacing.s8),
-            Tooltip(
-              message: 'powered by Xo · Pure Rust',
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(7),
-                child: Image.asset(
-                  'assets/icons/xo_core_badge_dark.png',
-                  width: 26,
-                  height: 26,
-                  errorBuilder: (_, _, _) => Icon(
-                    Icons.memory_rounded,
-                    size: 18,
-                    color: t.accent,
-                  ),
-                ),
               ),
             ),
           ],
@@ -665,71 +609,58 @@ class _SidebarItemState extends State<_SidebarItem> {
                     : const Duration(milliseconds: 210)),
             curve: _down ? KansoMotion.curveEaseOut : Curves.easeOutBack,
             child: widget.collapsed
-                ? SizedBox(
-                    height: 54,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: <Widget>[
-                        Positioned(
-                          left: 0,
-                          child: AnimatedContainer(
-                            duration: disableAnim
-                                ? Duration.zero
-                                : KansoMotion.durationFast,
-                            curve: Curves.easeOutBack,
-                            width: 3,
-                            height: widget.selected ? 18 : 0,
-                            decoration: BoxDecoration(
-                              color: widget.selected
-                                  ? t.accent
-                                  : KansoColors.transparent,
-                              borderRadius:
-                                  BorderRadius.circular(KansoRadii.pill),
-                            ),
-                          ),
-                        ),
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            AnimatedContainer(
+                ? Tooltip(
+                    message: widget.label,
+                    waitDuration: const Duration(milliseconds: 350),
+                    child: SizedBox(
+                      height: 44,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          Positioned(
+                            left: 0,
+                            child: AnimatedContainer(
                               duration: disableAnim
                                   ? Duration.zero
                                   : KansoMotion.durationFast,
-                              width: 44,
-                              height: 32,
+                              curve: Curves.easeOutBack,
+                              width: 3,
+                              height: widget.selected ? 18 : 0,
                               decoration: BoxDecoration(
                                 color: widget.selected
-                                    ? t.surfaceSubtle
-                                    : (_hovered
-                                        ? t.surface
-                                        : KansoColors.transparent),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Icon(
-                                widget.icon,
-                                size: 19,
-                                color: widget.selected
                                     ? t.accent
-                                    : t.textSecondary,
+                                    : KansoColors.transparent,
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              widget.label,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: KansoTypography.badgeMicro(
-                                widget.selected ? t.textPrimary : t.textTertiary,
-                              ).copyWith(
-                                fontSize: 10.5,
-                                fontWeight: widget.selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w500,
-                              ),
+                          ),
+                          AnimatedContainer(
+                            duration: disableAnim
+                                ? Duration.zero
+                                : KansoMotion.durationFast,
+                            width: 40,
+                            height: 40,
+                            decoration: ShapeDecoration(
+                              color: widget.selected
+                                  ? t.accentSoft
+                                  : (_hovered
+                                      ? t.surfaceElevated
+                                      : KansoColors.transparent),
+                              shape: KansoShapes.squircle(12),
                             ),
-                          ],
-                        ),
-                      ],
+                            child: Icon(
+                              widget.icon,
+                              size: 20,
+                              color: widget.selected
+                                  ? t.accent
+                                  : (_hovered
+                                      ? t.textPrimary
+                                      : t.textSecondary),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   )
                 : AnimatedContainer(
@@ -823,6 +754,22 @@ class _CustomWindowBarState extends State<_CustomWindowBar>
       _isMaximized = WindowManager.instance.getCurrent()?.isMaximized ?? false;
     } catch (_) {
       // Ignore on unsupported hosts.
+    }
+    if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+      unawaited(_checkUpdateSilently());
+    }
+  }
+
+  Future<void> _checkUpdateSilently() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      final rel = await fetchLatestKansoRelease();
+      final newer = isKansoVersionNewer(info.version, rel.version);
+      if (mounted && newer != _hasUpdate) {
+        setState(() => _hasUpdate = newer);
+      }
+    } catch (_) {
+      // Silent background check: ignore offline/timeout errors.
     }
   }
 
@@ -920,20 +867,20 @@ class _CustomWindowBarState extends State<_CustomWindowBar>
               ),
             ),
           ),
-          IconButton(
-            key: _updateBtnKey,
-            iconSize: 13,
-            visualDensity: VisualDensity.compact,
-            tooltip: _hasUpdate ? '发现新版本，点击更新' : '检查在线更新',
-            onPressed: _openUpdateCard,
-            icon: Stack(
-              clipBehavior: Clip.none,
-              children: <Widget>[
-                Icon(
-                  Icons.system_update_alt_rounded,
-                  color: _hasUpdate ? t.accent : t.textTertiary,
-                ),
-                if (_hasUpdate)
+          if (_hasUpdate)
+            IconButton(
+              key: _updateBtnKey,
+              iconSize: 13,
+              visualDensity: VisualDensity.compact,
+              tooltip: '发现新版本，点击在线更新',
+              onPressed: _openUpdateCard,
+              icon: Stack(
+                clipBehavior: Clip.none,
+                children: <Widget>[
+                  Icon(
+                    Icons.system_update_alt_rounded,
+                    color: t.accent,
+                  ),
                   Positioned(
                     right: -2,
                     top: -2,
@@ -946,9 +893,9 @@ class _CustomWindowBarState extends State<_CustomWindowBar>
                       ),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
-          ),
           IconButton(
             iconSize: 13,
             visualDensity: VisualDensity.compact,

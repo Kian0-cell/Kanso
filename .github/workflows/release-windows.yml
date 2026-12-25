@@ -1,4 +1,4 @@
-name: Release Windows (Portable EXE ZIP)
+name: Release Windows (Installer EXE + Portable ZIP)
 
 on:
   workflow_dispatch:
@@ -42,6 +42,30 @@ jobs:
           ./packaging/windows/sign-artifact.ps1 `
             -FilePath "apps/kanso_app/build/windows/x64/runner/Release/kanso_app.exe" `
             -TimestampUrl "http://timestamp.acs.microsoft.com/"
+      - name: Build Windows Installer (Inno Setup EXE) and SHA-256
+        shell: pwsh
+        env:
+          TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          $ver = if ($env:TARGET_TAG -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.1.15" }
+          $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
+          if (-not $iscc) {
+            $candidate = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+            if (Test-Path $candidate) { $iscc = $candidate }
+          } else {
+            $iscc = $iscc.Source
+          }
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          }
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+          & $iscc "/DMyAppVersion=$ver" "packaging\windows\kanso.iss"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setupPath = "dist\Kanso-Windows-x64-Setup.exe"
+          $setupHash = (Get-FileHash -Algorithm SHA256 $setupPath).Hash.ToLower()
+          "$setupHash  Kanso-Windows-x64-Setup.exe" | Set-Content -Encoding ascii "dist\Kanso-Windows-x64-Setup.exe.sha256"
+          "WIN_SETUP_SHA256=$setupHash" >> $env:GITHUB_ENV
       - name: Package portable green zip (免安装绿色版) and SHA-256
         shell: pwsh
         run: |
@@ -56,8 +80,10 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Kanso-Windows-x64-Portable
+          name: Kanso-Windows-x64-Release
           path: |
+            dist/Kanso-Windows-x64-Setup.exe
+            dist/Kanso-Windows-x64-Setup.exe.sha256
             dist/Kanso-Windows-x64-Portable.zip
             dist/Kanso-Windows-x64-Portable.zip.sha256
       - name: Prepare release notes
@@ -71,7 +97,12 @@ jobs:
 
           > 本版本产物由公开的 GitHub Actions 流水线从源码直接构建，采用 **AGPL-3.0-only** 开源许可。
 
-          ### 🪟 Windows x64（免安装绿色版）
+          ### 🪟 Windows x64（安装版 EXE · 推荐，完美适配应用内在线更新）
+          - 文件：``Kanso-Windows-x64-Setup.exe``
+          - SHA-256：``$env:WIN_SETUP_SHA256``
+          - 使用方式：双击图形化向导一键安装，自动保留用户数据并支持应用内无缝静默在线更新。
+
+          ### 🪟 Windows x64（免安装绿色版 ZIP）
           - 文件：``Kanso-Windows-x64-Portable.zip``
           - SHA-256：``$env:WIN_SHA256``
           - 使用方式：解压后双击 ``kanso_app.exe`` 即可使用；如需系统级 TUN / NRPT DNS 防泄漏，请以管理员身份运行同目录 ``xo-helper.exe --install``（卸载执行 ``xo-helper.exe --uninstall``）。
@@ -94,5 +125,7 @@ jobs:
           append_body: true
           generate_release_notes: true
           files: |
+            dist/Kanso-Windows-x64-Setup.exe
+            dist/Kanso-Windows-x64-Setup.exe.sha256
             dist/Kanso-Windows-x64-Portable.zip
             dist/Kanso-Windows-x64-Portable.zip.sha256

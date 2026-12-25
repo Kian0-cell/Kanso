@@ -2,6 +2,24 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.15] — Sumi Obsidian Redesign, Squircle UI, Windows Setup EXE, DPAPI v2 & 3× Faster Probe
+
+### Highlights
+- **Sumi Obsidian & Warm Washi Palette + Squircle Continuous Curvature (`kanso_app`)**:
+  - Replaced cold blue-purple palette with pure neutral Sumi Obsidian (`#0A0A0C` → `#121215` → `#1A1A1F` → `#222228` + Glacier Azure `#3898FF` + Vivid Jade `#22C55E`) and Warm Washi Daylight (`#F6F5F2`).
+  - Upgraded cards, popovers, submenus, and sheets to `RoundedSuperellipseBorder` (`KansoShapes.squircle`) with crisp `1px` architectural borders.
+  - Added modular animated **Traffic Distribution Ring** (`KansoTrafficRingCard` — 今日/本周/全部) and smooth rolling metric/exit IP transitions.
+- **Minimal Icon-Only Rail, Redesigned Pages & Compact Tray Mode (`kanso_app`)**:
+  - Stripped sidebar text & redundant top/bottom logo images for an ultra-clean `62px` icon rail; hidden titlebar update icon unless a newer GitHub Release exists.
+  - Redesigned Nodes page (2/3-column Bento grid), Insights page (unified timeline list), Extensions page (2-column Chinese-annotated lanes), and Tray Quick Mode (`360×446` auto-shrinking floating window with full restore).
+  - Hid protocol/encryption strings on the Overview Outbound strip (node name only) and added live latency pill right beside the quality badge.
+- **3× Faster Latency Probe, DoH/DoT `TCP_NODELAY` & 1,000-Item Desktop History (`xo-ctl` / `xo-dns`)**:
+  - Switched `probe_node` to a shared `OnceLock` Tokio runtime + `http://www.gstatic.com/generate_204:80` single-RTT probe (matching v2rayN/Clash).
+  - Enabled `TCP_NODELAY` on DoH & DoT sockets in `xo-dns`.
+  - Raised desktop recent requests & DNS history cap from `128` to **`1,000`** (`ios-low-mem` stays `128`).
+- **Windows DPAPI v2 Encryption (`xo-ctl`)**: Upgraded local state encryption to `XODPAPI2:` bound with application-specific `pOptionalEntropy` (transparently reading legacy `XODPAPI1:` and plaintext).
+- **Windows Setup Installer EXE (`packaging/windows/kanso.iss` + CI + Updater)**: Added modern Inno Setup `Kanso-Windows-x64-Setup.exe` alongside Portable ZIP in GitHub Releases, wired into `KansoUpdateCard` for seamless `/SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS` one-click updates.
+
 ## [0.1.14] — XHTTP `packet-up` Pipelining, VLESS AEAD In-Place & Zero-Overhead Memory Release
 
 ### Highlights

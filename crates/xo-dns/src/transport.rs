@@ -133,6 +133,7 @@ impl XoDnsTransport {
 
         let fut = async {
             let tcp = TcpStream::connect(server).await?;
+            let _ = tcp.set_nodelay(true);
             let mut tls = connector
                 .connect(server_name, tcp)
                 .await
@@ -187,6 +188,7 @@ impl XoDnsTransport {
 
         let fut = async {
             let tcp = TcpStream::connect(SocketAddr::new(ip, port)).await?;
+            let _ = tcp.set_nodelay(true);
             let mut tls = connector
                 .connect(server_name, tcp)
                 .await

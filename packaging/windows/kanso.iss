@@ -1,22 +1,67 @@
-; Inno Setup template for Kanso Windows installer (powered by Xo).
+; Modern Inno Setup installer script for Kanso (powered by Xo pure-Rust kernel).
+; Supports both interactive graphical setup and silent in-app auto-updates:
+;   Kanso-Windows-x64-Setup.exe /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
+
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.15"
+#endif
+
 #define MyAppName "Kanso"
-#define MyAppPublisher "Kanso"
+#define MyAppPublisher "Kanso Project"
+#define MyAppURL "https://kian0-cell.github.io/Kanso/"
 #define MyAppExeName "kanso_app.exe"
 
 [Setup]
+AppId={{8F6D3C12-9B4E-4A77-B9C2-5E11A4D801F3}}
 AppName={#MyAppName}
+AppVersion={#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-DefaultDirName={autopf}\{#MyAppName}
-OutputBaseFilename=Kanso-Setup-x64
-Compression=lzma2
+AppPublisherURL={#MyAppURL}
+AppSupportURL=https://github.com/Kian0-cell/Kanso/issues
+AppUpdatesURL=https://github.com/Kian0-cell/Kanso/releases
+DefaultDirName={localappdata}\Programs\{#MyAppName}
+DefaultGroupName={#MyAppName}
+UsePreviousAppDir=yes
+AllowNoIcons=yes
+LicenseFile=..\..\LICENSE
+OutputDir=..\..\dist
+OutputBaseFilename=Kanso-Windows-x64-Setup
+SetupIconFile=..\..\apps\kanso_app\windows\runner\resources\app_icon.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
+Compression=lzma2/max
 SolidCompression=yes
+ArchitecturesAllowed=x64compatible
+ArchitecturesInstallIn64BitMode=x64compatible
+WizardStyle=modern
+WizardResizable=no
+DisableWelcomePage=no
+DisableProgramGroupPage=yes
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+CloseApplications=force
+RestartApplications=yes
+ChangesEnvironment=no
+
+[Languages]
+Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Tasks]
+Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
+Name: "startupicon"; Description: "Launch Kanso automatically at Windows startup"; GroupDescription: "Startup:"; Flags: unchecked
 
 [Files]
 Source: "..\..\apps\kanso_app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\target\release\xo-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
 
+[Icons]
+Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
+Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Tasks: startupicon
+
 [Run]
-Filename: "{app}\xo-helper.exe"; Parameters: "--install"; Flags: runhidden waituntilterminated; StatusMsg: "Installing XoHelperService..."
+Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
-Filename: "{app}\xo-helper.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "UninstallXoHelper"
+Filename: "{app}\xo-helper.exe"; Parameters: "--uninstall"; Flags: runhidden waituntilterminated skipifdoesntexist; RunOnceId: "UninstallXoHelper"

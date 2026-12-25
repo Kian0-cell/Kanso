@@ -193,21 +193,39 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
           ],
         ),
         const SizedBox(height: KansoSpacing.s16),
-        for (var i = 0; i < KansoOverrideLane.values.length; i++) ...<Widget>[
-          KansoEntranceTransition(
-            index: i,
-            motionTier: state.settings.motionTier,
-            child: _LaneCard(
-              lane: KansoOverrideLane.values[i],
-              items: state.overrideRules
-                  .where((r) => r.lane == KansoOverrideLane.values[i])
-                  .toList(growable: false),
-              onAdd: () => _openAddRuleSheet(KansoOverrideLane.values[i]),
-              onRemove: notifier.removeOverrideRule,
-            ),
-          ),
-          const SizedBox(height: KansoSpacing.s8),
-        ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final cols = constraints.maxWidth >= 820 ? 2 : 1;
+            const gap = 12.0;
+            final cardW = cols == 1
+                ? constraints.maxWidth
+                : (constraints.maxWidth - gap) / 2;
+            return Wrap(
+              spacing: gap,
+              runSpacing: gap,
+              children: <Widget>[
+                for (var i = 0; i < KansoOverrideLane.values.length; i++)
+                  SizedBox(
+                    width: cardW,
+                    child: KansoEntranceTransition(
+                      index: i,
+                      motionTier: state.settings.motionTier,
+                      child: _LaneCard(
+                        lane: KansoOverrideLane.values[i],
+                        priorityIndex: i + 1,
+                        items: state.overrideRules
+                            .where((r) => r.lane == KansoOverrideLane.values[i])
+                            .toList(growable: false),
+                        onAdd: () =>
+                            _openAddRuleSheet(KansoOverrideLane.values[i]),
+                        onRemove: notifier.removeOverrideRule,
+                      ),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
       ],
     );
   }
@@ -284,34 +302,73 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
 class _LaneCard extends StatelessWidget {
   const _LaneCard({
     required this.lane,
+    required this.priorityIndex,
     required this.items,
     required this.onAdd,
     required this.onRemove,
   });
 
   final KansoOverrideLane lane;
+  final int priorityIndex;
   final List<KansoOverrideRuleItem> items;
   final VoidCallback onAdd;
   final ValueChanged<String> onRemove;
+
+  String get _purpose => switch (lane) {
+        KansoOverrideLane.emergencyTop => '最高优先级，优先于所有预设与订阅规则',
+        KansoOverrideLane.globalPrepend => '全局生效的前置分流规则',
+        KansoOverrideLane.profilePrepend => '仅对当前订阅配置生效的前置规则',
+        KansoOverrideLane.upstreamBase => '补充或覆盖订阅基础规则段',
+        KansoOverrideLane.preMatchAppend => '在最终兜底之前追加匹配',
+        KansoOverrideLane.finalFallback => '未命中任何规则时的默认出口策略',
+      };
 
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
     return KansoSolidCard(
-      padding: const EdgeInsets.all(KansoSpacing.s12),
+      padding: const EdgeInsets.all(KansoSpacing.s16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Row(
             children: <Widget>[
-              Text(
-                lane.label,
-                style: KansoTypography.bodyPrimary(t.textPrimary)
-                    .copyWith(fontWeight: FontWeight.w600),
+              Container(
+                width: 24,
+                height: 24,
+                alignment: Alignment.center,
+                decoration: ShapeDecoration(
+                  color: items.isNotEmpty ? t.accentSoft : t.surfaceSubtle,
+                  shape: KansoShapes.squircle(8),
+                ),
+                child: Text(
+                  'L$priorityIndex',
+                  style: KansoTypography.codeMono(
+                    items.isNotEmpty ? t.accent : t.textTertiary,
+                  ).copyWith(fontSize: 10.5, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      lane.label,
+                      style: KansoTypography.bodyPrimary(t.textPrimary)
+                          .copyWith(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    Text(
+                      _purpose,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: KansoTypography.bodySecondary(t.textTertiary)
+                          .copyWith(fontSize: 11),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(width: 8),
-              KansoRuleChip(label: lane.id),
-              const Spacer(),
               KansoFilterPill(
                 label: '添加',
                 icon: Icons.add_rounded,
@@ -321,32 +378,49 @@ class _LaneCard extends StatelessWidget {
               ),
             ],
           ),
-          for (final item in items)
+          if (items.isEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Row(
-                children: <Widget>[
-                  Expanded(
-                    child: Text(
-                      item.ruleText,
-                      style: KansoTypography.codeMono(t.textSecondary),
-                    ),
-                  ),
-                  KansoRuleChip(
-                    label: item.status,
-                    tone: item.status == 'Applied'
-                        ? KansoStatusKind.good
-                        : KansoStatusKind.warn,
-                  ),
-                  IconButton(
-                    iconSize: 16,
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => onRemove(item.id),
-                    icon: Icon(Icons.close_rounded, color: t.textTertiary),
-                  ),
-                ],
+              padding: const EdgeInsets.only(top: 10),
+              child: Text(
+                '暂无自定义覆写规则',
+                style: KansoTypography.bodySecondary(t.textTertiary)
+                    .copyWith(fontSize: 11.5),
               ),
-            ),
+            )
+          else ...<Widget>[
+            const SizedBox(height: 10),
+            Divider(height: 1, color: t.borderHairline),
+            for (final item in items)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: Text(
+                        item.ruleText,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KansoTypography.codeMono(t.textSecondary)
+                            .copyWith(fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    KansoRuleChip(
+                      label: item.status == 'Applied' ? '已生效' : item.status,
+                      tone: item.status == 'Applied'
+                          ? KansoStatusKind.good
+                          : KansoStatusKind.warn,
+                    ),
+                    IconButton(
+                      iconSize: 15,
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () => onRemove(item.id),
+                      icon: Icon(Icons.close_rounded, color: t.textTertiary),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         ],
       ),
     );

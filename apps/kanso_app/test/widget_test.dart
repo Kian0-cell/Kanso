@@ -143,7 +143,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.text('Kanso'), findsWidgets);
+    expect(find.byTooltip('Kanso · 展开侧栏'), findsOneWidget);
     expect(find.text('总览'), findsWidgets);
     expect(find.text('未运行'), findsOneWidget);
     expect(find.text('分流'), findsOneWidget);
@@ -160,7 +160,7 @@ void main() {
     expect(find.text('—'), findsWidgets);
 
     // Navigate to Extensions → MITM and verify unlocked Phase 7 module controls.
-    await tester.tap(find.text('扩展'));
+    await tester.tap(find.byTooltip('扩展'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('MITM 模块'));
     await tester.pumpAndSettle();

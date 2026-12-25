@@ -83,15 +83,15 @@ Future<KansoReleaseInfo> fetchLatestKansoRelease() async {
     int? assetSize;
     final assets = json['assets'];
     if (assets is List) {
-      // Prefer Windows portable zip or exe.
+      // Prefer Windows Setup Installer `.exe` (seamless silent update), fallback to portable `.zip`.
       Map<Object?, Object?>? picked;
       for (final raw in assets) {
         if (raw is! Map) continue;
         final name = (raw['name'] as String? ?? '').toLowerCase();
         if (name.contains('windows') &&
-            (name.endsWith('.zip') || name.endsWith('.exe'))) {
+            (name.endsWith('.exe') || name.endsWith('.zip'))) {
           picked = raw;
-          if (name.endsWith('.zip')) break;
+          if (name.endsWith('.exe')) break;
         }
       }
       if (picked != null) {
@@ -164,6 +164,23 @@ Future<void> downloadAndRestartWindowsUpdate({
     }
   } finally {
     client.close(force: true);
+  }
+
+  final isSetupExe =
+      name.toLowerCase().contains('setup') && name.toLowerCase().endsWith('.exe');
+  if (isSetupExe) {
+    // Launch Inno Setup installer in silent progress mode; it automatically
+    // closes this process, replaces binaries, and relaunches the new version.
+    await Process.start(
+      outFile.path,
+      const <String>[
+        '/SILENT',
+        '/CLOSEAPPLICATIONS',
+        '/RESTARTAPPLICATIONS',
+      ],
+      mode: ProcessStartMode.detached,
+    );
+    exit(0);
   }
 
   final currentExe = Platform.resolvedExecutable;

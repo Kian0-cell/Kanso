@@ -7,18 +7,21 @@
 
 use xo_core::XoError;
 
-/// Prefix identifying a DPAPI-encrypted local JSON payload.
+/// Prefix identifying a v2 DPAPI-encrypted local JSON payload (with app-bound entropy).
+pub const DPAPI_V2_PREFIX: &str = "XODPAPI2:";
+/// Legacy v1 prefix (no optional entropy) retained for seamless read migration.
 pub const DPAPI_PREFIX: &str = "XODPAPI1:";
 
-/// Protect a UTF-8 JSON string using the current Windows user's DPAPI key.
+/// Protect a UTF-8 JSON string using the current Windows user's DPAPI key
+/// bound with Kanso's application-specific entropy (`XODPAPI2:`).
 /// On non-Windows targets, returns the input unchanged (protected by OS app sandbox).
 pub fn protect_local_json(plaintext: &str) -> Result<String, XoError> {
-    if plaintext.starts_with(DPAPI_PREFIX) {
+    if plaintext.starts_with(DPAPI_V2_PREFIX) {
         return Ok(plaintext.to_owned());
     }
     #[cfg(windows)]
     {
-        win_dpapi::protect(plaintext.as_bytes()).map(|ct| format!("{DPAPI_PREFIX}{ct}"))
+        win_dpapi::protect_v2(plaintext.as_bytes()).map(|ct| format!("{DPAPI_V2_PREFIX}{ct}"))
     }
     #[cfg(not(windows))]
     {
@@ -26,22 +29,26 @@ pub fn protect_local_json(plaintext: &str) -> Result<String, XoError> {
     }
 }
 
-/// Unprotect a DPAPI envelope back to UTF-8 JSON.
-/// Legacy plaintext payloads without `XODPAPI1:` are returned unchanged.
+/// Unprotect a DPAPI v2 or legacy v1 envelope back to UTF-8 JSON.
+/// Legacy plaintext payloads without a DPAPI prefix are returned unchanged.
 pub fn unprotect_local_json(stored: &str) -> Result<String, XoError> {
     let trimmed = stored.trim_start();
-    let Some(b64) = trimmed.strip_prefix(DPAPI_PREFIX) else {
+    let (b64, use_entropy) = if let Some(rest) = trimmed.strip_prefix(DPAPI_V2_PREFIX) {
+        (rest, true)
+    } else if let Some(rest) = trimmed.strip_prefix(DPAPI_PREFIX) {
+        (rest, false)
+    } else {
         return Ok(stored.to_owned());
     };
     #[cfg(windows)]
     {
-        let raw = win_dpapi::unprotect(b64.trim())?;
+        let raw = win_dpapi::unprotect(b64.trim(), use_entropy)?;
         String::from_utf8(raw)
             .map_err(|_| XoError::Io("DPAPI decrypted payload is not valid UTF-8".into()))
     }
     #[cfg(not(windows))]
     {
-        let _ = b64;
+        let _ = (b64, use_entropy);
         Err(XoError::Io(
             "cannot decrypt Windows DPAPI payload on non-Windows host".into(),
         ))
@@ -137,25 +144,31 @@ mod win_dpapi {
         Ok(out)
     }
 
-    pub fn protect(data: &[u8]) -> Result<String, XoError> {
+    const APP_ENTROPY: &[u8] = b"Kanso-Xo-LocalState-DPAPI-v2";
+
+    pub fn protect_v2(data: &[u8]) -> Result<String, XoError> {
         let len = u32::try_from(data.len())
             .map_err(|_| XoError::Io("DPAPI input exceeds u32 length".into()))?;
         let in_blob = CRYPT_INTEGER_BLOB {
             cbData: len,
             pbData: data.as_ptr().cast_mut(),
         };
+        let entropy_blob = CRYPT_INTEGER_BLOB {
+            cbData: APP_ENTROPY.len() as u32,
+            pbData: APP_ENTROPY.as_ptr().cast_mut(),
+        };
         let mut out_blob = CRYPT_INTEGER_BLOB {
             cbData: 0,
             pbData: std::ptr::null_mut(),
         };
-        // SAFETY: `in_blob` points to valid readable memory of length `len` for the duration of
-        // the synchronous call; `CryptProtectData` allocates `out_blob.pbData` with LocalAlloc,
-        // which we copy out and immediately release via `LocalFree`.
+        // SAFETY: `in_blob` and `entropy_blob` point to valid readable memory for the
+        // duration of the synchronous call; `CryptProtectData` allocates `out_blob.pbData`
+        // with LocalAlloc, which we copy out and immediately release via `LocalFree`.
         let ok = unsafe {
             CryptProtectData(
                 &in_blob,
                 std::ptr::null(),
-                std::ptr::null(),
+                &entropy_blob,
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -176,7 +189,7 @@ mod win_dpapi {
         Ok(b64_encode(&ct))
     }
 
-    pub fn unprotect(b64: &str) -> Result<Vec<u8>, XoError> {
+    pub fn unprotect(b64: &str, use_entropy: bool) -> Result<Vec<u8>, XoError> {
         let ct = b64_decode(b64)?;
         let len = u32::try_from(ct.len())
             .map_err(|_| XoError::Io("DPAPI ciphertext exceeds u32 length".into()))?;
@@ -184,17 +197,26 @@ mod win_dpapi {
             cbData: len,
             pbData: ct.as_ptr().cast_mut(),
         };
+        let entropy_blob = CRYPT_INTEGER_BLOB {
+            cbData: APP_ENTROPY.len() as u32,
+            pbData: APP_ENTROPY.as_ptr().cast_mut(),
+        };
+        let entropy_ptr = if use_entropy {
+            &entropy_blob as *const CRYPT_INTEGER_BLOB
+        } else {
+            std::ptr::null()
+        };
         let mut out_blob = CRYPT_INTEGER_BLOB {
             cbData: 0,
             pbData: std::ptr::null_mut(),
         };
-        // SAFETY: `in_blob` points to valid readable memory of length `len`; `CryptUnprotectData`
-        // allocates `out_blob.pbData` with LocalAlloc, which we copy out and release via `LocalFree`.
+        // SAFETY: `in_blob` (and optional `entropy_blob`) point to valid readable memory;
+        // `CryptUnprotectData` allocates `out_blob.pbData` with LocalAlloc, copied out and freed.
         let ok = unsafe {
             CryptUnprotectData(
                 &in_blob,
                 std::ptr::null_mut(),
-                std::ptr::null(),
+                entropy_ptr,
                 std::ptr::null_mut(),
                 std::ptr::null(),
                 CRYPTPROTECT_UI_FORBIDDEN,
@@ -226,7 +248,7 @@ mod tests {
         let sample = r#"{"schemaVersion":2,"nodes":[{"name":"test"}]}"#;
         let enc = protect_local_json(sample).unwrap();
         #[cfg(windows)]
-        assert!(enc.starts_with(DPAPI_PREFIX));
+        assert!(enc.starts_with(DPAPI_V2_PREFIX));
         let dec = unprotect_local_json(&enc).unwrap();
         assert_eq!(dec, sample);
 
@@ -236,7 +258,7 @@ mod tests {
         // Tampered ciphertext is rejected cleanly on Windows.
         #[cfg(windows)]
         {
-            let bad = format!("{DPAPI_PREFIX}AAAA");
+            let bad = format!("{DPAPI_V2_PREFIX}AAAA");
             assert!(unprotect_local_json(&bad).is_err());
         }
     }

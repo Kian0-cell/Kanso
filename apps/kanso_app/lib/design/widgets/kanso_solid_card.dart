@@ -41,44 +41,51 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final hairline = KansoRadii.hairlineWidth(context);
-    final radius = BorderRadius.circular(widget.borderRadius);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final baseFill = widget.subtle ? t.surfaceSubtle : t.surface;
     final fill = (_hovered && widget.onTap != null && !widget.subtle)
         ? t.surfaceElevated
         : baseFill;
 
-    final showBorder = widget.selected ||
+    final showBorder = !widget.subtle ||
+        widget.selected ||
         widget.bordered ||
         (_hovered && widget.onTap != null) ||
         t.highContrast;
     final borderColor = widget.selected
-        ? t.accent.withValues(alpha: t.isDark ? 0.65 : 0.55)
+        ? t.accent.withValues(alpha: t.isDark ? 0.68 : 0.58)
         : (_hovered && widget.onTap != null
-            ? t.accent.withValues(alpha: t.isDark ? 0.28 : 0.22)
+            ? t.glassRim
             : t.borderHairline);
 
     final shadows = <BoxShadow>[
-      if (!t.isDark && !widget.subtle)
+      if (!widget.subtle)
         BoxShadow(
-          color: KansoColors.lightTextPrimary.withValues(
-            alpha: _hovered && widget.onTap != null ? 0.06 : 0.035,
+          color: (t.isDark
+                  ? KansoColors.clearGlassScrim
+                  : KansoColors.lightTextPrimary)
+              .withValues(
+            alpha: t.isDark
+                ? (_hovered && widget.onTap != null ? 0.34 : 0.22)
+                : (_hovered && widget.onTap != null ? 0.065 : 0.035),
           ),
-          blurRadius: _hovered && widget.onTap != null ? 18 : 12,
-          offset: const Offset(0, 3),
+          blurRadius: _hovered && widget.onTap != null ? 22 : 14,
+          offset: const Offset(0, 4),
         ),
     ];
 
-    final decoration = BoxDecoration(
+    final decoration = ShapeDecoration(
       color: fill,
-      borderRadius: radius,
-      border: showBorder
-          ? Border.all(
-              color: borderColor,
-              width: widget.selected ? hairline * 1.4 : hairline,
-            )
-          : null,
-      boxShadow: shadows,
+      shape: KansoShapes.squircle(
+        widget.borderRadius,
+        side: showBorder
+            ? BorderSide(
+                color: borderColor,
+                width: widget.selected ? hairline * 1.4 : hairline,
+              )
+            : BorderSide.none,
+      ),
+      shadows: shadows,
     );
 
     if (widget.onTap == null) {

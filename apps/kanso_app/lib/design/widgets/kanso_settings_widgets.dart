@@ -262,14 +262,16 @@ class KansoInsetSheet {
               maxHeight: MediaQuery.sizeOf(ctx).height * 0.85,
             ),
             child: DecoratedBox(
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: t.surfaceElevated,
-                borderRadius: BorderRadius.circular(KansoRadii.outer),
-                border: Border.all(
-                  color: t.glassRim,
-                  width: KansoRadii.hairlineWidth(ctx),
+                shape: KansoShapes.squircle(
+                  KansoRadii.outer,
+                  side: BorderSide(
+                    color: t.glassRim,
+                    width: KansoRadii.hairlineWidth(ctx),
+                  ),
                 ),
-                boxShadow: <BoxShadow>[
+                shadows: <BoxShadow>[
                   BoxShadow(
                     color: KansoColors.clearGlassScrim.withValues(alpha: 0.42),
                     blurRadius: 34,
