@@ -9,7 +9,7 @@ use xo_ipc::{
     XO_DARWIN_MAX_SUN_PATH_BYTES, XO_IPC_MAX_CONTROL_FRAME, XO_IPC_PROTOCOL_VERSION,
     XoActiveGenPtr, XoClientKind, XoCrashMarker, XoDaemonStateSnapshot, XoIpcClient, XoIpcMessage,
     XoIpcRawFrame, XoIpcReloadClosePolicy, XoIpcTimelineEvent, XoIpcWriter, XoStatBatch,
-    XoStatDeltaRow, build_pipe_sddl, read_active_gen_ptr, read_crash_marker, read_frame,
+    XoStatDeltaRow, read_active_gen_ptr, read_crash_marker, read_frame,
     validate_sun_path, write_active_gen_ptr, write_crash_marker, write_frame,
 };
 
@@ -250,7 +250,7 @@ async fn ipc_client_hello_handshake_and_version_mismatch() {
 #[cfg(windows)]
 #[test]
 fn windows_pipe_sddl_rejects_wd_an_au() {
-    use xo_ipc::named_pipe::XoSecurityDescriptor;
+    use xo_ipc::{build_pipe_sddl, named_pipe::XoSecurityDescriptor};
     let sddl = build_pipe_sddl(None);
     assert_eq!(sddl, "D:P(A;;GA;;;SY)(A;;GA;;;BA)");
     assert!(XoSecurityDescriptor::from_sddl(&sddl).is_ok());
