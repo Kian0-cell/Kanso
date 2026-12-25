@@ -17,8 +17,10 @@
   // 2. Bind latest GitHub Release tag & direct download URLs (Hero + Download cards)
   const tagEl = document.getElementById("release-tag");
   const statusEl = document.getElementById("release-status");
+  const winSetupCardBtn = document.getElementById("dl-windows-setup");
   const winCardBtn = document.getElementById("dl-windows");
   const iosCardBtn = document.getElementById("dl-ios");
+  const winSetupHeroBtn = document.getElementById("hero-dl-win-setup");
   const winHeroBtn = document.getElementById("hero-dl-win");
   const iosHeroBtn = document.getElementById("hero-dl-ios");
 
@@ -42,11 +44,19 @@
         if (!asset || typeof asset.name !== "string" || typeof asset.browser_download_url !== "string") {
           continue;
         }
+        if (asset.name === "Kanso-Windows-x64-Setup.exe") {
+          if (winSetupCardBtn) {
+            winSetupCardBtn.href = asset.browser_download_url;
+            const label = winSetupCardBtn.querySelector("span");
+            if (label) label.textContent = "下载 Windows 安装版" + (version ? " (" + version + ")" : "");
+          }
+          if (winSetupHeroBtn) winSetupHeroBtn.href = asset.browser_download_url;
+        }
         if (asset.name === "Kanso-Windows-x64-Portable.zip") {
           if (winCardBtn) {
             winCardBtn.href = asset.browser_download_url;
             const label = winCardBtn.querySelector("span");
-            if (label) label.textContent = "下载 Windows 免安装包" + (version ? " (" + version + ")" : "");
+            if (label) label.textContent = "下载免安装绿色版" + (version ? " (" + version + ")" : "");
           }
           if (winHeroBtn) winHeroBtn.href = asset.browser_download_url;
         }
