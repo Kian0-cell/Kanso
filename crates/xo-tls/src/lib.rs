@@ -14,7 +14,8 @@ pub use client_hello::{
     MAX_TLS_RECORD_BYTES, XoParsedClientHello, XoTlsRecordReassembler, parse_client_hello,
 };
 pub use connector::{
-    XoStandardTlsStream, XoTlsConnectOptions, build_client_config, connect_tls,
+    XoClientHelloFragmentStream, XoStandardTlsStream, XoTlsConnectOptions, build_client_config,
+    connect_tls, connect_tls_fragmented,
 };
 pub use ja4_check::{XoJa4FieldDiff, XoJa4Report, inspect_client_hello, loopback_self_check};
 pub use profile::{XoTlsProfile, is_grease};

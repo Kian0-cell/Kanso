@@ -69,12 +69,19 @@ where
 {
     const HALF_CLOSE_GRACE: Duration = Duration::from_secs(15);
     const TIMER_RESET_GRANULARITY: Duration = Duration::from_millis(250);
-    // Start each direction with a lean buffer for fast TTFB and low burst memory,
-    // then promote to full `ENGINE_RELAY_BUF_BYTES` once bulk transfer begins.
-    const INITIAL_BUF_BYTES: usize = if ENGINE_RELAY_BUF_BYTES < 16 * 1024 {
+    // Start each direction with a fast initial buffer (64 KiB on desktop,
+    // bounded by ENGINE_RELAY_BUF_BYTES under ios-low-mem), then promote to
+    // full `ENGINE_RELAY_BUF_BYTES` (512 KiB desktop) once bulk transfer begins.
+    const INITIAL_BUF_BYTES: usize = if cfg!(feature = "ios-low-mem") {
+        if ENGINE_RELAY_BUF_BYTES < 16 * 1024 {
+            ENGINE_RELAY_BUF_BYTES
+        } else {
+            16 * 1024
+        }
+    } else if ENGINE_RELAY_BUF_BYTES < 64 * 1024 {
         ENGINE_RELAY_BUF_BYTES
     } else {
-        16 * 1024
+        64 * 1024
     };
     const PROMOTE_AFTER_BYTES: u64 = 64 * 1024;
     const CLOCK_CHECK_MASK: u32 = 15;

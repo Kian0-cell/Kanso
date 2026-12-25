@@ -2,7 +2,7 @@
 
 use xo_core::{XoError, XoSecuritySpec};
 use xo_tls::{
-    XoRealityConfig, XoTlsConnectOptions, XoTlsProfile, connect_reality, connect_tls,
+    XoRealityConfig, XoTlsConnectOptions, XoTlsProfile, connect_reality, connect_tls_fragmented,
 };
 
 use crate::traits::{XoBoxFuture, XoSecuredStream, XoSecurity, XoStream};
@@ -59,7 +59,7 @@ impl XoSecurity for XoStandardTlsSecurity {
             ech_config: None,
         };
         Box::pin(async move {
-            let secured = connect_tls(stream, &opts).await?;
+            let secured = connect_tls_fragmented(stream, &opts).await?;
             Ok(XoSecuredStream {
                 stream: Box::new(secured.stream),
                 alpn: secured.alpn,

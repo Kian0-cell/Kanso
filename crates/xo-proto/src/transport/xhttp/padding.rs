@@ -25,8 +25,11 @@ pub fn parse_padding_range(spec: Option<&str>) -> (usize, usize) {
     (DEFAULT_X_PADDING_MIN, DEFAULT_X_PADDING_MAX)
 }
 
-/// Generate a random `x_padding` token composed of `'X'` characters within `[min_len, max_len]`.
+/// Generate a CSPRNG high-entropy URL-safe alphanumeric `x_padding` token within
+/// `[min_len, max_len]` so DPI cannot fingerprint repeating-byte padding patterns.
 pub fn generate_x_padding(min_len: usize, max_len: usize) -> Result<String, XoError> {
+    const ALPHABET: &[u8; 62] =
+        b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
     let span = max_len.saturating_sub(min_len);
     let len = if span == 0 {
         min_len
@@ -36,8 +39,21 @@ pub fn generate_x_padding(min_len: usize, max_len: usize) -> Result<String, XoEr
             .map_err(|e| XoError::TransportError(format!("x_padding csprng: {e}")))?;
         let offset = (u32::from_le_bytes(r) as usize) % (span.saturating_add(1));
         min_len.saturating_add(offset)
-    };
-    Ok("X".repeat(len.min(8192)))
+    }
+    .min(8192);
+
+    let mut raw = vec![0u8; len];
+    getrandom::fill(&mut raw)
+        .map_err(|e| XoError::TransportError(format!("x_padding entropy: {e}")))?;
+    let mut out = String::with_capacity(len);
+    for b in raw {
+        let ch = ALPHABET
+            .get((b as usize) % ALPHABET.len())
+            .copied()
+            .unwrap_or(b'x');
+        out.push(ch as char);
+    }
+    Ok(out)
 }
 
 /// Build the `Referer` header URL containing `?x_padding=...`.

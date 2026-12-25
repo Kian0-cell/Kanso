@@ -13,11 +13,15 @@ Future<void> main(List<String> args) async {
         env['TMP'] = driveTmp.path;
       }
     } else if (Platform.isMacOS) {
-      // Forward LIBCLANG_PATH so rquickjs-sys bindgen finds Xcode's libclang on iOS builds.
+      // Forward LIBCLANG_PATH so rquickjs-sys bindgen finds Xcode's libclang,
+      // and pin IPHONEOS_DEPLOYMENT_TARGET >= 17.0 so rustc links against iOS
+      // libSystem providing `___chkstk_darwin` for aws-lc-sys & blake3 C objects.
       final libclang = Platform.environment['LIBCLANG_PATH'];
       if (libclang != null && libclang.isNotEmpty) {
         env['LIBCLANG_PATH'] = libclang;
       }
+      env['IPHONEOS_DEPLOYMENT_TARGET'] =
+          Platform.environment['IPHONEOS_DEPLOYMENT_TARGET'] ?? '17.0';
     }
     await FlutterRustBridgeNativeAssetsBuilder(
       assetName: 'src/rust/frb_generated.io.dart',

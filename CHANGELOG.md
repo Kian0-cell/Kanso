@@ -2,6 +2,19 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.25] — Anti-DPI TLS Fragmentation, RFC 9637 ECH, CSPRNG XHTTP Padding, 4 MiB BDP Sockets & iOS Link Fix
+
+### Highlights
+- **Anti-DPI / Anti-GFW Cryptography & Obfuscation (`xo-tls` / `xo-proto`)**:
+  - Added `XoClientHelloFragmentStream` (`connect_tls_fragmented`) to split initial TLS `ClientHello` writes into randomized `16..=48`-byte TCP fragments with zero post-handshake overhead.
+  - Wired real **RFC 9637 Encrypted Client Hello (ECH)** via `rustls` + `aws-lc-rs` HPKE suites alongside post-quantum **`X25519MLKEM768`** and TLS 1.3 session resumption + 0-RTT early data.
+  - Upgraded XHTTP `generate_x_padding` from repeating `'X'` characters to CSPRNG high-entropy URL-safe Base62 tokens.
+- **High-Throughput Transport Tuning (`xo-proto` / `xo-engine`)**:
+  - Added **Happy Eyeballs (RFC 8305)** staggered multi-IP connect racing, `4 MiB` desktop TCP send/recv socket buffers (`256 KiB` on `ios-low-mem`), `TCP_NODELAY`, and `30s/10s` TCP keepalive in `XoTcpTransport`.
+  - Raised desktop initial relay buffer from `16 KiB` to `64 KiB` (promoting to `512 KiB` for bulk streams).
+- **iOS `___chkstk_darwin` Link Fix (`apps/kanso_app/hook/build.dart`)**:
+  - Forwarded `IPHONEOS_DEPLOYMENT_TARGET=17.0` into FRB's macOS `cargo build` hook so `aws-lc-sys` and `blake3` link cleanly against iOS `libSystem`.
+
 ## [0.1.24] — Real-Time Per-Byte App/Domain/Node Ledgers, Distinct Today/Week/Month/All Stats & Instant Mode-Switch Reconnect
 
 ### Highlights
