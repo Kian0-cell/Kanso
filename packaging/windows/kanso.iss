@@ -3,7 +3,7 @@
 ;   Kanso-Windows-x64-Setup.exe /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.19"
+  #define MyAppVersion "0.1.20"
 #endif
 
 #define MyAppName "Kanso"

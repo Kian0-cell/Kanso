@@ -2,6 +2,15 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.20] — Redesigned Studio Settings UI & Complete iOS Cross-Compile Targets
+
+### Highlights
+- **Studio-Grade Settings UI Redesign (`kanso_settings_page.dart`)**:
+  - Replaced legacy numbered list with an icon-badged, two-line Squircle navigation rail (`248px` on desktop, horizontal pill strip on narrow screens) and dedicated section hero headers.
+  - Added visual **Theme Thumbnail Preview Cards** (跟随系统 / 宣纸浅色 / 墨玉深空), **Accent Swatch Cards** (星海蓝 / 月光银 / 青瓷玉), 3-card **Transport Preset Picker** (均衡 / 高速 / 隐蔽), 2-column Bento storage overview cards, and an interactive **Local Mixed Port Editor** sheet.
+- **iOS Native Assets Cross-Compilation Fix (`crates/xo-ctl/rust-toolchain.toml`)**:
+  - Added `aarch64-apple-ios`, `aarch64-apple-ios-sim`, and `x86_64-unknown-linux-gnu` to `crates/xo-ctl/rust-toolchain.toml` so `native_toolchain_rust` builds `xo-ctl` cleanly during unsigned iOS IPA CI packaging.
+
 ## [0.1.19] — Dedicated Strategy Groups Page & Smart China Direct Connectivity Probing
 
 ### Highlights
