@@ -48,10 +48,28 @@ jobs:
             rsync -a --ignore-existing "$TMP_APP/kanso_app/ios/" "apps/kanso_app/ios/"
           fi
       - name: Build Flutter iOS release app (unsigned, for TrollStore / self-signing)
+        shell: bash
         working-directory: apps/kanso_app
         run: |
           flutter pub get
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --config-only
+          XCODE_ARGS=(-scheme Runner -configuration Release -sdk iphoneos -derivedDataPath build/ios/DerivedData)
+          if [ -d "ios/Runner.xcworkspace" ]; then
+            XCODE_ARGS=(-workspace ios/Runner.xcworkspace "${XCODE_ARGS[@]}")
+          else
+            XCODE_ARGS=(-project ios/Runner.xcodeproj "${XCODE_ARGS[@]}")
+          fi
+          xcodebuild "${XCODE_ARGS[@]}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGN_STYLE=Manual \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            DEVELOPMENT_TEAM="" \
+            build
+          mkdir -p build/ios/iphoneos
+          rm -rf build/ios/iphoneos/Runner.app
+          cp -R build/ios/DerivedData/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Runner.app
       - name: Package Payload into Kanso-iOS-unsigned.ipa and SHA-256
         shell: bash
         run: |
