@@ -2,6 +2,18 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.21] — Windows Process Attribution, Accurate GiB Traffic Ring, Zero-Flicker Graphite Accent & iOS Bindgen Fix
+
+### Highlights
+- **Real Windows Process Attribution (`xo-engine` / `xo-ctl` / `kanso_app`)**:
+  - Added zero-elevation `GetExtendedTcpTable` + `QueryFullProcessImageNameW` loopback client process lookup (`crates/xo-engine/src/proc_lookup.rs`, strictly `cfg(windows)`) with PID caching, enabling real process names (`Weixin.exe`, `Antigravity.exe`, `chrome.exe`, etc.) in `PROCESS-NAME` routing rules and **Insights → 流量排行 → 应用**.
+- **Accurate Traffic Distribution Ring Totals (`kanso_traffic_ring_card.dart`)**:
+  - Reconciled Overview `流量分布` (`今日` / `本周` / `全部`) totals against `hourlyBuckets`, `activeConnList`, and cumulative counters so multi-GiB daily traffic matches Insights instead of capping at the 1,000-event ring.
+- **Zero-Flicker Graphite (`月光银`) Accent Contrast (`kanso_colors.dart` / `kanso_app.dart`)**:
+  - Switched `KansoThemeTokens.onAccent` to luminance-based contrast (`accent.computeLuminance() > 0.45`) and narrowed `KansoRootApp` Riverpod watching via `.select(...)` so 1-second telemetry ticks never rebuild `MaterialApp` or flash white text on light silver pills.
+- **iOS `rquickjs-sys` Bindgen Fix (`xo-module` / `xo-mitm` / `hook/build.dart`)**:
+  - Enabled `rquickjs/bindgen` on `cfg(target_os = "ios")` and forwarded `LIBCLANG_PATH` into FRB's `cargo build` hook on macOS.
+
 ## [0.1.20] — Redesigned Studio Settings UI & Complete iOS Cross-Compile Targets
 
 ### Highlights

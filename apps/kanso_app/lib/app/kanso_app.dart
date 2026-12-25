@@ -105,30 +105,40 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
 
   @override
   Widget build(BuildContext context) {
-    final state = ref.watch(kansoAppProvider);
-    final settings = state.settings;
+    final (themeMode, accentPreset, glassMode, localeCode, onboardingCompleted) =
+        ref.watch(
+      kansoAppProvider.select(
+        (s) => (
+          s.settings.themeMode,
+          s.settings.accentPreset,
+          s.settings.glassMode,
+          s.settings.localeCode,
+          s.onboardingCompleted,
+        ),
+      ),
+    );
     final platformBrightness = MediaQuery.platformBrightnessOf(context);
-    final effectiveBrightness = switch (settings.themeMode) {
+    final effectiveBrightness = switch (themeMode) {
       ThemeMode.light => Brightness.light,
       ThemeMode.dark => Brightness.dark,
       ThemeMode.system => platformBrightness,
     };
     final highContrast = MediaQuery.highContrastOf(context);
     final lightTheme = KansoTheme.light(
-      accentPreset: settings.accentPreset,
+      accentPreset: accentPreset,
       highContrast: highContrast,
     );
     final darkTheme = KansoTheme.dark(
-      accentPreset: settings.accentPreset,
+      accentPreset: accentPreset,
       highContrast: highContrast,
     );
     final activeTokens = effectiveBrightness == Brightness.dark
         ? KansoThemeTokens.dark(
-            accentPreset: settings.accentPreset,
+            accentPreset: accentPreset,
             highContrast: highContrast,
           )
         : KansoThemeTokens.light(
-            accentPreset: settings.accentPreset,
+            accentPreset: accentPreset,
             highContrast: highContrast,
           );
 
@@ -140,14 +150,14 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
       respectSystemAccessibility: true,
       initialQuality: GlassQuality.standard,
       reduceTransparency: _reduceTransparency ||
-          settings.glassMode == KansoGlassMaterialMode.solid,
+          glassMode == KansoGlassMaterialMode.solid,
       child: MaterialApp(
         title: 'Kanso',
         debugShowCheckedModeBanner: false,
         theme: lightTheme,
         darkTheme: darkTheme,
-        themeMode: settings.themeMode,
-        locale: Locale(settings.localeCode),
+        themeMode: themeMode,
+        locale: Locale(localeCode),
         supportedLocales: KansoLocalizations.supportedLocales,
         localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
           KansoLocalizations.delegate,
@@ -158,7 +168,7 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
                 onExpandMainWindow: _exitTrayMode,
                 onQuit: _quitApp,
               )
-            : (!state.onboardingCompleted
+            : (!onboardingCompleted
                 ? KansoOnboardingFlow(
                     onComplete: () =>
                         ref.read(kansoAppProvider.notifier).completeOnboarding(),

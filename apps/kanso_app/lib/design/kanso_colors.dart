@@ -109,7 +109,7 @@ class KansoThemeTokens extends ThemeExtension<KansoThemeTokens> {
 
   bool get isDark => brightness == Brightness.dark;
 
-  Color get onAccent => isDark && accent == KansoColors.darkAccentGraphite
+  Color get onAccent => accent.computeLuminance() > 0.45
       ? KansoColors.darkCanvas
       : KansoColors.onAccentLight;
 
