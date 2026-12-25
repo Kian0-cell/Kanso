@@ -14,49 +14,49 @@ enum KansoAccentPreset {
 class KansoColors {
   KansoColors._();
 
-  // Warm Washi Daylight (Japanese Washi Paper + Porcelain White + Pure Azure)
-  static const Color lightCanvas = Color(0xFFF6F5F2);
+  // Warm Alabaster Daylight (Porcelain Canvas + Pure Card + Sapphire Ink)
+  static const Color lightCanvas = Color(0xFFF4F6FA);
   static const Color lightSurface = Color(0xFFFFFFFF);
   static const Color lightSurfaceElevated = Color(0xFFFFFFFF);
-  static const Color lightSurfaceSubtle = Color(0xFFECEAE4);
-  static const Color lightBorderHairline = Color(0x1218181B);
-  static const Color lightGlassRim = Color(0x1E18181B);
-  static const Color lightTextPrimary = Color(0xFF18181B);
-  static const Color lightTextSecondary = Color(0xFF52525B);
-  static const Color lightTextTertiary = Color(0xFF8A8A93);
-  static const Color lightAccentCobalt = Color(0xFF2563EB);
-  static const Color lightAccentSoftCobalt = Color(0x142563EB);
-  static const Color lightAccentGraphite = Color(0xFF27272A);
-  static const Color lightAccentSoftGraphite = Color(0x1427272A);
-  static const Color lightAccentSlateTeal = Color(0xFF0D9488);
-  static const Color lightAccentSoftSlateTeal = Color(0x140D9488);
-  static const Color lightStatusGood = Color(0xFF16A34A);
+  static const Color lightSurfaceSubtle = Color(0xFFEAEEF6);
+  static const Color lightBorderHairline = Color(0x14121826);
+  static const Color lightGlassRim = Color(0x26121826);
+  static const Color lightTextPrimary = Color(0xFF121621);
+  static const Color lightTextSecondary = Color(0xFF525C70);
+  static const Color lightTextTertiary = Color(0xFF8690A5);
+  static const Color lightAccentCobalt = Color(0xFF3B6CF5);
+  static const Color lightAccentSoftCobalt = Color(0x163B6CF5);
+  static const Color lightAccentGraphite = Color(0xFF232836);
+  static const Color lightAccentSoftGraphite = Color(0x14232836);
+  static const Color lightAccentSlateTeal = Color(0xFF0E9F93);
+  static const Color lightAccentSoftSlateTeal = Color(0x160E9F93);
+  static const Color lightStatusGood = Color(0xFF10B981);
   static const Color lightStatusWarn = Color(0xFFD97706);
   static const Color lightStatusError = Color(0xFFE11D48);
-  static const Color lightChartUpload = Color(0xFF71717A);
-  static const Color lightChartDownload = Color(0xFF2563EB);
+  static const Color lightChartUpload = Color(0xFF7C3AED);
+  static const Color lightChartDownload = Color(0xFF3B6CF5);
 
-  // Sumi Obsidian Dark (Pure Neutral Carbon + Crisp Glacier Azure + Vivid Jade)
-  static const Color darkCanvas = Color(0xFF0A0A0C);
-  static const Color darkSurface = Color(0xFF121215);
-  static const Color darkSurfaceElevated = Color(0xFF1A1A1F);
-  static const Color darkSurfaceSubtle = Color(0xFF222228);
-  static const Color darkBorderHairline = Color(0x15FFFFFF);
-  static const Color darkGlassRim = Color(0x24FFFFFF);
-  static const Color darkTextPrimary = Color(0xFFF5F5F7);
-  static const Color darkTextSecondary = Color(0xFFA1A1AA);
-  static const Color darkTextTertiary = Color(0xFF6E6E77);
-  static const Color darkAccentCobalt = Color(0xFF3898FF);
-  static const Color darkAccentSoftCobalt = Color(0x223898FF);
-  static const Color darkAccentGraphite = Color(0xFFE4E4E7);
-  static const Color darkAccentSoftGraphite = Color(0x20E4E4E7);
-  static const Color darkAccentSlateTeal = Color(0xFF2DD4BF);
-  static const Color darkAccentSoftSlateTeal = Color(0x202DD4BF);
-  static const Color darkStatusGood = Color(0xFF22C55E);
-  static const Color darkStatusWarn = Color(0xFFF59E0B);
-  static const Color darkStatusError = Color(0xFFFB7185);
-  static const Color darkChartUpload = Color(0xFFA1A1AA);
-  static const Color darkChartDownload = Color(0xFF38BDF8);
+  // Obsidian Slate Dark (Deep Ink Slate + Elevated Graphite + Sapphire Periwinkle)
+  static const Color darkCanvas = Color(0xFF0D0F14);
+  static const Color darkSurface = Color(0xFF151821);
+  static const Color darkSurfaceElevated = Color(0xFF1D212D);
+  static const Color darkSurfaceSubtle = Color(0xFF232836);
+  static const Color darkBorderHairline = Color(0x18DCE4F5);
+  static const Color darkGlassRim = Color(0x2CDCE4F5);
+  static const Color darkTextPrimary = Color(0xFFF2F4F8);
+  static const Color darkTextSecondary = Color(0xFF9BA4B8);
+  static const Color darkTextTertiary = Color(0xFF667085);
+  static const Color darkAccentCobalt = Color(0xFF5E8BFF);
+  static const Color darkAccentSoftCobalt = Color(0x225E8BFF);
+  static const Color darkAccentGraphite = Color(0xFFDCE2EE);
+  static const Color darkAccentSoftGraphite = Color(0x20DCE2EE);
+  static const Color darkAccentSlateTeal = Color(0xFF2EC4B6);
+  static const Color darkAccentSoftSlateTeal = Color(0x202EC4B6);
+  static const Color darkStatusGood = Color(0xFF34D399);
+  static const Color darkStatusWarn = Color(0xFFFBBF24);
+  static const Color darkStatusError = Color(0xFFF87171);
+  static const Color darkChartUpload = Color(0xFFA78BFA);
+  static const Color darkChartDownload = Color(0xFF5E8BFF);
 
   // Clear-glass scrim overlay for complex content (35% dark).
   static const Color clearGlassScrim = Color(0x59000000);

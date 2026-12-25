@@ -43,9 +43,15 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
     final hairline = KansoRadii.hairlineWidth(context);
     final disableAnim = MediaQuery.disableAnimationsOf(context);
     final baseFill = widget.subtle ? t.surfaceSubtle : t.surface;
-    final fill = (_hovered && widget.onTap != null && !widget.subtle)
+    final liftedFill = (_hovered && widget.onTap != null && !widget.subtle)
         ? t.surfaceElevated
         : baseFill;
+    final fill = widget.selected
+        ? Color.alphaBlend(
+            t.accent.withValues(alpha: t.isDark ? 0.08 : 0.055),
+            liftedFill,
+          )
+        : liftedFill;
 
     final showBorder = !widget.subtle ||
         widget.selected ||
@@ -53,7 +59,7 @@ class _KansoSolidCardState extends State<KansoSolidCard> {
         (_hovered && widget.onTap != null) ||
         t.highContrast;
     final borderColor = widget.selected
-        ? t.accent.withValues(alpha: t.isDark ? 0.68 : 0.58)
+        ? t.accent.withValues(alpha: t.isDark ? 0.65 : 0.52)
         : (_hovered && widget.onTap != null
             ? t.glassRim
             : t.borderHairline);

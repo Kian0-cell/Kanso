@@ -278,15 +278,15 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                 items: const <KansoSegmentItem<KansoAccentPreset>>[
                   KansoSegmentItem(
                     value: KansoAccentPreset.cobalt,
-                    label: '靛蓝',
+                    label: '星海',
                   ),
                   KansoSegmentItem(
                     value: KansoAccentPreset.graphite,
-                    label: '石墨',
+                    label: '月银',
                   ),
                   KansoSegmentItem(
                     value: KansoAccentPreset.slateTeal,
-                    label: '青碧',
+                    label: '青瓷',
                   ),
                 ],
                 selected: s.accentPreset,
