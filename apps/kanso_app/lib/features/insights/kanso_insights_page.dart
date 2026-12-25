@@ -870,9 +870,23 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
       return rows;
     }
 
-    final fallbackDomains = aggregateBy((e) => e.targetDisplay);
-    final fallbackNodes = aggregateBy((e) => e.outboundLabel);
-    final fallbackProcesses = aggregateBy((e) => e.processName);
+    List<KansoTrafficRow> sortedLedger(Map<String, KansoTrafficRow> ledger) {
+      final rows = ledger.values.toList(growable: false)
+        ..sort(
+          (a, b) => (b.bytesUp + b.bytesDown).compareTo(a.bytesUp + a.bytesDown),
+        );
+      return rows;
+    }
+
+    final fallbackDomains = state.domainTrafficTotals.isNotEmpty
+        ? sortedLedger(state.domainTrafficTotals)
+        : aggregateBy((e) => e.targetDisplay);
+    final fallbackNodes = state.nodeTrafficTotals.isNotEmpty
+        ? sortedLedger(state.nodeTrafficTotals)
+        : aggregateBy((e) => e.outboundLabel);
+    final fallbackProcesses = state.appTrafficTotals.isNotEmpty
+        ? sortedLedger(state.appTrafficTotals)
+        : aggregateBy((e) => e.processName);
 
     final double proxyRatio;
     if (hasReport && rep.currentTotalBytes > 0) {

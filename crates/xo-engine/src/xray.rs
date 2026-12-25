@@ -259,6 +259,9 @@ pub struct XoActiveConnSnapshot {
     pub inbound_proto: String,
     /// Target `host:port`.
     pub target_display: String,
+    /// Local client executable basename when attributed (e.g. `chrome.exe`).
+    #[serde(default)]
+    pub process_name: Option<String>,
     /// Outbound label.
     pub outbound_label: String,
     /// Action label (`"PROXY"`, `"DIRECT"`, etc.).
@@ -278,6 +281,7 @@ struct ActiveConnEntry {
     rule_id: Option<u32>,
     inbound_proto: String,
     target_display: String,
+    process_name: Option<String>,
     outbound_label: String,
     action: String,
     bytes_up: Arc<AtomicU64>,
@@ -326,6 +330,7 @@ impl XoActiveConnTable {
         rule_id: Option<u32>,
         inbound_proto: String,
         target_display: String,
+        process_name: Option<String>,
         outbound_label: String,
         action: String,
         t_handshake_us: u64,
@@ -338,6 +343,7 @@ impl XoActiveConnTable {
             rule_id,
             inbound_proto,
             target_display,
+            process_name,
             outbound_label,
             action,
             bytes_up: Arc::clone(&bytes_up),
@@ -370,6 +376,7 @@ impl XoActiveConnTable {
                 rule_id: e.rule_id,
                 inbound_proto: e.inbound_proto.clone(),
                 target_display: e.target_display.clone(),
+                process_name: e.process_name.clone(),
                 outbound_label: e.outbound_label.clone(),
                 action: e.action.clone(),
                 bytes_up: e.bytes_up.load(Ordering::Relaxed),

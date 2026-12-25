@@ -2,6 +2,17 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.24] — Real-Time Per-Byte App/Domain/Node Ledgers, Distinct Today/Week/Month/All Stats & Instant Mode-Switch Reconnect
+
+### Highlights
+- **Real-Time Cumulative App / Domain / Node Traffic Ledgers (`xo-engine` / `xo-ctl` / `kanso_app`)**:
+  - Attached Windows process attribution (`process_name`) directly to live active connections (`XoActiveConnSnapshot`) so ongoing streams report their owning `.exe` from millisecond 0.
+  - Added persisted real-time per-byte delta ledgers (`appTrafficTotals`, `domainTrafficTotals`, `nodeTrafficTotals`) updated every second from both active and newly closed connections with zero double-counting and zero ring-cap loss.
+- **True Distinct Today / Week / Month / All Traffic Accounting (`kanso_app`)**:
+  - Raised `hourlyBuckets` retention to 720 hours (30 days) with real-time per-second delta accumulation into the current hour bucket; Overview (`今日` / `本周` / `全部`) and Insights (`日` / `周` / `月`) now reflect genuinely distinct time-window totals.
+- **Instant Global / Rule / Direct Mode Switching (`crates/xo-ctl/src/live_proxy.rs`)**:
+  - Tracked active `run_mode` on `RunningInstance` and switched hot-reload close policy to `XoReloadClosePolicy::CloseMatching` whenever run mode or outbound node changes, immediately closing stale long-lived connections so apps reconnect under the newly chosen mode.
+
 ## [0.1.23] — Configurable Recent Request Retention (`1000` / `5000` / `无限`) & Clear Recent Requests Only
 
 ### Highlights

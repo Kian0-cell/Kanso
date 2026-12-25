@@ -34,6 +34,9 @@ class KansoPersistedSnapshot {
     this.timelineEvents = const <KansoTimelineRow>[],
     this.dnsQueries = const <KansoDnsEvent>[],
     this.hourlyBuckets = const <KansoHourlyBucket>[],
+    this.appTrafficTotals = const <String, KansoTrafficRow>{},
+    this.domainTrafficTotals = const <String, KansoTrafficRow>{},
+    this.nodeTrafficTotals = const <String, KansoTrafficRow>{},
   });
 
   final bool? onboardingCompleted;
@@ -53,6 +56,9 @@ class KansoPersistedSnapshot {
   final List<KansoTimelineRow> timelineEvents;
   final List<KansoDnsEvent> dnsQueries;
   final List<KansoHourlyBucket> hourlyBuckets;
+  final Map<String, KansoTrafficRow> appTrafficTotals;
+  final Map<String, KansoTrafficRow> domainTrafficTotals;
+  final Map<String, KansoTrafficRow> nodeTrafficTotals;
 
   Map<String, Object?> toJson() => <String, Object?>{
         'schemaVersion': 2,
@@ -181,8 +187,54 @@ class KansoPersistedSnapshot {
                 },
               )
               .toList(growable: false),
+          'appTrafficTotals': _trafficMapToJson(appTrafficTotals, maxEntries: 256),
+          'domainTrafficTotals':
+              _trafficMapToJson(domainTrafficTotals, maxEntries: 512),
+          'nodeTrafficTotals':
+              _trafficMapToJson(nodeTrafficTotals, maxEntries: 128),
         },
       };
+
+  static List<Map<String, Object?>> _trafficMapToJson(
+    Map<String, KansoTrafficRow> map, {
+    required int maxEntries,
+  }) {
+    final sorted = map.values.toList(growable: false)
+      ..sort(
+        (a, b) => (b.bytesUp + b.bytesDown).compareTo(a.bytesUp + a.bytesDown),
+      );
+    return sorted
+        .take(maxEntries)
+        .map(
+          (r) => <String, Object?>{
+            'key': r.key,
+            'bytesUp': r.bytesUp,
+            'bytesDown': r.bytesDown,
+            'connCount': r.connCount,
+            'blockedCount': r.blockedCount,
+          },
+        )
+        .toList(growable: false);
+  }
+
+  static Map<String, KansoTrafficRow> _trafficMapFromJson(Object? raw) {
+    final out = <String, KansoTrafficRow>{};
+    if (raw is! List) return out;
+    for (final item in raw) {
+      if (item is! Map) continue;
+      final key = (item['key'] as String? ?? '').trim();
+      if (key.isEmpty) continue;
+      out[key] = KansoTrafficRow(
+        key: key,
+        bytesUp: item['bytesUp'] is int ? item['bytesUp'] as int : 0,
+        bytesDown: item['bytesDown'] is int ? item['bytesDown'] as int : 0,
+        connCount: item['connCount'] is int ? item['connCount'] as int : 0,
+        blockedCount:
+            item['blockedCount'] is int ? item['blockedCount'] as int : 0,
+      );
+    }
+    return out;
+  }
 
   static KansoPersistedSnapshot? fromJson(Map<String, Object?> map) {
     final version = map['schemaVersion'];
@@ -438,6 +490,21 @@ class KansoPersistedSnapshot {
       timelineEvents: timeline,
       dnsQueries: dns,
       hourlyBuckets: hourly,
+      appTrafficTotals: map['telemetry'] is Map
+          ? _trafficMapFromJson(
+              (map['telemetry'] as Map)['appTrafficTotals'],
+            )
+          : const <String, KansoTrafficRow>{},
+      domainTrafficTotals: map['telemetry'] is Map
+          ? _trafficMapFromJson(
+              (map['telemetry'] as Map)['domainTrafficTotals'],
+            )
+          : const <String, KansoTrafficRow>{},
+      nodeTrafficTotals: map['telemetry'] is Map
+          ? _trafficMapFromJson(
+              (map['telemetry'] as Map)['nodeTrafficTotals'],
+            )
+          : const <String, KansoTrafficRow>{},
     );
   }
 

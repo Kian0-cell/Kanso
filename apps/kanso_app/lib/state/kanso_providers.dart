@@ -261,6 +261,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   List<KansoHourlyBucket> _baseHourly = const <KansoHourlyBucket>[];
   final Map<int, KansoHourlyBucket> _sessionHourlyLive =
       <int, KansoHourlyBucket>{};
+  final Map<int, ({int up, int down})> _connAccounted =
+      <int, ({int up, int down})>{};
+  int _lastLedgerClosedEventId = 0;
   int _tickSincePersist = 0;
   bool _dirtyTelemetry = false;
 
@@ -314,6 +317,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       timelineEvents: snap.timelineEvents,
       dnsQueries: snap.dnsQueries,
       hourlyBuckets: snap.hourlyBuckets,
+      appTrafficTotals: snap.appTrafficTotals,
+      domainTrafficTotals: snap.domainTrafficTotals,
+      nodeTrafficTotals: snap.nodeTrafficTotals,
       localStoreBytes: store.storedBytes,
     );
   }
@@ -342,6 +348,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           timelineEvents: state.timelineEvents,
           dnsQueries: state.dnsQueries,
           hourlyBuckets: state.hourlyBuckets,
+          appTrafficTotals: state.appTrafficTotals,
+          domainTrafficTotals: state.domainTrafficTotals,
+          nodeTrafficTotals: state.nodeTrafficTotals,
         ),
       ),
     );
@@ -402,6 +411,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _baseDnsEvents = const <KansoDnsEvent>[];
     _baseHourly = const <KansoHourlyBucket>[];
     _sessionHourlyLive.clear();
+    _connAccounted.clear();
+    _lastLedgerClosedEventId = _clearedRequestCutoffEventId;
     state = state.copyWith(
       totalUpBytes: 0,
       totalDownBytes: 0,
@@ -413,6 +424,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       timelineEvents: const <KansoTimelineRow>[],
       dnsQueries: const <KansoDnsEvent>[],
       hourlyBuckets: const <KansoHourlyBucket>[],
+      appTrafficTotals: const <String, KansoTrafficRow>{},
+      domainTrafficTotals: const <String, KansoTrafficRow>{},
+      nodeTrafficTotals: const <String, KansoTrafficRow>{},
     );
     _persist();
   }
@@ -528,6 +542,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _baseDnsEvents = state.dnsQueries;
       _baseHourly = state.hourlyBuckets;
       _sessionHourlyLive.clear();
+      _connAccounted.clear();
+      _lastLedgerClosedEventId = 0;
       _lastSessionUp = 0;
       _lastSessionDown = 0;
       _clearedRequestCutoffEventId = 0;
@@ -762,6 +778,101 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           .where((h) => h.hourBucket >= todayStartHour)
           .fold<int>(0, (sum, h) => sum + h.bytesUp + h.bytesDown);
 
+      // Real-time cumulative per-app / per-domain / per-node byte ledgers:
+      // account every byte delta from BOTH active connections and newly closed
+      // events every second with zero double-counting and zero ring-cap loss.
+      var appMap = state.appTrafficTotals;
+      var domainMap = state.domainTrafficTotals;
+      var nodeMap = state.nodeTrafficTotals;
+      var ledgerMutated = false;
+
+      void addToLedger(
+        String? proc,
+        String domain,
+        String outbound,
+        String action,
+        int dUp,
+        int dDown,
+        bool isNewConn,
+      ) {
+        if (dUp <= 0 && dDown <= 0 && !isNewConn) return;
+        if (!ledgerMutated) {
+          appMap = Map<String, KansoTrafficRow>.from(appMap);
+          domainMap = Map<String, KansoTrafficRow>.from(domainMap);
+          nodeMap = Map<String, KansoTrafficRow>.from(nodeMap);
+          ledgerMutated = true;
+        }
+        final blockedDelta =
+            (isNewConn && action.toUpperCase() == 'REJECT') ? 1 : 0;
+        final connDelta = isNewConn ? 1 : 0;
+
+        void bump(Map<String, KansoTrafficRow> target, String? rawKey) {
+          final k = rawKey?.trim();
+          if (k == null || k.isEmpty) return;
+          final cur = target[k];
+          if (cur == null) {
+            target[k] = KansoTrafficRow(
+              key: k,
+              bytesUp: dUp,
+              bytesDown: dDown,
+              connCount: connDelta,
+              blockedCount: blockedDelta,
+            );
+          } else {
+            target[k] = KansoTrafficRow(
+              key: k,
+              bytesUp: cur.bytesUp + dUp,
+              bytesDown: cur.bytesDown + dDown,
+              connCount: cur.connCount + connDelta,
+              blockedCount: cur.blockedCount + blockedDelta,
+            );
+          }
+        }
+
+        bump(appMap, proc);
+        bump(domainMap, domain);
+        bump(nodeMap, outbound);
+      }
+
+      for (final c in t.activeConnList) {
+        final prev = _connAccounted[c.connId];
+        final dUp = (c.bytesUp - (prev?.up ?? 0)).clamp(0, 1 << 40);
+        final dDown = (c.bytesDown - (prev?.down ?? 0)).clamp(0, 1 << 40);
+        addToLedger(
+          c.processName,
+          c.targetDisplay,
+          c.outboundLabel,
+          c.action,
+          dUp,
+          dDown,
+          prev == null,
+        );
+        _connAccounted[c.connId] = (up: c.bytesUp, down: c.bytesDown);
+      }
+
+      var maxClosedId = _lastLedgerClosedEventId;
+      for (final ev in t.recentEvents) {
+        if (ev.eventId <= _lastLedgerClosedEventId) continue;
+        if (ev.eventId > maxClosedId) maxClosedId = ev.eventId;
+        final prev = _connAccounted.remove(ev.eventId);
+        final dUp = (ev.bytesUp - (prev?.up ?? 0)).clamp(0, 1 << 40);
+        final dDown = (ev.bytesDown - (prev?.down ?? 0)).clamp(0, 1 << 40);
+        addToLedger(
+          ev.processName,
+          ev.targetDisplay,
+          ev.outboundLabel,
+          ev.action,
+          dUp,
+          dDown,
+          prev == null,
+        );
+      }
+      _lastLedgerClosedEventId = maxClosedId;
+      if (_connAccounted.length > 2048) {
+        final liveIds = t.activeConnList.map((c) => c.connId).toSet();
+        _connAccounted.removeWhere((id, _) => !liveIds.contains(id));
+      }
+
       if (deltaUp > 0 ||
           deltaDown > 0 ||
           t.recentEvents.length + _baseEvents.length !=
@@ -814,6 +925,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         kernelDnsCacheCap: t.dnsCacheCap,
         kernelXrayRingCap: t.xrayRingCap,
         hourlyBuckets: mergedHourly,
+        appTrafficTotals: appMap,
+        domainTrafficTotals: domainMap,
+        nodeTrafficTotals: nodeMap,
         speedHistoryUp: nextUp.length > maxSamples
             ? nextUp.sublist(nextUp.length - maxSamples)
             : nextUp,

@@ -243,19 +243,28 @@ class KansoFrbCoreBridge implements KansoCoreBridge {
       xrayRingCap: t.xrayRingCap,
       activeConnList: t.activeConnList
           .map(
-            (c) => KansoActiveConn(
-              connId: c.connId.toInt(),
-              compileGen: c.compileGen.toInt(),
-              ruleId: c.ruleId,
-              inboundProto: c.inboundProto,
-              targetDisplay: c.targetDisplay,
-              outboundLabel: c.outboundLabel,
-              action: c.action,
-              bytesUp: c.bytesUp.toInt(),
-              bytesDown: c.bytesDown.toInt(),
-              handshakeUs: c.tHandshakeUs.toInt(),
-              startedUnixMs: c.startedUnixMs.toInt(),
-            ),
+            (c) {
+              final rawProto = c.inboundProto;
+              final sep = rawProto.indexOf('|');
+              final proto = sep > 0 ? rawProto.substring(0, sep) : rawProto;
+              final procName = sep > 0 && sep + 1 < rawProto.length
+                  ? rawProto.substring(sep + 1)
+                  : null;
+              return KansoActiveConn(
+                connId: c.connId.toInt(),
+                compileGen: c.compileGen.toInt(),
+                ruleId: c.ruleId,
+                inboundProto: proto,
+                targetDisplay: c.targetDisplay,
+                processName: procName,
+                outboundLabel: c.outboundLabel,
+                action: c.action,
+                bytesUp: c.bytesUp.toInt(),
+                bytesDown: c.bytesDown.toInt(),
+                handshakeUs: c.tHandshakeUs.toInt(),
+                startedUnixMs: c.startedUnixMs.toInt(),
+              );
+            },
           )
           .toList(growable: false),
       recentEvents: t.recentEvents

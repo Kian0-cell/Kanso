@@ -223,6 +223,7 @@ class KansoActiveConn {
     this.ruleId,
     required this.inboundProto,
     required this.targetDisplay,
+    this.processName,
     required this.outboundLabel,
     required this.action,
     required this.bytesUp,
@@ -236,6 +237,7 @@ class KansoActiveConn {
   final int? ruleId;
   final String inboundProto;
   final String targetDisplay;
+  final String? processName;
   final String outboundLabel;
   final String action;
   final int bytesUp;
@@ -603,6 +605,9 @@ class KansoAppState {
     this.kernelXrayRingCap = 0,
     this.localStoreBytes,
     this.hourlyBuckets = const <KansoHourlyBucket>[],
+    this.appTrafficTotals = const <String, KansoTrafficRow>{},
+    this.domainTrafficTotals = const <String, KansoTrafficRow>{},
+    this.nodeTrafficTotals = const <String, KansoTrafficRow>{},
     this.isHotReloading = false,
     this.activeNodeName,
     this.activeNodeRttMs,
@@ -692,6 +697,9 @@ class KansoAppState {
   final int kernelXrayRingCap;
   final int? localStoreBytes;
   final List<KansoHourlyBucket> hourlyBuckets;
+  final Map<String, KansoTrafficRow> appTrafficTotals;
+  final Map<String, KansoTrafficRow> domainTrafficTotals;
+  final Map<String, KansoTrafficRow> nodeTrafficTotals;
   final bool isHotReloading;
   final String? activeNodeName;
   final int? activeNodeRttMs;
@@ -767,6 +775,9 @@ class KansoAppState {
     int? kernelXrayRingCap,
     int? localStoreBytes,
     List<KansoHourlyBucket>? hourlyBuckets,
+    Map<String, KansoTrafficRow>? appTrafficTotals,
+    Map<String, KansoTrafficRow>? domainTrafficTotals,
+    Map<String, KansoTrafficRow>? nodeTrafficTotals,
     bool? isHotReloading,
     String? activeNodeName,
     int? activeNodeRttMs,
@@ -830,6 +841,9 @@ class KansoAppState {
       kernelXrayRingCap: kernelXrayRingCap ?? this.kernelXrayRingCap,
       localStoreBytes: localStoreBytes ?? this.localStoreBytes,
       hourlyBuckets: hourlyBuckets ?? this.hourlyBuckets,
+      appTrafficTotals: appTrafficTotals ?? this.appTrafficTotals,
+      domainTrafficTotals: domainTrafficTotals ?? this.domainTrafficTotals,
+      nodeTrafficTotals: nodeTrafficTotals ?? this.nodeTrafficTotals,
       isHotReloading: isHotReloading ?? this.isHotReloading,
       activeNodeName: activeNodeName ?? this.activeNodeName,
       activeNodeRttMs:

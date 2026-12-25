@@ -142,6 +142,7 @@ struct RunningInstance {
     http_port: u16,
     socks_port: u16,
     node_name: String,
+    run_mode: XoRunMode,
     compile_gen: u64,
     rule_count: usize,
     worker_threads: u32,
@@ -420,6 +421,7 @@ pub fn start_live_proxy_ex(
             http_port: actual_http,
             socks_port: actual_socks,
             node_name: node.name,
+            run_mode: mode,
             compile_gen,
             rule_count,
             worker_threads: workers as u32,
@@ -443,7 +445,7 @@ pub fn reload_live_proxy(
     let mode = parse_run_mode(run_mode);
     let proxy_outbound = build_outbound(&node)?;
 
-    let (engine, dns, next_gen) = {
+    let (engine, dns, next_gen, prev_mode, prev_node) = {
         let guard = host_lock()
             .lock()
             .map_err(|_| XoError::InvalidConfig("live proxy lock poisoned".into()))?;
@@ -454,6 +456,8 @@ pub fn reload_live_proxy(
             Arc::clone(&inst.engine),
             Arc::clone(&inst.dns),
             inst.compile_gen.saturating_add(1),
+            inst.run_mode,
+            inst.node_name.clone(),
         )
     };
 
@@ -473,7 +477,15 @@ pub fn reload_live_proxy(
         reject,
     ));
 
-    let _prev_gen = engine.reload(next_snap, XoReloadClosePolicy::KeepExisting)?;
+    // When switching run mode (Global <-> Rule <-> Direct) or outbound node,
+    // immediately close existing long-lived connections so apps reconnect under
+    // the newly selected mode/outbound without clinging to old DIRECT/PROXY sockets.
+    let close_policy = if mode != prev_mode || node.name != prev_node {
+        XoReloadClosePolicy::CloseMatching
+    } else {
+        XoReloadClosePolicy::KeepExisting
+    };
+    let _prev_gen = engine.reload(next_snap, close_policy)?;
 
     if let Ok(mut guard) = host_lock().lock()
         && let Some(inst) = guard.as_mut()
@@ -481,6 +493,7 @@ pub fn reload_live_proxy(
         inst.compile_gen = next_gen;
         inst.rule_count = rule_count;
         inst.node_name = node.name.clone();
+        inst.run_mode = mode;
     }
 
     let encryption = summarize_node_encryption(&node);
@@ -977,18 +990,26 @@ pub fn get_live_telemetry() -> XoLiveTelemetry {
         .engine
         .active_conn_snapshots(64)
         .into_iter()
-        .map(|c| XoLiveActiveConn {
-            conn_id: c.conn_id,
-            compile_gen: c.compile_gen,
-            rule_id: c.rule_id,
-            inbound_proto: c.inbound_proto,
-            target_display: c.target_display,
-            outbound_label: c.outbound_label,
-            action: c.action,
-            bytes_up: c.bytes_up,
-            bytes_down: c.bytes_down,
-            t_handshake_us: c.t_handshake_us,
-            started_unix_ms: c.started_unix_ms,
+        .map(|c| {
+            let encoded_proto = match c.process_name {
+                Some(ref proc_name) if !proc_name.is_empty() => {
+                    format!("{}|{}", c.inbound_proto, proc_name)
+                }
+                _ => c.inbound_proto,
+            };
+            XoLiveActiveConn {
+                conn_id: c.conn_id,
+                compile_gen: c.compile_gen,
+                rule_id: c.rule_id,
+                inbound_proto: encoded_proto,
+                target_display: c.target_display,
+                outbound_label: c.outbound_label,
+                action: c.action,
+                bytes_up: c.bytes_up,
+                bytes_down: c.bytes_down,
+                t_handshake_us: c.t_handshake_us,
+                started_unix_ms: c.started_unix_ms,
+            }
         })
         .collect();
 
