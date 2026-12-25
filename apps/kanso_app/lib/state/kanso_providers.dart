@@ -410,6 +410,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await triggerHotReload();
+      if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
+        final port = mode == KansoRunMode.direct ? 0 : state.settings.localMixedPort;
+        unawaited(refreshIpInfo(proxyPortOverride: port));
+        unawaited(probeServices(proxyPortOverride: port));
+      }
     }
   }
 
@@ -805,24 +810,6 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(captureActive: active);
   }
 
-  void selectGroupMember(String groupName, String member) {
-    final updated = state.groups
-        .map(
-          (g) => g.name == groupName
-              ? KansoProxyGroup(
-                  name: g.name,
-                  kind: g.kind,
-                  memberCount: g.memberCount,
-                  failClosed: g.failClosed,
-                  selectedMember: member,
-                )
-              : g,
-        )
-        .toList(growable: false);
-    state = state.copyWith(groups: updated);
-    _persist();
-  }
-
   void addOverrideRule(KansoOverrideLane lane, String ruleText) {
     final trimmed = ruleText.trim();
     if (trimmed.isEmpty) return;
@@ -1069,11 +1056,18 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   }
 
   Future<void> probeServices({int? proxyPortOverride}) async {
-    final targets = KansoTelemetryService.defaultTargets;
     final effectivePort = proxyPortOverride ??
         (state.connectionState == KansoConnectionVisualState.connected
             ? state.settings.localMixedPort
             : null);
+    final viaProxy = effectivePort != null &&
+        effectivePort > 0 &&
+        state.runMode != KansoRunMode.direct;
+    final useDomestic =
+        !viaProxy || KansoTelemetryService.isChinaIp(state.ipInfo);
+    final targets = useDomestic
+        ? KansoTelemetryService.domesticTargets
+        : KansoTelemetryService.defaultTargets;
     state = state.copyWith(
       serviceProbes: targets
           .map((t) => t.copyWith(checking: true, failed: false))
@@ -1083,13 +1077,86 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       targets.map(
         (t) => KansoTelemetryService.probe(
           t,
-          proxyPort: (effectivePort != null && effectivePort > 0)
-              ? effectivePort
-              : null,
+          proxyPort: useDomestic ? null : effectivePort,
         ),
       ),
     );
     state = state.copyWith(serviceProbes: results);
+  }
+
+  /// Select a member outbound for a named strategy group. If the selected
+  /// member matches an imported proxy node and the group is primary (`PROXY` or
+  /// the first group), also switches the active outbound node seamlessly.
+  Future<void> selectGroupMember(String groupName, String memberName) async {
+    final nextGroups = state.groups.map((g) {
+      if (g.name != groupName) return g;
+      return g.copyWith(selectedMember: memberName);
+    }).toList(growable: false);
+    state = state.copyWith(groups: nextGroups);
+    _persist();
+
+    final isPrimary = groupName.toUpperCase() == 'PROXY' ||
+        (nextGroups.isNotEmpty && nextGroups.first.name == groupName);
+    if (isPrimary) {
+      if (memberName == 'DIRECT') {
+        await setRunMode(KansoRunMode.direct);
+        return;
+      }
+      for (final n in state.nodes) {
+        if (n.displayName == memberName) {
+          await selectActiveNode(n);
+          break;
+        }
+      }
+    }
+  }
+
+  /// Add a custom strategy group (e.g. `select`, `url-test`, `fallback`, `load-balance`).
+  void addStrategyGroup({
+    required String name,
+    required String kind,
+    bool failClosed = false,
+  }) {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    if (state.groups.any((g) => g.name.toLowerCase() == trimmed.toLowerCase())) {
+      return;
+    }
+    final defaultMember = state.activeNodeName ??
+        (state.nodes.isNotEmpty ? state.nodes.first.displayName : 'DIRECT');
+    final next = <KansoProxyGroup>[
+      ...state.groups,
+      KansoProxyGroup(
+        name: trimmed,
+        kind: kind,
+        memberCount: state.nodes.length + 2,
+        failClosed: failClosed,
+        selectedMember: defaultMember,
+      ),
+    ];
+    state = state.copyWith(groups: next);
+    _persist();
+  }
+
+  /// Remove a strategy group by name.
+  void removeStrategyGroup(String name) {
+    final next = state.groups
+        .where((g) => g.name != name)
+        .toList(growable: false);
+    state = state.copyWith(groups: next);
+    _persist();
+  }
+
+  /// Automatically pick the lowest-RTT healthy node for a strategy group.
+  Future<KansoProxyNode?> autoSelectFastestInGroup(String groupName) async {
+    final healthy = state.nodes
+        .where((n) => !n.isError && n.rttMs != null)
+        .toList(growable: false)
+      ..sort((a, b) => a.rttMs!.compareTo(b.rttMs!));
+    if (healthy.isEmpty) return null;
+    final best = healthy.first;
+    await selectGroupMember(groupName, best.displayName);
+    return best;
   }
 
   Future<String?> toggleSystemProxy(bool enabled) async {

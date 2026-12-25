@@ -196,6 +196,22 @@ class KansoProxyGroup {
   final int memberCount;
   final bool failClosed;
   final String? selectedMember;
+
+  KansoProxyGroup copyWith({
+    String? name,
+    String? kind,
+    int? memberCount,
+    bool? failClosed,
+    String? selectedMember,
+  }) {
+    return KansoProxyGroup(
+      name: name ?? this.name,
+      kind: kind ?? this.kind,
+      memberCount: memberCount ?? this.memberCount,
+      failClosed: failClosed ?? this.failClosed,
+      selectedMember: selectedMember ?? this.selectedMember,
+    );
+  }
 }
 
 /// Real-time active connection row exposed by `XoEngine`.

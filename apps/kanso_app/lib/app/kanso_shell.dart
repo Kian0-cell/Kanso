@@ -10,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../design/kanso_design.dart';
 import '../features/extensions/kanso_extensions_page.dart';
+import '../features/groups/kanso_groups_page.dart';
 import '../features/insights/kanso_insights_page.dart';
 import '../features/nodes/kanso_nodes_page.dart';
 import '../features/overview/kanso_overview_page.dart';
@@ -58,6 +59,11 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       icon: Icons.dns_outlined,
       selectedIcon: Icons.dns_rounded,
       label: '节点',
+    ),
+    KansoBarDestination(
+      icon: Icons.account_tree_outlined,
+      selectedIcon: Icons.account_tree_rounded,
+      label: '策略组',
     ),
     KansoBarDestination(
       icon: Icons.insights_outlined,
@@ -110,7 +116,7 @@ class _KansoShellState extends ConsumerState<KansoShell> {
           if (insightsTab != null) {
             setState(() {
               _insightsInitialTab = insightsTab;
-              _selectedIndex = 2;
+              _selectedIndex = 3;
             });
           } else {
             _selectIndex(idx);
@@ -146,15 +152,17 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       KansoOverviewPage(
         onOpenTrafficRanking: () => setState(() {
           _insightsInitialTab = 1;
-          _selectedIndex = 2;
+          _selectedIndex = 3;
         }),
         onOpenTimeline: () => setState(() {
           _insightsInitialTab = 0;
-          _selectedIndex = 2;
+          _selectedIndex = 3;
         }),
         onOpenNodes: () => _selectIndex(1),
+        onOpenGroups: () => _selectIndex(2),
       ),
       const KansoNodesPage(),
+      const KansoGroupsPage(),
       KansoInsightsPage(
         key: ValueKey<int>(_insightsInitialTab),
         initialTab: _insightsInitialTab,
@@ -203,8 +211,10 @@ class _KansoShellState extends ConsumerState<KansoShell> {
           const _NavIntent(2),
       const SingleActivator(LogicalKeyboardKey.digit4, control: true):
           const _NavIntent(3),
-      const SingleActivator(LogicalKeyboardKey.comma, control: true):
+      const SingleActivator(LogicalKeyboardKey.digit5, control: true):
           const _NavIntent(4),
+      const SingleActivator(LogicalKeyboardKey.comma, control: true):
+          const _NavIntent(5),
       const SingleActivator(LogicalKeyboardKey.keyK, control: true):
           const _PaletteIntent(),
       const SingleActivator(LogicalKeyboardKey.keyR, control: true):
@@ -464,13 +474,13 @@ class _DesktopSidebar extends StatelessWidget {
               onTap: onOpenTrayMode!,
             ),
           _SidebarItem(
-            icon: selectedIndex == 4
+            icon: selectedIndex == 5
                 ? Icons.settings_rounded
                 : Icons.settings_outlined,
             label: '设置',
-            selected: selectedIndex == 4,
+            selected: selectedIndex == 5,
             collapsed: collapsed,
-            onTap: () => onSelect(4),
+            onTap: () => onSelect(5),
           ),
           if (!collapsed) ...<Widget>[
             const SizedBox(height: KansoSpacing.s8),
@@ -1083,10 +1093,16 @@ class _CommandPaletteSheetState extends ConsumerState<_CommandPaletteSheet> {
         onTap: () => widget.onNavigate(3),
       ),
       (
+        icon: Icons.account_tree_outlined,
+        title: '打开 策略组',
+        subtitle: 'Ctrl+3',
+        onTap: () => widget.onNavigate(2),
+      ),
+      (
         icon: Icons.settings_outlined,
         title: '打开 设置',
         subtitle: 'Ctrl+,',
-        onTap: () => widget.onNavigate(4),
+        onTap: () => widget.onNavigate(5),
       ),
     ];
 

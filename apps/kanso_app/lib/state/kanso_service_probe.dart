@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import 'kanso_ip_info.dart';
+
 /// Result of a real HTTP reachability/latency probe.
 @immutable
 class KansoServiceProbeResult {
@@ -55,6 +57,32 @@ class KansoTelemetryService {
       url: 'https://github.com/robots.txt',
     ),
   ];
+
+  /// Domestic China direct-connectivity targets used when the proxy is
+  /// disconnected, in Direct mode, or exiting through a China mainland IP.
+  static const List<KansoServiceProbeResult> domesticTargets =
+      <KansoServiceProbeResult>[
+    KansoServiceProbeResult(
+      id: 'baidu',
+      label: '百度',
+      url: 'https://www.baidu.com/',
+    ),
+    KansoServiceProbeResult(
+      id: 'bilibili',
+      label: '哔哩哔哩',
+      url: 'https://www.bilibili.com/',
+    ),
+  ];
+
+  /// Returns `true` if [ip] represents a mainland China exit IP.
+  static bool isChinaIp(KansoIpSnapshot? ip) {
+    if (ip == null) return false;
+    final country = (ip.country ?? '').trim().toLowerCase();
+    return country == 'cn' ||
+        country == 'china' ||
+        country.contains('china') ||
+        country.contains('中国');
+  }
 
   /// Real resident set size of the current Dart/Flutter process in bytes.
   static int? currentAppRssBytes() {

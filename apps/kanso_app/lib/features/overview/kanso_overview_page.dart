@@ -28,11 +28,13 @@ class KansoOverviewPage extends ConsumerStatefulWidget {
     required this.onOpenTrafficRanking,
     required this.onOpenTimeline,
     required this.onOpenNodes,
+    this.onOpenGroups,
   });
 
   final VoidCallback onOpenTrafficRanking;
   final VoidCallback onOpenTimeline;
   final VoidCallback onOpenNodes;
+  final VoidCallback? onOpenGroups;
 
   @override
   ConsumerState<KansoOverviewPage> createState() => _KansoOverviewPageState();
@@ -274,7 +276,7 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     );
     final groupCard = _StrategyGroupsCard(
       groups: state.groups,
-      onOpenNodes: widget.onOpenNodes,
+      onOpenNodes: widget.onOpenGroups ?? widget.onOpenNodes,
     );
     final trafficRingCard = KansoTrafficRingCard(
       state: state,
@@ -591,8 +593,14 @@ class _HeroIpCardState extends State<_HeroIpCard> {
     };
 
     // Derive honest real RTT for quality rating (`优/良/中/差`):
-    // prefer active node's measured RTT, else best healthy service probe RTT.
-    int? qualityRtt = state.activeNodeRttMs;
+    // - When disconnected, in Direct mode, or exiting through a China mainland IP,
+    //   measure domestic direct connectivity (e.g. 百度/哔哩哔哩 → `优`) instead of
+    //   showing an overseas proxy node's RTT next to a China IP.
+    // - When proxy is actively connected on an overseas exit, prefer active node RTT.
+    final isDirectOrChina = !isConnected ||
+        state.runMode == KansoRunMode.direct ||
+        KansoTelemetryService.isChinaIp(ip);
+    int? qualityRtt = isDirectOrChina ? null : state.activeNodeRttMs;
     bool qualityErr = false;
     if (qualityRtt == null) {
       final okProbes = state.serviceProbes
@@ -1409,7 +1417,9 @@ class _ProbeRow extends StatelessWidget {
             : (probe.rttMs != null ? '${probe.rttMs} ms' : '点击检测'));
     final monogram = probe.label.toLowerCase().contains('github')
         ? 'GH'
-        : (probe.label.isEmpty ? '?' : probe.label[0].toUpperCase());
+        : (probe.label.contains('哔哩')
+            ? 'B'
+            : (probe.label.isEmpty ? '?' : probe.label[0].toUpperCase()));
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
