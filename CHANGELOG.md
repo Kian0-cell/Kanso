@@ -2,6 +2,19 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.16] — Obsidian Slate & Warm Alabaster Palette, Localized Windows Setup & iOS XCFramework Fix
+
+### Highlights
+- **Obsidian Slate & Warm Alabaster Color System (`kanso_app`)**:
+  - Refined dark mode surface elevation (`#0D0F14` → `#151821` → `#1D212D` → `#232836`) with cool-tinted `#DCE4F5` hairline borders and restrained Sapphire Periwinkle (`#5E8BFF`), Titanium Silver (`#DCE2EE`), and Celadon Jade (`#2EC4B6`) accent presets (**星海 / 月银 / 青瓷**).
+  - Upgraded light mode to Warm Alabaster (`#F4F6FA` canvas + `#FFFFFF` cards + `#3B6CF5` sapphire accent), refined status tones, amethyst violet upload chart series (`#A78BFA` / `#7C3AED`), and subtle accent wash on selected `KansoSolidCard` states.
+- **Multi-Language Windows Setup Installer (`packaging/windows/kanso.iss`)**:
+  - Added bundled UTF-8 BOM `ChineseSimplified.isl` (`$0804`) and `ChineseTraditional.isl` (`$0404`) plus localized `[CustomMessages]` for all tasks and post-install prompts.
+  - Enabled `LanguageDetectionMethod=uilanguage` + `ShowLanguageDialog=no` so Windows automatically launches the installer in Simplified Chinese, Traditional Chinese, or English based on the OS UI language.
+- **iOS XCFramework & Linux CI Fixes (`scripts/build_ios_xcframework.sh`, `.github/workflows/`)**:
+  - Switched `build_ios_xcframework.sh` to `cargo rustc --lib --crate-type staticlib` so `ios-release` ThinLTO runs cleanly without `rlib` bypass, and used Rust's matching `llvm-nm` (`llvm-tools`) to prevent Xcode 27 `nm` LLVM 22 bitcode attribute mismatch errors.
+  - Fixed Linux `-D warnings` unused `build_pipe_sddl` import in `xo-ipc` tests and installed GTK3/X11/Xi dev libraries in `flutter-check` CI.
+
 ## [0.1.15] — Sumi Obsidian Redesign, Squircle UI, Windows Setup EXE, DPAPI v2 & 3× Faster Probe
 
 ### Highlights
