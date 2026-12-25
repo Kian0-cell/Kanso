@@ -272,12 +272,25 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final settings = snap.settings ?? const KansoSettingsState();
     KansoHaptics.enabled = settings.hapticsEnabled;
     final totalAll = snap.totalUpBytes + snap.totalDownBytes;
+    final restoredActiveName = snap.activeNodeName ??
+        (snap.nodes.isNotEmpty ? snap.nodes.first.displayName : null);
+    int? restoredActiveRtt;
+    if (restoredActiveName != null) {
+      for (final n in snap.nodes) {
+        if (n.displayName == restoredActiveName &&
+            !n.isError &&
+            n.rttMs != null) {
+          restoredActiveRtt = n.rttMs;
+          break;
+        }
+      }
+    }
     return KansoAppState(
       onboardingCompleted: snap.onboardingCompleted ?? true,
       runMode: snap.runMode ?? settings.defaultRunMode,
       rulePreset: snap.rulePreset ?? KansoRulePreset.bypassCn,
-      activeNodeName: snap.activeNodeName ??
-          (snap.nodes.isNotEmpty ? snap.nodes.first.displayName : null),
+      activeNodeName: restoredActiveName,
+      activeNodeRttMs: restoredActiveRtt,
       nodes: snap.nodes,
       groups: snap.groups,
       overrideRules: snap.overrideRules,
@@ -720,7 +733,13 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   }
 
   Future<void> selectActiveNode(KansoProxyNode node) async {
-    state = state.copyWith(activeNodeName: node.displayName, clearBanner: true);
+    final validRtt = !node.isError ? node.rttMs : null;
+    state = state.copyWith(
+      activeNodeName: node.displayName,
+      activeNodeRttMs: validRtt,
+      clearActiveNodeRtt: validRtt == null,
+      clearBanner: true,
+    );
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await triggerHotReload();

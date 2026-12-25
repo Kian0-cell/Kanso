@@ -162,6 +162,13 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       onToggle: notifier.toggleConnection,
       onRefreshIp: notifier.refreshIpInfo,
       onToggleMask: notifier.toggleIpMask,
+      onProbeLatency: () {
+        final active = notifier.activeNode;
+        if (active != null && active.nodeJson.isNotEmpty) {
+          unawaited(notifier.probeNode(active, measureSpeed: false));
+        }
+        unawaited(notifier.probeServices());
+      },
     );
     final uploadCard = _SpeedMetricCard(
       label: '上传',
@@ -532,12 +539,14 @@ class _HeroIpCard extends StatefulWidget {
     required this.onToggle,
     required this.onRefreshIp,
     required this.onToggleMask,
+    required this.onProbeLatency,
   });
 
   final KansoAppState state;
   final VoidCallback onToggle;
   final VoidCallback onRefreshIp;
   final VoidCallback onToggleMask;
+  final VoidCallback onProbeLatency;
 
   @override
   State<_HeroIpCard> createState() => _HeroIpCardState();
@@ -769,15 +778,25 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                                 isError: qualityErr,
                                 solid: true,
                               ),
-                              if (qualityRtt != null && !qualityErr)
-                                KansoRuleChip(
-                                  label: '$qualityRtt ms',
-                                  tone: qualityRtt <= 260
-                                      ? KansoStatusKind.good
-                                      : (qualityRtt <= 500
-                                          ? KansoStatusKind.warn
-                                          : KansoStatusKind.error),
+                              InkWell(
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
+                                onTap: widget.onProbeLatency,
+                                child: KansoRuleChip(
+                                  label: qualityRtt != null && !qualityErr
+                                      ? '$qualityRtt ms'
+                                      : (qualityErr ? '超时 · 重测' : '测延迟'),
+                                  tone: qualityRtt != null && !qualityErr
+                                      ? (qualityRtt <= 260
+                                          ? KansoStatusKind.good
+                                          : (qualityRtt <= 500
+                                              ? KansoStatusKind.warn
+                                              : KansoStatusKind.error))
+                                      : (qualityErr
+                                          ? KansoStatusKind.error
+                                          : KansoStatusKind.neutral),
                                 ),
+                              ),
                               if (ip?.error != null)
                                 KansoRuleChip(
                                   label: ip!.error!,

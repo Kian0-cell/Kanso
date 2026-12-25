@@ -748,6 +748,7 @@ class KansoAppState {
     bool? isHotReloading,
     String? activeNodeName,
     int? activeNodeRttMs,
+    bool clearActiveNodeRtt = false,
     List<KansoProxyNode>? nodes,
     Set<String>? testingNodeHashes,
     List<KansoProxyGroup>? groups,
@@ -809,7 +810,8 @@ class KansoAppState {
       hourlyBuckets: hourlyBuckets ?? this.hourlyBuckets,
       isHotReloading: isHotReloading ?? this.isHotReloading,
       activeNodeName: activeNodeName ?? this.activeNodeName,
-      activeNodeRttMs: activeNodeRttMs ?? this.activeNodeRttMs,
+      activeNodeRttMs:
+          clearActiveNodeRtt ? null : (activeNodeRttMs ?? this.activeNodeRttMs),
       nodes: nodes ?? this.nodes,
       testingNodeHashes: testingNodeHashes ?? this.testingNodeHashes,
       groups: groups ?? this.groups,
