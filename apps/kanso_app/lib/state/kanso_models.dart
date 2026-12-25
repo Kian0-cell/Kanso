@@ -466,6 +466,7 @@ class KansoSettingsState {
     this.globalHotkey = 'Ctrl+Shift+K',
     this.minimizeToTrayOnClose = true,
     this.sidebarCollapsed = true,
+    this.maxHistoryEvents = 1000,
   });
 
   final KansoTransportPreset transportPreset;
@@ -494,6 +495,8 @@ class KansoSettingsState {
   final String globalHotkey;
   final bool minimizeToTrayOnClose;
   final bool sidebarCollapsed;
+  /// Max recent request records retained (`1000`, `5000`, or `0` = unlimited).
+  final int maxHistoryEvents;
 
   KansoSettingsState copyWith({
     KansoTransportPreset? transportPreset,
@@ -522,6 +525,7 @@ class KansoSettingsState {
     String? globalHotkey,
     bool? minimizeToTrayOnClose,
     bool? sidebarCollapsed,
+    int? maxHistoryEvents,
   }) {
     return KansoSettingsState(
       transportPreset: transportPreset ?? this.transportPreset,
@@ -552,6 +556,7 @@ class KansoSettingsState {
       minimizeToTrayOnClose:
           minimizeToTrayOnClose ?? this.minimizeToTrayOnClose,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
+      maxHistoryEvents: maxHistoryEvents ?? this.maxHistoryEvents,
     );
   }
 }

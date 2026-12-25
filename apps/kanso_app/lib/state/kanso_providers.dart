@@ -251,6 +251,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   Timer? _telemetryTimer;
   int _lastSessionUp = 0;
   int _lastSessionDown = 0;
+  int _clearedRequestCutoffEventId = 0;
   int _baseUpBytes = 0;
   int _baseDownBytes = 0;
   int _baseDnsTotal = 0;
@@ -342,6 +343,27 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  /// Clear ONLY recent request logs (`timelineEvents`), preserving cumulative
+  /// traffic totals, peak rates, hourly buckets, DNS queries, nodes, and settings.
+  void clearRecentRequestsOnly() {
+    final bridge = ref.read(kansoBridgeProvider);
+    var maxId = _clearedRequestCutoffEventId;
+    if (state.connectionState == KansoConnectionVisualState.connected &&
+        bridge.isReady) {
+      final t = bridge.getProxyTelemetry();
+      for (final e in t.recentEvents) {
+        if (e.eventId > maxId) maxId = e.eventId;
+      }
+    }
+    for (final e in state.timelineEvents) {
+      if (e.eventId > maxId) maxId = e.eventId;
+    }
+    _clearedRequestCutoffEventId = maxId;
+    _baseEvents = const <KansoTimelineRow>[];
+    state = state.copyWith(timelineEvents: const <KansoTimelineRow>[]);
+    _persist();
+  }
+
   /// Clear persisted traffic totals, peaks, recent requests, DNS history, and hourly buckets.
   void clearHistory() {
     final bridge = ref.read(kansoBridgeProvider);
@@ -354,6 +376,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _baseDnsHits = -t.dnsCacheHits;
       _lastSessionUp = t.bytesUp;
       _lastSessionDown = t.bytesDown;
+      var maxId = _clearedRequestCutoffEventId;
+      for (final e in t.recentEvents) {
+        if (e.eventId > maxId) maxId = e.eventId;
+      }
+      _clearedRequestCutoffEventId = maxId;
     } else {
       _baseUpBytes = 0;
       _baseDownBytes = 0;
@@ -361,6 +388,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _baseDnsHits = 0;
       _lastSessionUp = 0;
       _lastSessionDown = 0;
+      _clearedRequestCutoffEventId = 0;
     }
     _baseEvents = const <KansoTimelineRow>[];
     _baseDnsEvents = const <KansoDnsEvent>[];
@@ -492,6 +520,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       _baseHourly = state.hourlyBuckets;
       _lastSessionUp = 0;
       _lastSessionDown = 0;
+      _clearedRequestCutoffEventId = 0;
       _startTelemetryPolling();
       state = state.copyWith(
         connectionState: KansoConnectionVisualState.connected,
@@ -674,21 +703,29 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       final cumDnsTotal = (_baseDnsTotal + t.dnsTotalQueries).clamp(0, 1 << 60);
       final cumDnsHits = (_baseDnsHits + t.dnsCacheHits).clamp(0, 1 << 60);
 
+      final freshSessionEvents = _clearedRequestCutoffEventId > 0
+          ? t.recentEvents
+              .where((e) => e.eventId > _clearedRequestCutoffEventId)
+              .toList(growable: false)
+          : t.recentEvents;
       final mergedEvents = <KansoTimelineRow>[
-        ...t.recentEvents,
+        ...freshSessionEvents,
         ..._baseEvents,
       ];
-      final maxHist = (!kIsWeb && Platform.isIOS) ? 128 : 1000;
-      final cappedEvents = mergedEvents.length > maxHist
-          ? mergedEvents.sublist(0, maxHist)
+      final reqLimit = (!kIsWeb && Platform.isIOS)
+          ? 128
+          : state.settings.maxHistoryEvents;
+      final cappedEvents = (reqLimit > 0 && mergedEvents.length > reqLimit)
+          ? mergedEvents.sublist(0, reqLimit)
           : mergedEvents;
 
+      final dnsLimit = (!kIsWeb && Platform.isIOS) ? 128 : 1000;
       final mergedDns = <KansoDnsEvent>[
         ...t.recentDns,
         ..._baseDnsEvents,
       ];
       final cappedDns =
-          mergedDns.length > maxHist ? mergedDns.sublist(0, maxHist) : mergedDns;
+          mergedDns.length > dnsLimit ? mergedDns.sublist(0, dnsLimit) : mergedDns;
 
       final mergedHourly = _mergeHourlyBuckets(_baseHourly, t.hourlyBuckets);
 

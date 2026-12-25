@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 
 /// User-selectable motion tier (ARCHITECTURE.md §10.3 & §10.5).
@@ -93,6 +95,7 @@ class KansoEntranceTransition extends StatefulWidget {
 
 class _KansoEntranceTransitionState extends State<KansoEntranceTransition> {
   bool _shown = false;
+  Timer? _delayTimer;
 
   @override
   void initState() {
@@ -103,10 +106,16 @@ class _KansoEntranceTransitionState extends State<KansoEntranceTransition> {
         if (mounted) setState(() => _shown = true);
       });
     } else {
-      Future<void>.delayed(Duration(milliseconds: delayMs), () {
+      _delayTimer = Timer(Duration(milliseconds: delayMs), () {
         if (mounted) setState(() => _shown = true);
       });
     }
+  }
+
+  @override
+  void dispose() {
+    _delayTimer?.cancel();
+    super.dispose();
   }
 
   @override

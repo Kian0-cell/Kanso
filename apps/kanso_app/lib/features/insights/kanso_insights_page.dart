@@ -105,6 +105,30 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                       height: 34,
                     ),
                   ),
+                  if (state.timelineEvents.isNotEmpty)
+                    KansoActionButton(
+                      label: '仅清请求',
+                      icon: Icons.playlist_remove_rounded,
+                      onPressed: () async {
+                        final ok = await KansoConfirmDialog.show(
+                          context,
+                          title: '仅清空最近请求记录？',
+                          message:
+                              '仅删除 ${state.timelineEvents.length} 条最近请求，累计流量、峰值速率和分时段柱图都会保留。',
+                          confirmLabel: '确认清空',
+                          cancelLabel: '取消',
+                        );
+                        if (!ok || !context.mounted) return;
+                        ref
+                            .read(kansoAppProvider.notifier)
+                            .clearRecentRequestsOnly();
+                        KansoToast.show(
+                          context,
+                          message: '已清空最近请求记录',
+                          tone: KansoStatusKind.good,
+                        );
+                      },
+                    ),
                   if (state.timelineEvents.isNotEmpty ||
                       state.dnsQueries.isNotEmpty ||
                       state.totalUpBytes > 0 ||

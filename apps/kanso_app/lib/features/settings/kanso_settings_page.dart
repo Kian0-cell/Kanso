@@ -955,6 +955,59 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                 effect: KansoSettingEffect.hotReload,
               ),
               KansoSettingsRow(
+                leading: _leadingIcon(context, Icons.history_rounded),
+                title: '最近请求保留上限',
+                subtitle: s.maxHistoryEvents == 0
+                    ? '无限保留（按设备内存动态承载，桌面端推荐 1000 或 5000）'
+                    : '最多保留最近 ${s.maxHistoryEvents} 条连接请求记录',
+                trailing: SizedBox(
+                  width: 210,
+                  child: KansoSegmentedPill<int>(
+                    height: 30,
+                    items: const <KansoSegmentItem<int>>[
+                      KansoSegmentItem(value: 1000, label: '1000'),
+                      KansoSegmentItem(value: 5000, label: '5000'),
+                      KansoSegmentItem(value: 0, label: '无限'),
+                    ],
+                    selected: s.maxHistoryEvents,
+                    onChanged: (v) => notifier.updateSettings(
+                      (cur) => cur.copyWith(maxHistoryEvents: v),
+                    ),
+                  ),
+                ),
+              ),
+              KansoSettingsRow(
+                leading: _leadingIcon(
+                  context,
+                  Icons.playlist_remove_rounded,
+                  tint: t.statusWarn,
+                ),
+                title: '仅清空最近请求',
+                subtitle: '只删除当前 ${state.timelineEvents.length} 条请求记录，保留累计流量、峰值速率与分时段统计',
+                trailing: KansoActionButton(
+                  label: '仅清请求',
+                  onPressed: state.timelineEvents.isEmpty
+                      ? null
+                      : () async {
+                          final ok = await KansoConfirmDialog.show(
+                            context,
+                            title: '仅清空最近请求记录？',
+                            message:
+                                '仅清空 ${state.timelineEvents.length} 条最近请求明细，累计流量、峰值速率、分时段柱图、节点与设置都会完整保留。',
+                            confirmLabel: '确认清空',
+                            cancelLabel: '取消',
+                          );
+                          if (!ok || !context.mounted) return;
+                          notifier.clearRecentRequestsOnly();
+                          KansoToast.show(
+                            context,
+                            message: '已清空最近请求记录（累计流量已保留）',
+                            tone: KansoStatusKind.good,
+                          );
+                        },
+                ),
+              ),
+              KansoSettingsRow(
                 leading: _leadingIcon(
                   context,
                   Icons.delete_sweep_outlined,

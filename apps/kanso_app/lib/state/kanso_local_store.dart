@@ -116,9 +116,14 @@ class KansoPersistedSnapshot {
           'peakDownBps': peakDownBps,
           'dnsTotalQueries': dnsTotalQueries,
           'dnsCacheHits': dnsCacheHits,
-          'timelineEvents': timelineEvents
-              .take((!kIsWeb && Platform.isIOS) ? 128 : 1000)
-              .map(
+          'timelineEvents': (() {
+            final limit = (!kIsWeb && Platform.isIOS)
+                ? 128
+                : (settings?.maxHistoryEvents ?? 1000);
+            final src = limit > 0
+                ? timelineEvents.take(limit)
+                : timelineEvents;
+            return src.map(
                 (e) => <String, Object?>{
                   'eventId': e.eventId,
                   'compileGen': e.compileGen,
@@ -147,7 +152,8 @@ class KansoPersistedSnapshot {
                         .toList(growable: false),
                 },
               )
-              .toList(growable: false),
+              .toList(growable: false);
+          })(),
           'dnsQueries': dnsQueries
               .take((!kIsWeb && Platform.isIOS) ? 128 : 1000)
               .map(
@@ -463,6 +469,7 @@ class KansoPersistedSnapshot {
         'globalHotkey': s.globalHotkey,
         'minimizeToTrayOnClose': s.minimizeToTrayOnClose,
         'sidebarCollapsed': s.sidebarCollapsed,
+        'maxHistoryEvents': s.maxHistoryEvents,
       };
 
   static KansoSettingsState _settingsFromJson(Map<String, Object?> m) {
@@ -543,6 +550,12 @@ class KansoPersistedSnapshot {
       sidebarCollapsed: m['sidebarCollapsed'] is bool
           ? m['sidebarCollapsed'] as bool
           : defaults.sidebarCollapsed,
+      maxHistoryEvents: m['maxHistoryEvents'] is int &&
+              (m['maxHistoryEvents'] == 0 ||
+                  m['maxHistoryEvents'] == 1000 ||
+                  m['maxHistoryEvents'] == 5000)
+          ? m['maxHistoryEvents'] as int
+          : defaults.maxHistoryEvents,
     );
   }
 
