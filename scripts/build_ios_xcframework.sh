@@ -56,23 +56,41 @@ fi
 # h2 v0.4.21 is intentionally whitelisted (Option A) for gRPC/H2 XHTTP support.
 
 echo "==> Building aarch64-apple-ios ($PROFILE, IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET)"
-cargo build -p xo-ffi --profile "$PROFILE" --features ios-low-mem --target aarch64-apple-ios
+# Use --crate-type staticlib so Cargo runs profile LTO instead of bypassing it due to rlib.
+cargo rustc -p xo-ffi --lib --crate-type staticlib --profile "$PROFILE" --features ios-low-mem --target aarch64-apple-ios
 
 echo "==> Building aarch64-apple-ios-sim ($PROFILE, IPHONEOS_DEPLOYMENT_TARGET=$IPHONEOS_DEPLOYMENT_TARGET)"
-cargo build -p xo-ffi --profile "$PROFILE" --features ios-low-mem --target aarch64-apple-ios-sim
+cargo rustc -p xo-ffi --lib --crate-type staticlib --profile "$PROFILE" --features ios-low-mem --target aarch64-apple-ios-sim
 
 DEV_LIB="$ROOT_DIR/target/aarch64-apple-ios/$PROFILE/libxo_ffi.a"
 SIM_LIB="$ROOT_DIR/target/aarch64-apple-ios-sim/$PROFILE/libxo_ffi.a"
 
-echo "==> Verifying slice architectures and exported symbols"
+# Prefer Rust's bundled llvm-nm (matches rustc's LLVM version, avoiding Apple nm
+# "Unknown attribute kind" errors on prebuilt std/compiler_builtins bitcode).
+RUST_SYSROOT="$(rustc --print sysroot)"
+RUST_HOST="$(rustc -vV | awk '/^host:/ {print $2}')"
+RUST_LLVM_NM="$RUST_SYSROOT/lib/rustlib/$RUST_HOST/bin/llvm-nm"
+if [[ -x "$RUST_LLVM_NM" ]]; then
+  NM_BIN="$RUST_LLVM_NM"
+else
+  NM_BIN="nm"
+fi
+
+echo "==> Verifying slice architectures and exported symbols (using $NM_BIN)"
 lipo -info "$DEV_LIB"
 lipo -info "$SIM_LIB"
 ls -lh "$DEV_LIB" "$SIM_LIB"
-if nm -gU "$DEV_LIB" | grep -q "_ring_"; then
+NM_SYMS="$("$NM_BIN" -gU "$DEV_LIB")"
+if grep -q "_ring_" <<<"$NM_SYMS"; then
   echo "ERROR: unexpected ring symbols found in libxo_ffi.a" >&2
   exit 1
 fi
-nm -gU "$DEV_LIB" | grep " _xo_ffi_" | head -n 40
+XO_SYMS="$(grep " _xo_ffi_" <<<"$NM_SYMS" || true)"
+if [[ -z "$XO_SYMS" ]]; then
+  echo "ERROR: no exported _xo_ffi_* symbols found in libxo_ffi.a" >&2
+  exit 1
+fi
+printf '%s\n' "$XO_SYMS" | head -n 40 || true
 
 echo "==> Packaging XoCore.xcframework"
 mkdir -p "$OUT_DIR"

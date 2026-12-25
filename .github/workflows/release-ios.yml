@@ -23,6 +23,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.96.0
         with:
           targets: aarch64-apple-ios, aarch64-apple-ios-sim
+          components: llvm-tools
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: "3.50.3"
