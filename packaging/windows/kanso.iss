@@ -1,4 +1,4 @@
-; Modern Inno Setup installer script for Kanso (powered by Xo pure-Rust kernel).
+﻿; Modern Inno Setup installer script for Kanso (powered by Xo pure-Rust kernel).
 ; Supports both interactive graphical setup and silent in-app auto-updates:
 ;   Kanso-Windows-x64-Setup.exe /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
 
@@ -42,13 +42,38 @@ PrivilegesRequiredOverridesAllowed=dialog
 CloseApplications=force
 RestartApplications=yes
 ChangesEnvironment=no
+LanguageDetectionMethod=uilanguage
+ShowLanguageDialog=no
 
 [Languages]
+; First entry is fallback for non-Chinese Windows locales; zh-CN/zh-SG auto-selects
+; chinesesimp ($0804), zh-TW/zh-HK/zh-MO auto-selects chinesetrad ($0404).
 Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimp"; MessagesFile: "languages\ChineseSimplified.isl"
+Name: "chinesetrad"; MessagesFile: "languages\ChineseTraditional.isl"
+
+[CustomMessages]
+english.ShortcutsGroup=Additional shortcuts:
+english.DesktopIcon=Create a &desktop shortcut
+english.StartupGroup=Startup:
+english.StartupIcon=Launch Kanso automatically at Windows startup
+english.LaunchApp=Launch {#MyAppName}
+
+chinesesimp.ShortcutsGroup=附加快捷方式：
+chinesesimp.DesktopIcon=创建桌面快捷方式(&D)
+chinesesimp.StartupGroup=开机启动：
+chinesesimp.StartupIcon=Windows 启动时自动运行 Kanso
+chinesesimp.LaunchApp=启动 {#MyAppName}
+
+chinesetrad.ShortcutsGroup=其他捷徑：
+chinesetrad.DesktopIcon=建立桌面捷徑(&D)
+chinesetrad.StartupGroup=開機啟動：
+chinesetrad.StartupIcon=Windows 啟動時自動執行 Kanso
+chinesetrad.LaunchApp=啟動 {#MyAppName}
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a &desktop shortcut"; GroupDescription: "Additional shortcuts:"
-Name: "startupicon"; Description: "Launch Kanso automatically at Windows startup"; GroupDescription: "Startup:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:DesktopIcon}"; GroupDescription: "{cm:ShortcutsGroup}"
+Name: "startupicon"; Description: "{cm:StartupIcon}"; GroupDescription: "{cm:StartupGroup}"; Flags: unchecked
 
 [Files]
 Source: "..\..\apps\kanso_app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -60,7 +85,7 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: de
 Name: "{userstartup}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Parameters: "--minimized"; Tasks: startupicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchApp}"; Flags: nowait postinstall skipifsilent
 Filename: "{app}\{#MyAppExeName}"; Flags: nowait skipifnotsilent
 
 [UninstallRun]
