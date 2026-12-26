@@ -574,13 +574,13 @@ pub fn frb_get_capabilities() -> XoFrbCapabilitiesDto {
                 id: "e2ee_sync".into(),
                 supported: true,
                 phase_hint: None,
-                detail: "xo-sync Argon2id + AES-256-GCM (WebDAV/S3/R2/LAN)".into(),
+                detail: "xo-sync Argon2id + AES-256-GCM + WebDAV/S3/R2 SigV4 HTTP transport".into(),
             },
             XoFrbCapabilityStatus {
                 id: "tier2_protocols".into(),
-                supported: true,
-                phase_hint: None,
-                detail: "VMess AEAD / TUIC v5 / AnyTLS / WireGuard (gotatun) wired in xo-proto".into(),
+                supported: false,
+                phase_hint: Some("TUIC v5 QUIC pool & WireGuard L3 relay pending".into()),
+                detail: "VMess AEAD & AnyTLS TCP framed; TUIC v5 & WireGuard L3 relay pending".into(),
             },
         ],
     }

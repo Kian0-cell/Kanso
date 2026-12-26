@@ -3,7 +3,7 @@
 ;   Kanso-Windows-x64-Setup.exe /SILENT /CLOSEAPPLICATIONS /RESTARTAPPLICATIONS
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.25"
+  #define MyAppVersion "0.1.26"
 #endif
 
 #define MyAppName "Kanso"
@@ -79,6 +79,7 @@ Name: "startupicon"; Description: "{cm:StartupIcon}"; GroupDescription: "{cm:Sta
 [Files]
 Source: "..\..\apps\kanso_app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\..\target\release\xo-helper.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"

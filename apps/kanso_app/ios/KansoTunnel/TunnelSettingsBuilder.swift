@@ -15,7 +15,8 @@ public enum TunnelSettingsBuilder {
         ipv4SubnetMask: String = "255.255.255.252",
         fakeDnsServer: String = "198.18.0.1",
         mtu: Int = 1400,
-        ipv6Strategy: IPv6Strategy = .capture
+        ipv6Strategy: IPv6Strategy = .capture,
+        includeAllNetworks: Bool = false
     ) -> NEPacketTunnelNetworkSettings {
         let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: tunnelRemoteAddress)
         settings.mtu = NSNumber(value: mtu)
@@ -46,8 +47,8 @@ public enum TunnelSettingsBuilder {
         dns.matchDomainsNoSearch = true
         settings.dnsSettings = dns
 
-        // Leave includeAllNetworks disabled by default to avoid breaking push/AirPlay/LAN.
-        settings.includeAllNetworks = false
+        // Optional strict global mode (defaults to false to preserve push/AirPlay/LAN).
+        settings.includeAllNetworks = includeAllNetworks
         return settings
     }
 }

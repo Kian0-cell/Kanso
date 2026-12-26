@@ -6,8 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
+use tokio::io::AsyncReadExt;
 use xo_core::{XoBuiltinAction, XoError, XoPlatform, XoRunMode};
 use xo_dns::XoLiveDnsOracle;
+use xo_engine::sniff::{XoPrefixedStream, sniff_prefix};
 use xo_engine::{XoEndReason, XoRuntimeSnapshot, XoStatsAggregator, XoXRayEvent, XoXRayRing, relay_bidirectional};
 use xo_proto::{XoDialContext, XoNetwork, XoOutbound, XoStageTiming, XoTargetAddr, XoUdpRelay};
 use xo_router::{XoNoopTraceSink, XoPacketContext, XoRuleTargetResolved, evaluate};
@@ -74,6 +76,19 @@ impl XoTunRouterBridge {
         dst: SocketAddr,
         network: &str,
     ) -> (Arc<XoRuntimeSnapshot>, XoTunRouteDecision) {
+        self.select_route_with_sniff(src, dst, network, None)
+    }
+
+    /// Resolve an outbound using the active snapshot, optionally applying a sniffed
+    /// TLS SNI / HTTP `Host` domain when `dst` is a raw IP (not already reverse-mapped from Fake-IP).
+    #[must_use]
+    pub fn select_route_with_sniff(
+        &self,
+        src: SocketAddr,
+        dst: SocketAddr,
+        network: &str,
+        sniffed_domain: Option<&str>,
+    ) -> (Arc<XoRuntimeSnapshot>, XoTunRouteDecision) {
         let t_start = Instant::now();
         let snap = self.snapshot.load_full();
 
@@ -85,6 +100,11 @@ impl XoTunRouterBridge {
             effective_host = real_domain.clone();
             target = XoTargetAddr::Domain(real_domain, dst.port());
             dst_ip = None;
+        } else if let Some(domain) = sniffed_domain {
+            if !domain.is_empty() {
+                effective_host = domain.to_owned();
+                target = XoTargetAddr::Domain(domain.to_owned(), dst.port());
+            }
         }
 
         match snap.run_mode {
@@ -190,14 +210,40 @@ impl XoTunRouterBridge {
     }
 
     /// Handle one accepted transparent TCP connection end-to-end.
+    ///
+    /// For raw IP targets (not already resolved via Fake-IP), performs a bounded
+    /// initial prefix read and runs `sniff_prefix()` (TLS ClientHello SNI / HTTP Host)
+    /// so domain routing rules apply even on direct-IP traffic, then replays the
+    /// buffered bytes losslessly via `XoPrefixedStream`.
     pub async fn handle_tcp_stream(
         &self,
         src: SocketAddr,
         dst: SocketAddr,
-        stream: XoTunTcpStream,
+        mut stream: XoTunTcpStream,
     ) {
         let start = Instant::now();
-        let (snap, dec) = self.select_route(src, dst, "tcp");
+        let snap_peek = self.snapshot.load();
+        let is_fake_ip = snap_peek.dns.fake_ip().lookup_domain(dst.ip()).is_some();
+
+        let mut sniff_prefix_buf = Vec::new();
+        let mut sniffed_domain: Option<String> = None;
+        if !is_fake_ip {
+            let mut peek = vec![0u8; 2048];
+            if let Ok(Ok(n)) =
+                tokio::time::timeout(Duration::from_millis(120), stream.read(&mut peek)).await
+                && n > 0
+            {
+                peek.truncate(n);
+                if let Some(res) = sniff_prefix(&peek, &[]) {
+                    sniffed_domain = Some(res.domain);
+                }
+                sniff_prefix_buf = peek;
+            }
+        }
+        let was_sniffed = sniffed_domain.is_some();
+
+        let (snap, dec) =
+            self.select_route_with_sniff(src, dst, "tcp", sniffed_domain.as_deref());
         let event_id = self.xray.next_event_id();
         let domain = dec.target.host_string();
 
@@ -214,7 +260,7 @@ impl XoTunRouterBridge {
                 process_name: None,
                 outbound_label: dec.outbound.label().into(),
                 action: dec.action,
-                sniffed: false,
+                sniffed: was_sniffed,
                 dns_triggered: dec.dns_queries > 0,
                 dns_failed: false,
                 t_accept_us: 0,
@@ -235,7 +281,7 @@ impl XoTunRouterBridge {
             target: dec.target.clone(),
             inbound_source: src,
             network: XoNetwork::Tcp,
-            sniffed_domain: None,
+            sniffed_domain: sniffed_domain.clone(),
             cancel: snap.generation_cancel.clone(),
             timing: XoStageTiming::default(),
         };
@@ -256,7 +302,7 @@ impl XoTunRouterBridge {
                     process_name: None,
                     outbound_label: dec.outbound.label().into(),
                     action: dec.action,
-                    sniffed: false,
+                    sniffed: was_sniffed,
                     dns_triggered: dec.dns_queries > 0,
                     dns_failed: false,
                     t_accept_us: 0,
@@ -274,8 +320,9 @@ impl XoTunRouterBridge {
         };
         let t_handshake_us = t_hs.elapsed().as_micros() as u64;
 
+        let client_stream = XoPrefixedStream::new(stream, sniff_prefix_buf);
         let relay = relay_bidirectional(
-            stream,
+            client_stream,
             remote,
             snap.generation_cancel.clone(),
             self.idle_timeout,
@@ -301,7 +348,7 @@ impl XoTunRouterBridge {
             process_name: None,
             outbound_label: dec.outbound.label().into(),
             action: dec.action,
-            sniffed: false,
+            sniffed: was_sniffed,
             dns_triggered: dec.dns_queries > 0,
             dns_failed: false,
             t_accept_us: 0,

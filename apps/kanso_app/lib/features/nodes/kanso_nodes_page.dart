@@ -522,7 +522,8 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                                             ],
                                           ),
                                           if (node.encryption.isNotEmpty ||
-                                              node.downBps != null) ...<Widget>[
+                                              node.downBps != null ||
+                                              node.skipsCertVerify) ...<Widget>[
                                             const SizedBox(height: 10),
                                             Wrap(
                                               spacing: 6,
@@ -539,6 +540,17 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                                                     label: node.encryption,
                                                     tone:
                                                         KansoStatusKind.neutral,
+                                                  ),
+                                                if (node.skipsCertVerify)
+                                                  KansoRuleChip(
+                                                    label: state.settings
+                                                            .enforceTlsCertVerify
+                                                        ? '已强制校验证书'
+                                                        : '⚠ 跳过证书校验',
+                                                    tone: state.settings
+                                                            .enforceTlsCertVerify
+                                                        ? KansoStatusKind.good
+                                                        : KansoStatusKind.warn,
                                                   ),
                                               ],
                                             ),

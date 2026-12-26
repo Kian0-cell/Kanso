@@ -2,6 +2,28 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.26] — P0–P3 Security & Engineering Audit Hardening + iOS VPN Permission & Tunnel Bridge
+
+### Highlights
+- **P0 Leak Prevention & Secret Hardening (`xo-helper` / `xo-mitm` / Windows Release)**:
+  - Wired real `XoWintunDevice` → `XoTunRunner` → `XoWfpKillSwitch` → `SetInterfaceDnsSettings` / NRPT / SMHNR policies and `XoRecoveryJournal` crash/stop rollback in `binaries/xo-helper/src/daemon.rs`, defaulting `wintun_dll_path` to co-located `wintun.dll`.
+  - Bundled official Authenticode-verified `wintun.dll` (`v0.14.1` amd64, SHA-256 verified) into both Windows Installer EXE (`kanso.iss`) and Portable ZIP (`release-windows.yml`).
+  - Encrypted Windows MITM Root CA private key at rest with DPAPI (`XODPAPI2:` + app-bound entropy) in `crates/xo-mitm/src/ca.rs` (`save_to_private_dir` / `load_from_private_dir`).
+- **P1 Anti-DPI Fingerprinting, Live Sniffing, SSRF Guard & 2 MiB TUN Window**:
+  - Upgraded `crates/xo-tls/src/reality_client.rs` to honor `XoTlsProfile` with RFC 8701 GREASE, Chrome 110+ CSPRNG extension permutation, `compress_certificate` (Brotli/Zlib), `application_settings` (ALPS), `status_request`, `signed_certificate_timestamp`, and RFC 7685 `padding`.
+  - Wired `sniff_prefix` (TLS SNI / HTTP Host) with lossless `XoPrefixedStream` replay into `crates/xo-tun/src/router_bridge.rs` for raw-IP transparent TCP flows.
+  - Added DNS-rebinding-safe `resolve_and_validate_socket_addrs`, pinned-IP `safe_connect_tcp`, and `validate_redirect_location` in `crates/xo-mitm/src/js_sandbox/host_http.rs` + QuickJS runtime binding.
+  - Raised desktop `TUN_TCP_RX_BUF_BYTES` / `TUN_TCP_TX_BUF_BYTES` from `256 KiB` to `2 MiB` (`32 KiB` unchanged on `ios-low-mem`).
+- **P2 Tier 2 Framing, E2EE Sync HTTP Transport, Honest Capabilities & Cert Warnings**:
+  - Completed framed TCP data-plane streams for **AnyTLS** (`XoAnyTlsStream`) and **VMess AEAD** (`XoVmessAeadStream` with FIPS 202 SHAKE128 length masking and response header authentication).
+  - Added async `reqwest` **WebDAV** (`GET`/`PUT`) and **S3 / Cloudflare R2** (SigV4 `GET`/`PUT`) HTTP transport clients in `crates/xo-sync/src/transport.rs`.
+  - Updated `frb_get_capabilities` to honestly report `tier2_protocols: false` until TUIC v5 QUIC pool & WireGuard L3 relay are attached.
+  - Added `⚠ 跳过证书校验` warning badges on Nodes UI and a global **全局强制校验证书** toggle in Settings.
+- **P3 iOS VPN Permission & Tunnel Lifecycle, Dependency Cleanup & Test Coverage**:
+  - Added `ios/Runner/Runner.entitlements`, `ios/Runner/AppDelegate.swift` (`com.kanso.app/vpn` `NETunnelProviderManager` permission prompt + `startVpnTunnel`/`stopVpnTunnel`), and wired proactive iOS VPN permission request on launch + connection toggle in Flutter.
+  - Added optional iOS `includeAllNetworks` toggle in `TunnelSettingsBuilder.swift` and Settings; blocked direct `ipwho.is` fallback in `KansoIpService.fetch` while proxy is active/connecting.
+  - Removed residual `liquid_glass_widgets` dependency and legacy `kanso_ui_compat_bridge.dart`; added unit test suite `test/kanso_security_and_state_test.dart`.
+
 ## [0.1.25] — Anti-DPI TLS Fragmentation, RFC 9637 ECH, CSPRNG XHTTP Padding, 4 MiB BDP Sockets & iOS Link Fix
 
 ### Highlights

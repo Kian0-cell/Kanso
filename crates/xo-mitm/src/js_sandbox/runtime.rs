@@ -108,6 +108,16 @@ impl XoJsVm {
                  Object.defineProperty(globalThis, 'SharedArrayBuffer', { value: undefined, writable: false, configurable: false, enumerable: false }); } catch (_) {}",
             );
 
+            // Bind SSRF URL validator directly into sandbox so `$httpClient` / `$task.fetch`
+            // enforce scheme, loopback, Fake-IP, and private-network blocks at runtime.
+            let validate_url_fn = rquickjs::Function::new(ctx.clone(), |url: String| -> bool {
+                crate::js_sandbox::host_http::validate_subrequest_url(&url, false).is_ok()
+            })
+            .map_err(|e| XoError::MitmJsError(format!("bind ssrf validator: {e}")))?;
+            ctx.globals()
+                .set("__xo_validate_http_url", validate_url_fn)
+                .map_err(|e| XoError::MitmJsError(format!("set ssrf validator: {e}")))?;
+
             // Bind bounded KV read/write bridge functions without exposing filesystem/env.
             let store_get_val = rquickjs::Function::new(ctx.clone(), {
                 let ns = namespace.to_owned();

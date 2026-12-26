@@ -19,6 +19,12 @@ pub struct XoWfpKillSwitch {
     _engine: crate::win_raii::win::XoFwpmEngine,
 }
 
+// SAFETY: Win32 WFP engine handles (`HANDLE` returned by `FwpmEngineOpen0`) are
+// process-wide kernel handles safe to move across threads and close via `FwpmEngineClose0`.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+unsafe impl Send for XoWfpKillSwitch {}
+
 #[cfg(not(windows))]
 pub struct XoWfpKillSwitch;
 

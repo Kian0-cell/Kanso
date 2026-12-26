@@ -1,8 +1,10 @@
 //! Anti-SSRF & anti-recursion validator for script `$httpClient` / `$task.fetch` calls.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::time::Duration;
 
 use ipnet::Ipv4Net;
+use tokio::net::{TcpStream, lookup_host};
 use xo_core::XoError;
 
 /// Internal header injected on sandbox outbound requests to prevent MITM re-entry loops.
@@ -99,4 +101,93 @@ fn is_forbidden_v6(ip: Ipv6Addr) -> bool {
     let is_unique_local = (seg0 & 0xfe00) == 0xfc00;
     let is_link_local = (seg0 & 0xffc0) == 0xfe80;
     ip.is_loopback() || ip.is_unspecified() || is_unique_local || is_link_local
+}
+
+/// Resolve `(host, port)` and verify **every** returned `SocketAddr` against
+/// `is_forbidden_ip` to defeat DNS rebinding (TOCTOU) attacks.
+pub async fn resolve_and_validate_socket_addrs(
+    host: &str,
+    port: u16,
+    allow_private: bool,
+) -> Result<Vec<SocketAddr>, XoError> {
+    let resolved: Vec<SocketAddr> = lookup_host((host, port))
+        .await
+        .map_err(|e| XoError::MitmSsrfBlocked(format!("DNS resolve '{host}:{port}' failed: {e}")))?
+        .collect();
+    if resolved.is_empty() {
+        return Err(XoError::MitmSsrfBlocked(format!(
+            "DNS resolve '{host}:{port}' returned zero addresses"
+        )));
+    }
+    if !allow_private {
+        for addr in &resolved {
+            if is_forbidden_ip(addr.ip()) {
+                return Err(XoError::MitmSsrfBlocked(format!(
+                    "resolved IP '{}' for host '{host}' blocked by SSRF policy (DNS rebinding guard)",
+                    addr.ip()
+                )));
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// Validate a script subrequest URL, resolve DNS, reject if any returned IP is forbidden,
+/// and dial **directly to the validated pinned `SocketAddr`** so a second DNS lookup
+/// cannot rebind to a private/loopback/Fake-IP address.
+pub async fn safe_connect_tcp(
+    raw_url: &str,
+    allow_private: bool,
+    timeout: Duration,
+) -> Result<(TcpStream, SocketAddr, String, u16), XoError> {
+    let (host, port) = validate_subrequest_url(raw_url, allow_private)?;
+    let addrs = resolve_and_validate_socket_addrs(&host, port, allow_private).await?;
+    let mut last_err = None;
+    for addr in addrs {
+        match tokio::time::timeout(timeout, TcpStream::connect(addr)).await {
+            Ok(Ok(stream)) => return Ok((stream, addr, host, port)),
+            Ok(Err(e)) => last_err = Some(e.to_string()),
+            Err(_) => last_err = Some(format!("connect {addr} timed out")),
+        }
+    }
+    Err(XoError::MitmSsrfBlocked(format!(
+        "safe_connect_tcp failed for '{host}:{port}': {}",
+        last_err.unwrap_or_else(|| "no reachable address".into())
+    )))
+}
+
+/// Validate an HTTP redirect `Location` target against the same SSRF policy so
+/// 301/302/303/307/308 responses cannot bounce into loopback, RFC1918, or Fake-IP.
+pub fn validate_redirect_location(
+    location: &str,
+    current_url: &str,
+    allow_private: bool,
+) -> Result<(String, u16), XoError> {
+    let trimmed = location.trim();
+    if trimmed.contains("://") {
+        validate_subrequest_url(trimmed, allow_private)
+    } else if let Some(rest) = trimmed.strip_prefix("//") {
+        let scheme = current_url
+            .split_once("://")
+            .map_or("https", |(s, _)| s);
+        validate_subrequest_url(&format!("{scheme}://{rest}"), allow_private)
+    } else {
+        // Relative redirect stays on the already-validated origin.
+        validate_subrequest_url(current_url, allow_private)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn dns_rebinding_guard_blocks_loopback_and_redirects() {
+        assert!(resolve_and_validate_socket_addrs("127.0.0.1", 80, false).await.is_err());
+        assert!(resolve_and_validate_socket_addrs("198.18.0.1", 80, false).await.is_err());
+        assert!(validate_redirect_location("http://127.0.0.1:8080/admin", "https://example.com", false).is_err());
+        assert!(validate_redirect_location("http://198.18.0.5/secret", "https://example.com", false).is_err());
+        assert!(validate_redirect_location("https://example.com/v2", "https://example.com/v1", false).is_ok());
+        assert!(validate_redirect_location("/v2", "https://example.com/v1", false).is_ok());
+    }
 }

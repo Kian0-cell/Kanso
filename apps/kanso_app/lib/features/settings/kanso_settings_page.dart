@@ -560,6 +560,38 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                   ),
                 ),
               ),
+              KansoSettingsRow(
+                leading: _leadingIcon(
+                  context,
+                  Icons.verified_user_outlined,
+                  tint: t.statusGood,
+                ),
+                title: '全局强制校验证书',
+                subtitle: '忽略订阅中的 insecure / allowInsecure 字段，防止中间人劫持',
+                effect: KansoSettingEffect.reconnect,
+                trailing: KansoToggleSwitch(
+                  value: s.enforceTlsCertVerify,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(enforceTlsCertVerify: v),
+                  ),
+                ),
+              ),
+              KansoSettingsRow(
+                leading: _leadingIcon(
+                  context,
+                  Icons.shield_outlined,
+                  tint: t.accent,
+                ),
+                title: 'iOS 严格全局隧道 (includeAllNetworks)',
+                subtitle: '强制接管全部苹果系统流量（开启后可能影响 AirPlay 与推送通知）',
+                effect: KansoSettingEffect.reconnect,
+                trailing: KansoToggleSwitch(
+                  value: s.iosStrictAllNetworks,
+                  onChanged: (v) => notifier.updateSettings(
+                    (cur) => cur.copyWith(iosStrictAllNetworks: v),
+                  ),
+                ),
+              ),
             ],
           ),
         ],

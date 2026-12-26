@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../design/kanso_design.dart';
@@ -146,6 +148,69 @@ class KansoProxyNode {
   final String? speedError;
   final DateTime? lastTestedAt;
   final List<double> sparkline;
+
+  /// Returns `true` when the underlying node JSON declares `skip_cert_verify == true`
+  /// (e.g. imported from an untrusted subscription with `insecure=1` / `allowInsecure=true`).
+  bool get skipsCertVerify {
+    if (nodeJson.isEmpty) return false;
+    try {
+      final decoded = jsonDecode(nodeJson);
+      if (decoded is! Map<String, dynamic>) return false;
+      final spec = decoded['spec'];
+      if (spec is! Map<String, dynamic>) return false;
+      final sec = spec['security'];
+      if (sec is Map<String, dynamic>) {
+        if (sec['skip_cert_verify'] == true) return true;
+        final tls = sec['Tls'] ?? sec['tls'];
+        if (tls is Map<String, dynamic> && tls['skip_cert_verify'] == true) {
+          return true;
+        }
+      }
+      final proto = spec['protocol'];
+      if (proto is Map<String, dynamic>) {
+        for (final v in proto.values) {
+          if (v is Map<String, dynamic> && v['skip_cert_verify'] == true) {
+            return true;
+          }
+        }
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  /// Return `nodeJson` with `skip_cert_verify` forced to `false` when
+  /// [enforceTlsCertVerify] is enabled in global Settings.
+  String sanitizedNodeJson({required bool enforceTlsCertVerify}) {
+    if (!enforceTlsCertVerify || !skipsCertVerify) return nodeJson;
+    try {
+      final decoded = jsonDecode(nodeJson);
+      if (decoded is! Map<String, dynamic>) return nodeJson;
+      final spec = decoded['spec'];
+      if (spec is Map<String, dynamic>) {
+        final sec = spec['security'];
+        if (sec is Map<String, dynamic>) {
+          if (sec.containsKey('skip_cert_verify')) {
+            sec['skip_cert_verify'] = false;
+          }
+          final tls = sec['Tls'] ?? sec['tls'];
+          if (tls is Map<String, dynamic> && tls.containsKey('skip_cert_verify')) {
+            tls['skip_cert_verify'] = false;
+          }
+        }
+        final proto = spec['protocol'];
+        if (proto is Map<String, dynamic>) {
+          for (final v in proto.values) {
+            if (v is Map<String, dynamic> && v.containsKey('skip_cert_verify')) {
+              v['skip_cert_verify'] = false;
+            }
+          }
+        }
+      }
+      return jsonEncode(decoded);
+    } catch (_) {
+      return nodeJson;
+    }
+  }
 
   KansoProxyNode copyWithProbe(KansoNodeProbeResult probe) {
     final nextSpark = <double>[
@@ -452,6 +517,8 @@ class KansoSettingsState {
     this.cleanupOnExit = true,
     this.disableSmhnr = false,
     this.wfpKillSwitch = false,
+    this.enforceTlsCertVerify = false,
+    this.iosStrictAllNetworks = false,
     this.launchMinimized = false,
     this.gameBypassList = const <String>[],
     this.themeMode = ThemeMode.system,
@@ -481,6 +548,10 @@ class KansoSettingsState {
   final bool cleanupOnExit;
   final bool disableSmhnr;
   final bool wfpKillSwitch;
+  /// Force TLS certificate verification globally, ignoring subscription `insecure=1`.
+  final bool enforceTlsCertVerify;
+  /// iOS `NEPacketTunnelNetworkSettings.includeAllNetworks` strict mode.
+  final bool iosStrictAllNetworks;
   final bool launchMinimized;
   final List<String> gameBypassList;
   final ThemeMode themeMode;
@@ -511,6 +582,8 @@ class KansoSettingsState {
     bool? cleanupOnExit,
     bool? disableSmhnr,
     bool? wfpKillSwitch,
+    bool? enforceTlsCertVerify,
+    bool? iosStrictAllNetworks,
     bool? launchMinimized,
     List<String>? gameBypassList,
     ThemeMode? themeMode,
@@ -540,6 +613,8 @@ class KansoSettingsState {
       cleanupOnExit: cleanupOnExit ?? this.cleanupOnExit,
       disableSmhnr: disableSmhnr ?? this.disableSmhnr,
       wfpKillSwitch: wfpKillSwitch ?? this.wfpKillSwitch,
+      enforceTlsCertVerify: enforceTlsCertVerify ?? this.enforceTlsCertVerify,
+      iosStrictAllNetworks: iosStrictAllNetworks ?? this.iosStrictAllNetworks,
       launchMinimized: launchMinimized ?? this.launchMinimized,
       gameBypassList: gameBypassList ?? this.gameBypassList,
       themeMode: themeMode ?? this.themeMode,

@@ -21,6 +21,7 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         let runMode = (cfgDict["run_mode"] as? UInt8) ?? 0
         let mtu = (cfgDict["mtu"] as? Int) ?? 1400
         let enableIPv6 = (cfgDict["enable_ipv6"] as? Bool) ?? true
+        let includeAllNetworks = (cfgDict["include_all_networks"] as? Bool) ?? false
 
         // 1) Set up packet bridge & XoCoreClient (zero SQLite, zero YAML parsing here!).
         var bridgeRef: PacketBridge?
@@ -40,7 +41,8 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
 
         let settings = TunnelSettingsBuilder.build(
             mtu: mtu,
-            ipv6Strategy: enableIPv6 ? .capture : .blockPhysicalV6
+            ipv6Strategy: enableIPv6 ? .capture : .blockPhysicalV6,
+            includeAllNetworks: includeAllNetworks
         )
 
         setTunnelNetworkSettings(settings) { [weak self] error in

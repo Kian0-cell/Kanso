@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../app/kanso_platform_bridge.dart';
 import '../design/kanso_design.dart';
 import 'kanso_ip_info.dart';
 import 'kanso_local_store.dart';
@@ -512,11 +513,25 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       clearBanner: true,
     );
 
+    if (!kIsWeb && Platform.isIOS) {
+      final perm = await KansoPlatformBridge.requestIosVpnPermission();
+      if (!perm.granted) {
+        state = state.copyWith(
+          connectionState: KansoConnectionVisualState.error,
+          lastBannerMessage:
+              '需要授予 iOS VPN 权限才能代理流量${perm.error != null ? '（${perm.error}）' : ''}，请在系统弹窗点击「允许」',
+        );
+        return;
+      }
+    }
+
     final httpPort = state.settings.localMixedPort;
     final socksPort = httpPort + 1;
     try {
       final started = await bridge.startProxy(
-        nodeJson: node.nodeJson,
+        nodeJson: node.sanitizedNodeJson(
+          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+        ),
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
@@ -532,6 +547,24 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           server: '127.0.0.1:${started.httpPort}',
         );
         sysProxyOn = true;
+      } else if (!kIsWeb && Platform.isIOS) {
+        final modeIdx = switch (state.runMode) {
+          KansoRunMode.rule => 0,
+          KansoRunMode.global => 1,
+          KansoRunMode.direct => 2,
+        };
+        final vpnRes = await KansoPlatformBridge.startIosVpnTunnel(
+          sharedDir: state.storageInfo?.sharedExchangeDir ?? '',
+          runMode: modeIdx,
+          enableIpv6:
+              state.settings.ipv6Policy != KansoIpv6Policy.ipv4OnlyBlockV6,
+          includeAllNetworks: state.settings.iosStrictAllNetworks,
+        );
+        if (!vpnRes.ok && vpnRes.error != null) {
+          state = state.copyWith(
+            lastBannerMessage: 'iOS VPN 隧道启动提示：${vpnRes.error}',
+          );
+        }
       }
 
       _baseUpBytes = state.totalUpBytes;
@@ -599,7 +632,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(isHotReloading: true);
     try {
       final res = await bridge.hotReloadProxy(
-        nodeJson: node.nodeJson,
+        nodeJson: node.sanitizedNodeJson(
+          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+        ),
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
@@ -632,7 +667,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final httpPort = state.settings.localMixedPort;
     try {
       final started = await bridge.startProxy(
-        nodeJson: node.nodeJson,
+        nodeJson: node.sanitizedNodeJson(
+          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+        ),
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
@@ -667,6 +704,8 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       try {
         await bridge.applySystemProxy(enable: false, server: '');
       } catch (_) {}
+    } else if (!kIsWeb && Platform.isIOS) {
+      await KansoPlatformBridge.stopIosVpnTunnel();
     }
     state = state.copyWith(
       connectionState: KansoConnectionVisualState.disconnected,
@@ -1217,17 +1256,25 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(ipMasked: !state.ipMasked);
   }
 
-  Future<void> refreshIpInfo({int? proxyPortOverride}) async {
+  Future<void> refreshIpInfo({
+    int? proxyPortOverride,
+    bool allowDirectFallback = false,
+  }) async {
     if (state.ipRefreshing && proxyPortOverride == null) return;
     state = state.copyWith(ipRefreshing: true);
+    final proxyActive =
+        state.connectionState == KansoConnectionVisualState.connected ||
+            state.connectionState == KansoConnectionVisualState.connecting;
     final effectivePort = proxyPortOverride ??
-        (state.connectionState == KansoConnectionVisualState.connected
-            ? state.settings.localMixedPort
-            : null);
+        (proxyActive ? state.settings.localMixedPort : null);
+    final requireProxy = proxyActive &&
+        !allowDirectFallback &&
+        state.runMode != KansoRunMode.direct;
     final snap = await KansoIpService.fetch(
       proxyPort: (effectivePort != null && effectivePort > 0)
           ? effectivePort
           : null,
+      requireProxy: requireProxy,
     );
     state = state.copyWith(ipInfo: snap, ipRefreshing: false);
   }

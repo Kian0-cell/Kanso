@@ -622,6 +622,32 @@ fn agree_private_x25519(
     Ok(res)
 }
 
+const GREASE_TABLE: [u16; 16] = [
+    0x0a0a, 0x1a1a, 0x2a2a, 0x3a3a, 0x4a4a, 0x5a5a, 0x6a6a, 0x7a7a, 0x8a8a, 0x9a9a, 0xaaaa, 0xbaba,
+    0xcaca, 0xdada, 0xeaea, 0xfafa,
+];
+
+fn pick_distinct_grease_values() -> [u16; 5] {
+    let mut rnd = [0u8; 8];
+    let _ = getrandom::fill(&mut rnd);
+    let mut out = [0x0a0au16; 5];
+    let mut base = (rnd[0] & 0x0f) as usize;
+    for (idx, slot) in out.iter_mut().enumerate() {
+        let step = 1 + ((rnd.get(idx + 1).copied().unwrap_or(1) & 0x03) as usize);
+        base = (base + step) & 0x0f;
+        *slot = GREASE_TABLE[base];
+    }
+    out
+}
+
+fn push_ext(list: &mut Vec<Vec<u8>>, ext_type: u16, data: &[u8]) {
+    let mut buf = Vec::with_capacity(4 + data.len());
+    buf.extend_from_slice(&ext_type.to_be_bytes());
+    buf.extend_from_slice(&(data.len() as u16).to_be_bytes());
+    buf.extend_from_slice(data);
+    list.push(buf);
+}
+
 #[allow(clippy::too_many_arguments)]
 fn build_tls13_reality_client_hello(
     cfg: &XoRealityConfig,
@@ -632,89 +658,213 @@ fn build_tls13_reality_client_hello(
     auth_key: &[u8; 32],
     unix_ts_secs: u32,
 ) -> Result<Vec<u8>, XoError> {
-    let mut exts = Vec::with_capacity(mlkem768_ek.map_or(256, |e| e.len() + 384));
+    let profile = &cfg.profile;
+    let [grease_cs, grease_group, grease_ver, grease_ext1, grease_ext2] =
+        pick_distinct_grease_values();
 
-    // server_name (0x0000)
-    let sni_b = cfg.sni.as_bytes();
-    let sni_entry_len = 3 + sni_b.len();
-    exts.extend_from_slice(&0x0000u16.to_be_bytes());
-    exts.extend_from_slice(&((2 + sni_entry_len) as u16).to_be_bytes());
-    exts.extend_from_slice(&(sni_entry_len as u16).to_be_bytes());
-    exts.push(0x00);
-    exts.extend_from_slice(&(sni_b.len() as u16).to_be_bytes());
-    exts.extend_from_slice(sni_b);
+    let mut core_exts: Vec<Vec<u8>> = Vec::with_capacity(18);
 
-    // supported_versions (0x002b): TLS 1.3 only
-    exts.extend_from_slice(&[0x00, 0x2b, 0x00, 0x03, 0x02, 0x03, 0x04]);
-
-    // signature_algorithms (0x000d)
-    let sig_algs: [u16; 4] = [0x0807, 0x0403, 0x0804, 0x0503]; // ed25519, ecdsa_p256, rsa_pss_sha256, ecdsa_p384
-    let sa_len = sig_algs.len() * 2;
-    exts.extend_from_slice(&0x000du16.to_be_bytes());
-    exts.extend_from_slice(&((2 + sa_len) as u16).to_be_bytes());
-    exts.extend_from_slice(&(sa_len as u16).to_be_bytes());
-    for s in sig_algs {
-        exts.extend_from_slice(&s.to_be_bytes());
+    // 1. server_name (0x0000)
+    {
+        let sni_b = cfg.sni.as_bytes();
+        let sni_entry_len = 3 + sni_b.len();
+        let mut data = Vec::with_capacity(2 + sni_entry_len);
+        data.extend_from_slice(&(sni_entry_len as u16).to_be_bytes());
+        data.push(0x00);
+        data.extend_from_slice(&(sni_b.len() as u16).to_be_bytes());
+        data.extend_from_slice(sni_b);
+        push_ext(&mut core_exts, 0x0000, &data);
     }
 
-    // supported_groups (0x000a): X25519MLKEM768 FIRST per Xray >= v26.9.8
-    let mut groups = Vec::with_capacity(3);
-    if mlkem768_ek.is_some() {
-        groups.push(GROUP_X25519_MLKEM768);
-    }
-    groups.push(GROUP_X25519);
-    groups.push(GROUP_SECP256R1);
-    let g_len = groups.len() * 2;
-    exts.extend_from_slice(&0x000au16.to_be_bytes());
-    exts.extend_from_slice(&((2 + g_len) as u16).to_be_bytes());
-    exts.extend_from_slice(&(g_len as u16).to_be_bytes());
-    for g in groups {
-        exts.extend_from_slice(&g.to_be_bytes());
+    // 2. extended_master_secret (0x0017) + renegotiation_info (0xff01) + session_ticket (0x0023)
+    push_ext(&mut core_exts, 0x0017, &[]);
+    push_ext(&mut core_exts, 0xff01, &[0x00]);
+    push_ext(&mut core_exts, 0x0023, &[]);
+
+    // 3. supported_versions (0x002b): GREASE (if enabled) + TLS 1.3 (+ TLS 1.2 for browser parity)
+    {
+        let mut vers = Vec::with_capacity(6);
+        if profile.enable_grease {
+            vers.extend_from_slice(&grease_ver.to_be_bytes());
+        }
+        vers.extend_from_slice(&0x0304u16.to_be_bytes());
+        vers.extend_from_slice(&0x0303u16.to_be_bytes());
+        let mut data = Vec::with_capacity(1 + vers.len());
+        data.push(vers.len() as u8);
+        data.extend_from_slice(&vers);
+        push_ext(&mut core_exts, 0x002b, &data);
     }
 
-    // psk_key_exchange_modes (0x002d)
-    exts.extend_from_slice(&[0x00, 0x2d, 0x00, 0x02, 0x01, 0x01]);
+    // 4. signature_algorithms (0x000d): honor profile + guarantee Ed25519 (0x0807) for REALITY
+    {
+        let mut sig_algs = profile.signature_algorithms.clone();
+        if sig_algs.is_empty() {
+            sig_algs.extend_from_slice(&[0x0403, 0x0804, 0x0401, 0x0503, 0x0805, 0x0501]);
+        }
+        if !sig_algs.contains(&0x0807) {
+            sig_algs.push(0x0807);
+        }
+        let mut data = Vec::with_capacity(2 + sig_algs.len() * 2);
+        data.extend_from_slice(&((sig_algs.len() * 2) as u16).to_be_bytes());
+        for s in sig_algs {
+            data.extend_from_slice(&s.to_be_bytes());
+        }
+        push_ext(&mut core_exts, 0x000d, &data);
+    }
 
-    // key_share (0x0033): X25519MLKEM768 FIRST, then X25519
-    let mut ks_entries = Vec::with_capacity(mlkem768_ek.map_or(40, |e| e.len() + 80));
-    if let Some(ek) = mlkem768_ek {
-        let share_len = ek.len() + x25519_pub.len();
-        ks_entries.extend_from_slice(&GROUP_X25519_MLKEM768.to_be_bytes());
-        ks_entries.extend_from_slice(&(share_len as u16).to_be_bytes());
-        ks_entries.extend_from_slice(ek);
+    // 5. supported_groups (0x000a): GREASE (if enabled) + X25519MLKEM768 FIRST + X25519 + profile curves
+    {
+        let mut groups = Vec::with_capacity(6);
+        if profile.enable_grease {
+            groups.push(grease_group);
+        }
+        if mlkem768_ek.is_some() {
+            groups.push(GROUP_X25519_MLKEM768);
+        }
+        groups.push(GROUP_X25519);
+        for &g in &profile.supported_groups {
+            if g != GROUP_X25519_MLKEM768 && g != GROUP_X25519 && !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+        if !groups.contains(&GROUP_SECP256R1) {
+            groups.push(GROUP_SECP256R1);
+        }
+        let mut data = Vec::with_capacity(2 + groups.len() * 2);
+        data.extend_from_slice(&((groups.len() * 2) as u16).to_be_bytes());
+        for g in groups {
+            data.extend_from_slice(&g.to_be_bytes());
+        }
+        push_ext(&mut core_exts, 0x000a, &data);
+    }
+
+    // 6. ec_point_formats (0x000b) + status_request (0x0005) + signed_certificate_timestamp (0x0012)
+    push_ext(&mut core_exts, 0x000b, &[0x01, 0x00]);
+    push_ext(&mut core_exts, 0x0005, &[0x01, 0x00, 0x00, 0x00, 0x00]);
+    push_ext(&mut core_exts, 0x0012, &[]);
+
+    // 7. psk_key_exchange_modes (0x002d)
+    push_ext(&mut core_exts, 0x002d, &[0x01, 0x01]);
+
+    // 8. key_share (0x0033): GREASE 1-byte share (if enabled) + X25519MLKEM768 + X25519
+    {
+        let mut ks_entries = Vec::with_capacity(mlkem768_ek.map_or(48, |e| e.len() + 88));
+        if profile.enable_grease {
+            ks_entries.extend_from_slice(&grease_group.to_be_bytes());
+            ks_entries.extend_from_slice(&1u16.to_be_bytes());
+            ks_entries.push(0x00);
+        }
+        if let Some(ek) = mlkem768_ek {
+            let share_len = ek.len() + x25519_pub.len();
+            ks_entries.extend_from_slice(&GROUP_X25519_MLKEM768.to_be_bytes());
+            ks_entries.extend_from_slice(&(share_len as u16).to_be_bytes());
+            ks_entries.extend_from_slice(ek);
+            ks_entries.extend_from_slice(x25519_pub);
+        }
+        ks_entries.extend_from_slice(&GROUP_X25519.to_be_bytes());
+        ks_entries.extend_from_slice(&(x25519_pub.len() as u16).to_be_bytes());
         ks_entries.extend_from_slice(x25519_pub);
+        let mut data = Vec::with_capacity(2 + ks_entries.len());
+        data.extend_from_slice(&(ks_entries.len() as u16).to_be_bytes());
+        data.extend_from_slice(&ks_entries);
+        push_ext(&mut core_exts, 0x0033, &data);
     }
-    ks_entries.extend_from_slice(&GROUP_X25519.to_be_bytes());
-    ks_entries.extend_from_slice(&(x25519_pub.len() as u16).to_be_bytes());
-    ks_entries.extend_from_slice(x25519_pub);
-    exts.extend_from_slice(&0x0033u16.to_be_bytes());
-    exts.extend_from_slice(&((2 + ks_entries.len()) as u16).to_be_bytes());
-    exts.extend_from_slice(&(ks_entries.len() as u16).to_be_bytes());
-    exts.extend_from_slice(&ks_entries);
 
-    // ALPN (0x0010)
+    // 9. ALPN (0x0010)
+    let mut has_h2 = false;
     if !alpn_list.is_empty() {
         let mut alpn_bytes = Vec::new();
         for p in alpn_list {
+            if p == "h2" {
+                has_h2 = true;
+            }
             if !p.is_empty() && p.len() <= 255 {
                 alpn_bytes.push(p.len() as u8);
                 alpn_bytes.extend_from_slice(p.as_bytes());
             }
         }
         if !alpn_bytes.is_empty() {
-            exts.extend_from_slice(&0x0010u16.to_be_bytes());
-            exts.extend_from_slice(&((2 + alpn_bytes.len()) as u16).to_be_bytes());
-            exts.extend_from_slice(&(alpn_bytes.len() as u16).to_be_bytes());
-            exts.extend_from_slice(&alpn_bytes);
+            let mut data = Vec::with_capacity(2 + alpn_bytes.len());
+            data.extend_from_slice(&(alpn_bytes.len() as u16).to_be_bytes());
+            data.extend_from_slice(&alpn_bytes);
+            push_ext(&mut core_exts, 0x0010, &data);
         }
     }
 
-    // TLS 1.3 cipher suites
-    let suites: [u16; 3] = [
+    // 10. compress_certificate (0x001b, RFC 8879) — Chrome: brotli(2), Safari: zlib(1)
+    if !profile.cert_compression.is_empty() {
+        let alg_bytes = profile.cert_compression.len() * 2;
+        let mut data = Vec::with_capacity(1 + alg_bytes);
+        data.push(alg_bytes as u8);
+        for &alg in &profile.cert_compression {
+            data.extend_from_slice(&alg.to_be_bytes());
+        }
+        push_ext(&mut core_exts, 0x001b, &data);
+    }
+
+    // 11. application_settings (0x4469, ALPS) for Chrome profiles negotiating h2
+    if has_h2 && profile.id.starts_with("chrome") {
+        // supported_protocols: length(2) + [len("h2")=2, b"h2"]
+        push_ext(&mut core_exts, 0x4469, &[0x00, 0x03, 0x02, b'h', b'2']);
+    }
+
+    // Chrome 110+ extension order permutation (CSPRNG Fisher-Yates).
+    if profile.permute_extensions && core_exts.len() > 1 {
+        let mut shuffle_rnd = vec![0u8; core_exts.len()];
+        let _ = getrandom::fill(&mut shuffle_rnd);
+        for i in (1..core_exts.len()).rev() {
+            let r = usize::from(shuffle_rnd.get(i).copied().unwrap_or(0));
+            let j = r % (i + 1);
+            core_exts.swap(i, j);
+        }
+    }
+
+    // Assemble final extension wire buffer: leading GREASE + core_exts + trailing GREASE.
+    let mut exts = Vec::with_capacity(mlkem768_ek.map_or(384, |e| e.len() + 512));
+    if profile.enable_grease {
+        exts.extend_from_slice(&grease_ext1.to_be_bytes());
+        exts.extend_from_slice(&0u16.to_be_bytes());
+    }
+    for ext in &core_exts {
+        exts.extend_from_slice(ext);
+    }
+    if profile.enable_grease {
+        exts.extend_from_slice(&grease_ext2.to_be_bytes());
+        exts.extend_from_slice(&1u16.to_be_bytes());
+        exts.push(0x00);
+    }
+
+    // Cipher suites: optional GREASE + TLS 1.3 core + browser profile suites.
+    let mut suites: Vec<u16> = Vec::with_capacity(profile.cipher_suites.len() + 4);
+    if profile.enable_grease {
+        suites.push(grease_cs);
+    }
+    for &cs in &profile.cipher_suites {
+        if !suites.contains(&cs) {
+            suites.push(cs);
+        }
+    }
+    for required in [
         CS_AES_128_GCM_SHA256,
         CS_AES_256_GCM_SHA384,
         CS_CHACHA20_POLY1305_SHA256,
-    ];
+    ] {
+        if !suites.contains(&required) {
+            suites.push(required);
+        }
+    }
+
+    // RFC 7685 padding (0x0015): avoid 256..=511 byte ClientHello middlebox bug (Chrome parity).
+    if profile.enable_padding_rfc7685 {
+        let body_len_without_pad = 2 + 32 + 1 + 32 + 2 + suites.len() * 2 + 2 + 2 + exts.len();
+        if (256..=511).contains(&body_len_without_pad) {
+            let pad_data_len = 512usize.saturating_sub(body_len_without_pad).saturating_sub(4);
+            exts.extend_from_slice(&0x0015u16.to_be_bytes());
+            exts.extend_from_slice(&(pad_data_len as u16).to_be_bytes());
+            exts.resize(exts.len() + pad_data_len, 0x00);
+        }
+    }
+
     let mut body = Vec::with_capacity(96 + exts.len());
     body.extend_from_slice(&[0x03, 0x03]); // legacy_version TLS 1.2
     body.extend_from_slice(client_random);

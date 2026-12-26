@@ -2,11 +2,9 @@ import 'dart:io' show Platform;
 
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../adapters/kanso_ui_compat_bridge.dart';
 import '../design/kanso_design.dart';
 import '../l10n/generated/kanso_localizations.dart';
 import '../state/kanso_providers.dart';
@@ -101,28 +99,25 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
     if (mounted && rt != _reduceTransparency) {
       setState(() => _reduceTransparency = rt);
     }
+    if (!kIsWeb && Platform.isIOS) {
+      // Proactively request iOS VPN configuration permission on first launch so
+      // turning on the proxy takes effect immediately.
+      await KansoPlatformBridge.requestIosVpnPermission();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final (themeMode, accentPreset, glassMode, localeCode, onboardingCompleted) =
-        ref.watch(
+    final (themeMode, accentPreset, localeCode, onboardingCompleted) = ref.watch(
       kansoAppProvider.select(
         (s) => (
           s.settings.themeMode,
           s.settings.accentPreset,
-          s.settings.glassMode,
           s.settings.localeCode,
           s.onboardingCompleted,
         ),
       ),
     );
-    final platformBrightness = MediaQuery.platformBrightnessOf(context);
-    final effectiveBrightness = switch (themeMode) {
-      ThemeMode.light => Brightness.light,
-      ThemeMode.dark => Brightness.dark,
-      ThemeMode.system => platformBrightness,
-    };
     final highContrast = MediaQuery.highContrastOf(context);
     final lightTheme = KansoTheme.light(
       accentPreset: accentPreset,
@@ -132,52 +127,33 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
       accentPreset: accentPreset,
       highContrast: highContrast,
     );
-    final activeTokens = effectiveBrightness == Brightness.dark
-        ? KansoThemeTokens.dark(
-            accentPreset: accentPreset,
-            highContrast: highContrast,
-          )
-        : KansoThemeTokens.light(
-            accentPreset: accentPreset,
-            highContrast: highContrast,
-          );
 
-    return wrapKansoLiquidGlass(
-      brightness: effectiveBrightness,
-      accentColor: activeTokens.accent,
-      canvasColor: activeTokens.canvas,
-      surfaceColor: activeTokens.surface,
-      respectSystemAccessibility: true,
-      initialQuality: GlassQuality.standard,
-      reduceTransparency: _reduceTransparency ||
-          glassMode == KansoGlassMaterialMode.solid,
-      child: MaterialApp(
-        title: 'Kanso',
-        debugShowCheckedModeBanner: false,
-        theme: lightTheme,
-        darkTheme: darkTheme,
-        themeMode: themeMode,
-        locale: Locale(localeCode),
-        supportedLocales: KansoLocalizations.supportedLocales,
-        localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
-          KansoLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        home: _trayMode
-            ? KansoTrayPopoverView(
-                onExpandMainWindow: _exitTrayMode,
-                onQuit: _quitApp,
-              )
-            : (!onboardingCompleted
-                ? KansoOnboardingFlow(
-                    onComplete: () =>
-                        ref.read(kansoAppProvider.notifier).completeOnboarding(),
-                  )
-                : KansoShell(
-                    reduceTransparency: _reduceTransparency,
-                    onRequestTrayMode: _enterTrayMode,
-                  )),
-      ),
+    return MaterialApp(
+      title: 'Kanso',
+      debugShowCheckedModeBanner: false,
+      theme: lightTheme,
+      darkTheme: darkTheme,
+      themeMode: themeMode,
+      locale: Locale(localeCode),
+      supportedLocales: KansoLocalizations.supportedLocales,
+      localizationsDelegates: const <LocalizationsDelegate<dynamic>>[
+        KansoLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      home: _trayMode
+          ? KansoTrayPopoverView(
+              onExpandMainWindow: _exitTrayMode,
+              onQuit: _quitApp,
+            )
+          : (!onboardingCompleted
+              ? KansoOnboardingFlow(
+                  onComplete: () =>
+                      ref.read(kansoAppProvider.notifier).completeOnboarding(),
+                )
+              : KansoShell(
+                  reduceTransparency: _reduceTransparency,
+                  onRequestTrayMode: _enterTrayMode,
+                )),
     );
   }
 }

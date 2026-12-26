@@ -3,16 +3,23 @@
 pub mod header;
 pub mod kdf;
 
+use std::io;
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use tokio::io::AsyncWriteExt;
+use aes_gcm::aead::{Aead, KeyInit};
+use aes_gcm::{Aes128Gcm, Nonce as AesNonce};
+use chacha20poly1305::{ChaCha20Poly1305, Nonce as ChaChaNonce};
+use sha2::{Digest, Sha256};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use uuid::Uuid;
 use xo_core::XoError;
 
 use crate::addr::XoEndpoint;
 use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoSecurity, XoStream, XoTransport, XoUdpRelay};
-use header::{XoVmessSecurity, seal_vmess_aead_header};
+use header::{XoVmessSecurity, open_vmess_response_header, seal_vmess_aead_header};
 
 /// VMess AEAD outbound connector.
 pub struct XoVmessOutbound {
@@ -102,7 +109,14 @@ impl XoOutbound for XoVmessOutbound {
             )?;
             stream.write_all(&sealed.wire_bytes).await?;
             stream.flush().await?;
-            Ok(stream)
+            let wrapped = XoVmessAeadStream::new(
+                stream,
+                self.security_cipher,
+                sealed.req_key,
+                sealed.req_iv,
+                sealed.resp_auth_v,
+            )?;
+            Ok(Box::new(wrapped) as Box<dyn XoStream>)
         })
     }
 
@@ -115,5 +129,507 @@ impl XoOutbound for XoVmessOutbound {
                 "VMess UDP relay requires session codec binding".into(),
             ))
         })
+    }
+}
+
+enum VmessChunkCipher {
+    Aes128Gcm(Box<Aes128Gcm>),
+    ChaCha20Poly1305(Box<ChaCha20Poly1305>),
+    Plain,
+}
+
+impl VmessChunkCipher {
+    fn from_security(sec: XoVmessSecurity, key_16: &[u8; 16]) -> Result<Self, XoError> {
+        match sec {
+            XoVmessSecurity::Aes128Gcm => {
+                let c = Aes128Gcm::new_from_slice(key_16)
+                    .map_err(|_| XoError::InvalidConfig("vmess aes-128-gcm key init".into()))?;
+                Ok(Self::Aes128Gcm(Box::new(c)))
+            }
+            XoVmessSecurity::ChaCha20Poly1305 => {
+                let k1 = md5_16(key_16);
+                let k2 = md5_16(&k1);
+                let mut key32 = [0u8; 32];
+                key32[..16].copy_from_slice(&k1);
+                key32[16..].copy_from_slice(&k2);
+                let c = ChaCha20Poly1305::new_from_slice(&key32)
+                    .map_err(|_| XoError::InvalidConfig("vmess chacha20 key init".into()))?;
+                Ok(Self::ChaCha20Poly1305(Box::new(c)))
+            }
+            XoVmessSecurity::None | XoVmessSecurity::Zero => Ok(Self::Plain),
+        }
+    }
+
+    fn is_aead(&self) -> bool {
+        !matches!(self, Self::Plain)
+    }
+
+    fn seal(&self, count: u16, iv: &[u8; 16], plain: &[u8]) -> Result<Vec<u8>, io::Error> {
+        let mut nonce = [0u8; 12];
+        nonce[..2].copy_from_slice(&count.to_be_bytes());
+        nonce[2..12].copy_from_slice(&iv[2..12]);
+        match self {
+            Self::Aes128Gcm(c) => c
+                .encrypt(&AesNonce::from(nonce), plain)
+                .map_err(|_| io::Error::other("vmess aes-128-gcm seal failed")),
+            Self::ChaCha20Poly1305(c) => c
+                .encrypt(&ChaChaNonce::from(nonce), plain)
+                .map_err(|_| io::Error::other("vmess chacha20 seal failed")),
+            Self::Plain => Ok(plain.to_vec()),
+        }
+    }
+
+    fn open(&self, count: u16, iv: &[u8; 16], ct: &[u8]) -> Result<Vec<u8>, io::Error> {
+        let mut nonce = [0u8; 12];
+        nonce[..2].copy_from_slice(&count.to_be_bytes());
+        nonce[2..12].copy_from_slice(&iv[2..12]);
+        match self {
+            Self::Aes128Gcm(c) => c
+                .decrypt(&AesNonce::from(nonce), ct)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "vmess aes-128-gcm open failed")),
+            Self::ChaCha20Poly1305(c) => c
+                .decrypt(&ChaChaNonce::from(nonce), ct)
+                .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "vmess chacha20 open failed")),
+            Self::Plain => Ok(ct.to_vec()),
+        }
+    }
+}
+
+fn md5_16(input: &[u8]) -> [u8; 16] {
+    use md5::Digest as _;
+    let d = md5::Md5::digest(input);
+    let mut out = [0u8; 16];
+    out.copy_from_slice(d.as_slice());
+    out
+}
+
+fn sha256_16(input: &[u8]) -> [u8; 16] {
+    let d = Sha256::digest(input);
+    let mut out = [0u8; 16];
+    if let Some(s) = d.as_slice().get(..16) {
+        out.copy_from_slice(s);
+    }
+    out
+}
+
+/// Minimal FIPS 202 SHAKE128 XOF stream for VMess AEAD `Opt(M)` chunk length masking.
+struct ShakeMask {
+    state: [u64; 25],
+    buf: [u8; 168],
+    pos: usize,
+}
+
+impl ShakeMask {
+    fn new(iv: &[u8; 16]) -> Self {
+        const RATE: usize = 168;
+        let mut block = [0u8; RATE];
+        block[..16].copy_from_slice(iv);
+        block[16] = 0x1f;
+        block[RATE - 1] |= 0x80;
+        let mut state = [0u64; 25];
+        for (i, chunk) in block.chunks_exact(8).enumerate() {
+            let mut b = [0u8; 8];
+            b.copy_from_slice(chunk);
+            state[i] ^= u64::from_le_bytes(b);
+        }
+        keccak_f1600(&mut state);
+        let mut buf = [0u8; RATE];
+        for (i, w) in state.iter().take(RATE / 8).enumerate() {
+            buf[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+        }
+        Self { state, buf, pos: 0 }
+    }
+
+    fn next_u16(&mut self) -> u16 {
+        let b0 = self.next_byte();
+        let b1 = self.next_byte();
+        u16::from_be_bytes([b0, b1])
+    }
+
+    fn next_byte(&mut self) -> u8 {
+        if self.pos >= 168 {
+            keccak_f1600(&mut self.state);
+            for (i, w) in self.state.iter().take(21).enumerate() {
+                self.buf[i * 8..i * 8 + 8].copy_from_slice(&w.to_le_bytes());
+            }
+            self.pos = 0;
+        }
+        let b = self.buf[self.pos];
+        self.pos += 1;
+        b
+    }
+}
+
+fn keccak_f1600(st: &mut [u64; 25]) {
+    const RC: [u64; 24] = [
+        0x0000_0000_0000_0001, 0x0000_0000_0000_8082, 0x8000_0000_0000_808a,
+        0x8000_0000_8000_8000, 0x0000_0000_0000_808b, 0x0000_0000_8000_0001,
+        0x8000_0000_8000_8081, 0x8000_0000_0000_8009, 0x0000_0000_0000_008a,
+        0x0000_0000_0000_0088, 0x0000_0000_8000_8009, 0x0000_0000_8000_000a,
+        0x0000_0000_8000_808b, 0x8000_0000_0000_008b, 0x8000_0000_0000_8089,
+        0x8000_0000_0000_8003, 0x8000_0000_0000_8002, 0x8000_0000_0000_0080,
+        0x0000_0000_0000_800a, 0x8000_0000_8000_000a, 0x8000_0000_8000_8081,
+        0x8000_0000_0000_8080, 0x0000_0000_8000_0001, 0x8000_0000_8000_8008,
+    ];
+    const RHO: [u32; 24] = [
+        1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44,
+    ];
+    const PI: [usize; 24] = [
+        10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1,
+    ];
+
+    for &rc in &RC {
+        let mut c = [0u64; 5];
+        for x in 0..5 {
+            c[x] = st[x] ^ st[x + 5] ^ st[x + 10] ^ st[x + 15] ^ st[x + 20];
+        }
+        for x in 0..5 {
+            let t = c[(x + 4) % 5] ^ c[(x + 1) % 5].rotate_left(1);
+            for y in (0..25).step_by(5) {
+                st[y + x] ^= t;
+            }
+        }
+        let mut last = st[1];
+        for i in 0..24 {
+            let j = PI[i];
+            let tmp = st[j];
+            st[j] = last.rotate_left(RHO[i]);
+            last = tmp;
+        }
+        for y in (0..25).step_by(5) {
+            let t = [st[y], st[y + 1], st[y + 2], st[y + 3], st[y + 4]];
+            for x in 0..5 {
+                st[y + x] = t[x] ^ ((!t[(x + 1) % 5]) & t[(x + 2) % 5]);
+            }
+        }
+        st[0] ^= rc;
+    }
+}
+
+enum VmessReadPhase {
+    RespLenHdr { buf: [u8; 18], pos: usize },
+    RespBodyHdr { enc_len_18: [u8; 18], buf: Vec<u8>, pos: usize },
+    ChunkLen { buf: [u8; 2], pos: usize },
+    ChunkBody { buf: Vec<u8>, pos: usize },
+    Eof,
+}
+
+/// Framed VMess AEAD data-plane stream (`AES-128-GCM` / `ChaCha20-Poly1305` / `none`).
+pub struct XoVmessAeadStream {
+    inner: Box<dyn XoStream>,
+    req_iv: [u8; 16],
+    resp_key: [u8; 16],
+    resp_iv: [u8; 16],
+    expected_resp_v: u8,
+    tx_cipher: VmessChunkCipher,
+    rx_cipher: VmessChunkCipher,
+    tx_mask: ShakeMask,
+    rx_mask: ShakeMask,
+    tx_count: u16,
+    rx_count: u16,
+    // Read buffers
+    read_phase: VmessReadPhase,
+    read_plain: Vec<u8>,
+    read_plain_off: usize,
+    // Write buffers
+    write_buf: Vec<u8>,
+    write_off: usize,
+    eof_sent: bool,
+}
+
+impl XoVmessAeadStream {
+    /// Wrap a post-header VMess transport stream with AEAD chunk encryption & response verification.
+    pub fn new(
+        inner: Box<dyn XoStream>,
+        security: XoVmessSecurity,
+        req_key: [u8; 16],
+        req_iv: [u8; 16],
+        expected_resp_v: u8,
+    ) -> Result<Self, XoError> {
+        let resp_key = sha256_16(&req_key);
+        let resp_iv = sha256_16(&req_iv);
+        let tx_cipher = VmessChunkCipher::from_security(security, &req_key)?;
+        let rx_cipher = VmessChunkCipher::from_security(security, &resp_key)?;
+        Ok(Self {
+            inner,
+            req_iv,
+            resp_key,
+            resp_iv,
+            expected_resp_v,
+            tx_cipher,
+            rx_cipher,
+            tx_mask: ShakeMask::new(&req_iv),
+            rx_mask: ShakeMask::new(&resp_iv),
+            tx_count: 0,
+            rx_count: 0,
+            read_phase: VmessReadPhase::RespLenHdr {
+                buf: [0u8; 18],
+                pos: 0,
+            },
+            read_plain: Vec::new(),
+            read_plain_off: 0,
+            write_buf: Vec::new(),
+            write_off: 0,
+            eof_sent: false,
+        })
+    }
+
+    fn encode_chunk(&mut self, plain: &[u8]) -> Result<Vec<u8>, io::Error> {
+        let ct = self.tx_cipher.seal(self.tx_count, &self.req_iv, plain)?;
+        self.tx_count = self.tx_count.wrapping_add(1);
+        let wire_len = u16::try_from(ct.len())
+            .map_err(|_| io::Error::other("vmess chunk exceeds u16"))?;
+        let masked_len = wire_len ^ self.tx_mask.next_u16();
+        let mut out = Vec::with_capacity(2 + ct.len());
+        out.extend_from_slice(&masked_len.to_be_bytes());
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+}
+
+impl AsyncRead for XoVmessAeadStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        loop {
+            if this.read_plain_off < this.read_plain.len() {
+                let rem = this.read_plain.get(this.read_plain_off..).unwrap_or(&[]);
+                let take = rem.len().min(buf.remaining());
+                if let Some(slice) = rem.get(..take) {
+                    buf.put_slice(slice);
+                    this.read_plain_off = this.read_plain_off.saturating_add(take);
+                }
+                if this.read_plain_off >= this.read_plain.len() {
+                    this.read_plain.clear();
+                    this.read_plain_off = 0;
+                }
+                return Poll::Ready(Ok(()));
+            }
+
+            match &mut this.read_phase {
+                VmessReadPhase::Eof => return Poll::Ready(Ok(())),
+                VmessReadPhase::RespLenHdr { buf: hdr, pos } => {
+                    let mut rbuf = ReadBuf::new(&mut hdr[*pos..]);
+                    match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(())) => {
+                            let n = rbuf.filled().len();
+                            if n == 0 {
+                                this.read_phase = VmessReadPhase::Eof;
+                                return Poll::Ready(Ok(()));
+                            }
+                            *pos += n;
+                            if *pos < 18 {
+                                continue;
+                            }
+                            let enc_len_18 = *hdr;
+                            // Standard VMess AEAD response header body is 4B plaintext + 16B tag = 20B.
+                            this.read_phase = VmessReadPhase::RespBodyHdr {
+                                enc_len_18,
+                                buf: vec![0u8; 20],
+                                pos: 0,
+                            };
+                        }
+                    }
+                }
+                VmessReadPhase::RespBodyHdr {
+                    enc_len_18,
+                    buf: body,
+                    pos,
+                } => {
+                    let mut rbuf = ReadBuf::new(&mut body[*pos..]);
+                    match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(())) => {
+                            let n = rbuf.filled().len();
+                            if n == 0 {
+                                this.read_phase = VmessReadPhase::Eof;
+                                return Poll::Ready(Ok(()));
+                            }
+                            *pos += n;
+                            if *pos < body.len() {
+                                continue;
+                            }
+                            let v = open_vmess_response_header(
+                                &this.resp_key,
+                                &this.resp_iv,
+                                enc_len_18,
+                                body,
+                            )
+                            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                            if v != this.expected_resp_v {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "VMess response auth_v mismatch",
+                                )));
+                            }
+                            this.read_phase = VmessReadPhase::ChunkLen {
+                                buf: [0u8; 2],
+                                pos: 0,
+                            };
+                        }
+                    }
+                }
+                VmessReadPhase::ChunkLen { buf: lbuf, pos } => {
+                    let mut rbuf = ReadBuf::new(&mut lbuf[*pos..]);
+                    match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(())) => {
+                            let n = rbuf.filled().len();
+                            if n == 0 {
+                                this.read_phase = VmessReadPhase::Eof;
+                                return Poll::Ready(Ok(()));
+                            }
+                            *pos += n;
+                            if *pos < 2 {
+                                continue;
+                            }
+                            let masked = u16::from_be_bytes(*lbuf);
+                            let len = usize::from(masked ^ this.rx_mask.next_u16());
+                            let tag_len = if this.rx_cipher.is_aead() { 16 } else { 0 };
+                            if len == tag_len {
+                                // Zero-length EOF chunk
+                                this.read_phase = VmessReadPhase::Eof;
+                                return Poll::Ready(Ok(()));
+                            }
+                            if len < tag_len {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "VMess chunk length smaller than AEAD tag",
+                                )));
+                            }
+                            this.read_phase = VmessReadPhase::ChunkBody {
+                                buf: vec![0u8; len],
+                                pos: 0,
+                            };
+                        }
+                    }
+                }
+                VmessReadPhase::ChunkBody { buf: cbuf, pos } => {
+                    let mut rbuf = ReadBuf::new(&mut cbuf[*pos..]);
+                    match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                        Poll::Pending => return Poll::Pending,
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(())) => {
+                            let n = rbuf.filled().len();
+                            if n == 0 {
+                                this.read_phase = VmessReadPhase::Eof;
+                                return Poll::Ready(Ok(()));
+                            }
+                            *pos += n;
+                            if *pos < cbuf.len() {
+                                continue;
+                            }
+                            let plain = this.rx_cipher.open(this.rx_count, &this.resp_iv, cbuf)?;
+                            this.rx_count = this.rx_count.wrapping_add(1);
+                            this.read_plain = plain;
+                            this.read_plain_off = 0;
+                            this.read_phase = VmessReadPhase::ChunkLen {
+                                buf: [0u8; 2],
+                                pos: 0,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl AsyncWrite for XoVmessAeadStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        while this.write_off < this.write_buf.len() {
+            let rem = this.write_buf.get(this.write_off..).unwrap_or(&[]);
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "VMess inner write returned 0",
+                    )));
+                }
+                Poll::Ready(Ok(n)) => {
+                    this.write_off = this.write_off.saturating_add(n);
+                }
+            }
+        }
+        this.write_buf.clear();
+        this.write_off = 0;
+
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+        let chunk_len = buf.len().min(16_000);
+        let chunk = buf.get(..chunk_len).unwrap_or(&[]);
+        this.write_buf = this.encode_chunk(chunk)?;
+        this.write_off = 0;
+
+        while this.write_off < this.write_buf.len() {
+            let rem = this.write_buf.get(this.write_off..).unwrap_or(&[]);
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
+                Poll::Pending => break,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(0)) => break,
+                Poll::Ready(Ok(n)) => {
+                    this.write_off = this.write_off.saturating_add(n);
+                }
+            }
+        }
+        if this.write_off >= this.write_buf.len() {
+            this.write_buf.clear();
+            this.write_off = 0;
+        }
+        Poll::Ready(Ok(chunk_len))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        while this.write_off < this.write_buf.len() {
+            let rem = this.write_buf.get(this.write_off..).unwrap_or(&[]);
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(0)) => {
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::WriteZero,
+                        "VMess flush write returned 0",
+                    )));
+                }
+                Poll::Ready(Ok(n)) => {
+                    this.write_off = this.write_off.saturating_add(n);
+                }
+            }
+        }
+        this.write_buf.clear();
+        this.write_off = 0;
+        Pin::new(&mut this.inner).poll_flush(cx)
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        if !this.eof_sent {
+            if let Ok(eof_chunk) = this.encode_chunk(&[]) {
+                this.write_buf.extend_from_slice(&eof_chunk);
+            }
+            this.eof_sent = true;
+        }
+        match Pin::new(&mut *this).poll_flush(cx) {
+            Poll::Pending => return Poll::Pending,
+            Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+            Poll::Ready(Ok(())) => {}
+        }
+        Pin::new(&mut this.inner).poll_shutdown(cx)
     }
 }

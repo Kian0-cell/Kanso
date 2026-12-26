@@ -32,13 +32,21 @@ pub struct XoHelperConfig {
     pub console_mode: bool,
 }
 
+/// Resolve the default protected path to `wintun.dll` co-located beside `xo-helper.exe`.
+#[must_use]
+pub fn default_wintun_dll_path() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|dir| dir.join("wintun.dll")))
+}
+
 impl Default for XoHelperConfig {
     fn default() -> Self {
         Self {
             pipe_name: XO_WINDOWS_PIPE_DEFAULT.to_owned(),
             shared_dir: PathBuf::from(r"C:\ProgramData\Kanso\exchange"),
             helper_data_dir: PathBuf::from(r"C:\ProgramData\Kanso\helper"),
-            wintun_dll_path: None,
+            wintun_dll_path: default_wintun_dll_path(),
             wintun_ring_bytes: 0x80_0000, // 8 MiB
             kill_switch: false,
             allow_lan: true,

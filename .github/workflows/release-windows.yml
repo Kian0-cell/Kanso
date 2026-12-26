@@ -27,6 +27,22 @@ jobs:
           flutter-version: "3.50.3"
       - name: Build xo-helper (Release)
         run: cargo build -p xo-helper --release
+      - name: Fetch official signed wintun.dll (v0.14.1 amd64)
+        shell: pwsh
+        run: |
+          $wintunZip = "target\wintun-0.14.1.zip"
+          $wintunDir = "target\wintun-extract"
+          Invoke-WebRequest -Uri "https://www.wintun.net/builds/wintun-0.14.1.zip" -OutFile $wintunZip
+          $zipHash = (Get-FileHash -Algorithm SHA256 $wintunZip).Hash.ToLower()
+          if ($zipHash -ne "07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51") {
+            throw "wintun-0.14.1.zip SHA-256 mismatch: $zipHash"
+          }
+          Expand-Archive -Force -Path $wintunZip -DestinationPath $wintunDir
+          Copy-Item -Force "$wintunDir\wintun\bin\amd64\wintun.dll" "target\release\wintun.dll"
+          $sig = Get-AuthenticodeSignature "target\release\wintun.dll"
+          if ($sig.Status -ne "Valid") {
+            throw "wintun.dll Authenticode signature invalid: $($sig.Status)"
+          }
       - name: Build Kanso Windows (Release)
         working-directory: apps/kanso_app
         run: |
@@ -47,7 +63,7 @@ jobs:
         env:
           TARGET_TAG: ${{ inputs.release_tag || github.ref_name }}
         run: |
-          $ver = if ($env:TARGET_TAG -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.1.25" }
+          $ver = if ($env:TARGET_TAG -match '^v?(\d+\.\d+\.\d+)') { $Matches[1] } else { "0.1.26" }
           $iscc = Get-Command iscc.exe -ErrorAction SilentlyContinue
           if (-not $iscc) {
             $candidate = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
@@ -72,6 +88,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path "dist\Kanso-Windows-x64-Portable" | Out-Null
           Copy-Item -Recurse -Force "apps/kanso_app/build/windows/x64/runner/Release/*" "dist\Kanso-Windows-x64-Portable\"
           Copy-Item -Force "target/release/xo-helper.exe" "dist\Kanso-Windows-x64-Portable\"
+          Copy-Item -Force "target/release/wintun.dll" "dist\Kanso-Windows-x64-Portable\"
           $zipPath = "dist\Kanso-Windows-x64-Portable.zip"
           Compress-Archive -Force -Path "dist\Kanso-Windows-x64-Portable\*" -DestinationPath $zipPath
           $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()

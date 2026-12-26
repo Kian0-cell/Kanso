@@ -133,15 +133,17 @@ pub const TUN_MAX_TCP_CONNS: usize = 2_048;
 pub const TUN_MAX_TCP_CONNS: usize = 256;
 
 /// Per-connection TCP RX ring buffer size inside `smoltcp`.
+/// Desktop uses 2 MiB so 200ms+ high-RTT links saturate multi-hundred-Mbps single streams.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const TUN_TCP_RX_BUF_BYTES: usize = 256 * 1024;
+pub const TUN_TCP_RX_BUF_BYTES: usize = 2 * 1024 * 1024;
 /// Per-connection TCP RX ring buffer size under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const TUN_TCP_RX_BUF_BYTES: usize = 32 * 1024;
 
 /// Per-connection TCP TX ring buffer size inside `smoltcp`.
+/// Desktop uses 2 MiB so 200ms+ high-RTT links saturate multi-hundred-Mbps single streams.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const TUN_TCP_TX_BUF_BYTES: usize = 256 * 1024;
+pub const TUN_TCP_TX_BUF_BYTES: usize = 2 * 1024 * 1024;
 /// Per-connection TCP TX ring buffer size under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const TUN_TCP_TX_BUF_BYTES: usize = 32 * 1024;

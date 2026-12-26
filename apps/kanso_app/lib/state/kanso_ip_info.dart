@@ -79,6 +79,7 @@ class KansoIpService {
 
   static Future<KansoIpSnapshot> fetch({
     int? proxyPort,
+    bool requireProxy = false,
     Duration timeout = const Duration(seconds: 6),
   }) async {
     final localIp = await _fetchLocalIpv4();
@@ -87,6 +88,13 @@ class KansoIpService {
         localIp: localIp,
         checkedAt: DateTime.now(),
         error: 'Web 环境不支持直查',
+      );
+    }
+    if (requireProxy && (proxyPort == null || proxyPort <= 0)) {
+      return KansoIpSnapshot(
+        localIp: localIp,
+        checkedAt: DateTime.now(),
+        error: '代理尚未就绪，已阻止直连探测',
       );
     }
 
