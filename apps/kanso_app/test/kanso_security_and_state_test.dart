@@ -225,4 +225,25 @@ void main() {
       expect(container.read(kansoAppProvider).overrideRules, isEmpty);
     });
   });
+
+  group('SI decimal bytes (GB) and network rate (Mbps) formatting', () {
+    test('formats bytes in base-1000 B/KB/MB/GB/TB', () {
+      expect(formatKansoBytes(null), equals('—'));
+      expect(formatKansoBytes(0), equals('0 B'));
+      expect(formatKansoBytes(999), equals('999 B'));
+      expect(formatKansoBytes(1000), equals('1.0 KB'));
+      expect(formatKansoBytes(1500 * 1000), equals('1.5 MB'));
+      expect(formatKansoBytes(1690 * 1000 * 1000), equals('1.69 GB'));
+      expect(formatKansoBytes(2 * 1000 * 1000 * 1000 * 1000), equals('2.00 TB'));
+    });
+
+    test('formats throughput in base-1000 bps/Kbps/Mbps/Gbps', () {
+      expect(formatKansoRate(null), equals('—'));
+      expect(formatKansoRate(0), equals('0 bps'));
+      expect(formatKansoRate(100), equals('800 bps'));
+      expect(formatKansoRate(125), equals('1.0 Kbps'));
+      expect(formatKansoRate(1250000), equals('10.0 Mbps'));
+      expect(formatKansoRate(125000000), equals('1.00 Gbps'));
+    });
+  });
 }

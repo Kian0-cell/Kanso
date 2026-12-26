@@ -420,9 +420,12 @@ class _KansoUpdateCardState extends State<KansoUpdateCard> {
 
   String _fmtBytes(int bytes) {
     if (bytes <= 0) return '0 B';
-    if (bytes < 1024) return '$bytes B';
-    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+    if (bytes < 1000) return '$bytes B';
+    if (bytes < 1000 * 1000) return '${(bytes / 1000).toStringAsFixed(1)} KB';
+    if (bytes < 1000 * 1000 * 1000) {
+      return '${(bytes / (1000 * 1000)).toStringAsFixed(1)} MB';
+    }
+    return '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(2)} GB';
   }
 
   @override

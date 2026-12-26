@@ -1439,7 +1439,7 @@ class _KansoActionButtonState extends State<KansoActionButton> {
 }
 
 /// Swiss-instrument split numeric readout: oversized bold tabular number +
-/// baseline-aligned muted unit (e.g. `188.8` + ` MiB`, `0` + ` B/s`).
+/// baseline-aligned muted unit (e.g. `188.8` + ` MB`, `0` + ` bps`).
 class KansoSplitMetric extends StatelessWidget {
   const KansoSplitMetric({
     super.key,

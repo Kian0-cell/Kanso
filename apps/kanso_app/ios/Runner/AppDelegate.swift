@@ -4,7 +4,7 @@ import UIKit
 import UserNotifications
 
 @main
-@objc class AppDelegate: FlutterAppDelegate, UNUserNotificationCenterDelegate {
+@objc class AppDelegate: FlutterAppDelegate {
     private var vpnChannel: FlutterMethodChannel?
     private var a11yChannel: FlutterMethodChannel?
     private var channelsRegistered = false
@@ -95,7 +95,7 @@ import UserNotifications
     }
 
     // Show local notification banners even while Kanso is in the foreground.
-    func userNotificationCenter(
+    override func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification,
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void

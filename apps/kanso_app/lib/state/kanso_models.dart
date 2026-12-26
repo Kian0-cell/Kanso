@@ -952,19 +952,32 @@ class KansoAppState {
   }
 }
 
-/// Format bytes concisely without inventing values when null.
+/// Format bytes concisely using SI decimal units (base 1000: B / KB / MB / GB / TB)
+/// without inventing values when null.
 String formatKansoBytes(int? bytes) {
   if (bytes == null) return '—';
-  if (bytes < 1024) return '$bytes B';
-  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KiB';
-  if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
+  if (bytes < 0) return '0 B';
+  if (bytes < 1000) return '$bytes B';
+  if (bytes < 1000 * 1000) return '${(bytes / 1000).toStringAsFixed(1)} KB';
+  if (bytes < 1000 * 1000 * 1000) {
+    return '${(bytes / (1000 * 1000)).toStringAsFixed(1)} MB';
   }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GiB';
+  if (bytes < 1000 * 1000 * 1000 * 1000) {
+    return '${(bytes / (1000 * 1000 * 1000)).toStringAsFixed(2)} GB';
+  }
+  return '${(bytes / (1000 * 1000 * 1000 * 1000)).toStringAsFixed(2)} TB';
 }
 
-/// Format throughput bps concisely without inventing values when null.
-String formatKansoRate(int? bps) {
-  if (bps == null) return '—';
-  return '${formatKansoBytes(bps)}/s';
+/// Format throughput (input in bytes/sec) as SI decimal bits/sec
+/// (`bps` / `Kbps` / `Mbps` / `Gbps`, base 1000) without inventing values when null.
+String formatKansoRate(int? bytesPerSec) {
+  if (bytesPerSec == null) return '—';
+  if (bytesPerSec <= 0) return '0 bps';
+  final bits = bytesPerSec * 8;
+  if (bits < 1000) return '$bits bps';
+  if (bits < 1000 * 1000) return '${(bits / 1000).toStringAsFixed(1)} Kbps';
+  if (bits < 1000 * 1000 * 1000) {
+    return '${(bits / (1000 * 1000)).toStringAsFixed(1)} Mbps';
+  }
+  return '${(bits / (1000 * 1000 * 1000)).toStringAsFixed(2)} Gbps';
 }

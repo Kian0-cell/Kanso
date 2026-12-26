@@ -1209,7 +1209,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       await for (final part in res.timeout(timeout)) {
         chunks.addAll(part);
         if (chunks.length > maxBytes) {
-          return (body: null, error: '订阅内容超过 16 MiB 安全上限');
+          return (body: null, error: '订阅内容超过 16 MB 安全上限');
         }
       }
       if (chunks.isEmpty) {

@@ -1020,7 +1020,7 @@ class _SpeedMetricCard extends StatelessWidget {
                   ),
                   const SizedBox(height: KansoSpacing.s12),
                   KansoSplitMetric(
-                    formatted: rateBps == null ? '0 B/s' : formatKansoRate(rateBps),
+                    formatted: rateBps == null ? '0 bps' : formatKansoRate(rateBps),
                     valueSize: 32,
                     unitSize: 13.5,
                   ),

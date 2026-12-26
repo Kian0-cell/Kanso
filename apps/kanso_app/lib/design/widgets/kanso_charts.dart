@@ -461,13 +461,16 @@ class _KansoLiveSpeedChartState extends State<KansoLiveSpeedChart> {
   double? _hoverNormX;
   double _lastWidth = 240.0;
 
-  String _fmtRate(double bps) {
-    if (bps <= 0) return '0 B/s';
-    if (bps < 1024) return '${bps.toStringAsFixed(0)} B/s';
-    final kb = bps / 1024;
-    if (kb < 1024) return '${kb.toStringAsFixed(1)} KiB/s';
-    final mb = kb / 1024;
-    return '${mb.toStringAsFixed(2)} MiB/s';
+  String _fmtRate(double bytesPerSec) {
+    if (bytesPerSec <= 0) return '0 bps';
+    final bits = bytesPerSec * 8;
+    if (bits < 1000) return '${bits.toStringAsFixed(0)} bps';
+    final kbps = bits / 1000;
+    if (kbps < 1000) return '${kbps.toStringAsFixed(1)} Kbps';
+    final mbps = kbps / 1000;
+    if (mbps < 1000) return '${mbps.toStringAsFixed(1)} Mbps';
+    final gbps = mbps / 1000;
+    return '${gbps.toStringAsFixed(2)} Gbps';
   }
 
   @override
