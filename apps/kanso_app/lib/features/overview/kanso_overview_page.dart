@@ -627,47 +627,37 @@ class _HeroIpCardState extends State<_HeroIpCard> {
     }
 
     return KansoSolidCard(
-      padding: const EdgeInsets.all(KansoSpacing.s20),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: <Widget>[
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: <Widget>[
-                Row(
+      padding: EdgeInsets.zero,
+      glowColor: isConnected ? statusColor : t.accent,
+      enableBorderBeam: isConnected || isConnecting,
+      child: KansoMeshAuraBackground(
+        active: isConnected || isConnecting,
+        tint: statusColor,
+        motionTier: state.settings.motionTier,
+        child: Padding(
+          padding: const EdgeInsets.all(KansoSpacing.s20),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: <Widget>[
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: <Widget>[
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 9,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: statusColor.withValues(alpha: 0.13),
-                        borderRadius: BorderRadius.circular(KansoRadii.pill),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          KansoPulseDot(
+                    Row(
+                      children: <Widget>[
+                        KansoShimmerBadge(
+                          label: statusText,
+                          color: statusColor,
+                          active: isConnected || isConnecting,
+                          motionTier: state.settings.motionTier,
+                          leading: KansoPulseDot(
                             size: 6,
                             active: isConnected || isConnecting,
                             color: statusColor,
                             motionTier: state.settings.motionTier,
                           ),
-                          const SizedBox(width: 5),
-                          Text(
-                            statusText,
-                            style: KansoTypography.badgeMicro(statusColor)
-                                .copyWith(
-                              fontSize: 11.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                        ),
                     const SizedBox(width: 8),
                     KansoAnimatedPress(
                       onTap: widget.onToggleMask,
@@ -700,31 +690,49 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                           ),
                         ),
                       ),
+                    if (ip?.ipAttributeBadge != null) ...<Widget>[
+                      const SizedBox(width: 6),
+                      Tooltip(
+                        message:
+                            '${ip!.asnCode != null ? '${ip.asnCode} · ' : ''}${ip.ipAttributeBadge}',
+                        child: KansoRuleChip(
+                          label: ip.ipAttributeBadge!,
+                          tone: ip.isDatacenter || ip.ipOriginLabel == '广播'
+                              ? KansoStatusKind.warn
+                              : (ip.ipTypeLabel == '家庭宽带' ||
+                                      ip.ipOriginLabel == '原生'
+                                  ? KansoStatusKind.good
+                                  : KansoStatusKind.neutral),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: KansoSpacing.s16),
                 Row(
                   children: <Widget>[
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: t.accentSoft,
-                        shape: BoxShape.circle,
-                      ),
-                      child: state.ipRefreshing
-                          ? Padding(
-                              padding: const EdgeInsets.all(13),
+                    SizedBox(
+                      width: 54,
+                      height: 54,
+                      child: Stack(
+                        alignment: Alignment.center,
+                        children: <Widget>[
+                          KansoStatusOrb(
+                            state: state.connectionState,
+                            size: 54,
+                            motionTier: state.settings.motionTier,
+                          ),
+                          if (state.ipRefreshing)
+                            SizedBox(
+                              width: 18,
+                              height: 18,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
-                                color: t.accent,
+                                color: t.onAccent,
                               ),
-                            )
-                          : Icon(
-                              Icons.public_rounded,
-                              size: 24,
-                              color: t.accent,
                             ),
+                        ],
+                      ),
                     ),
                     const SizedBox(width: 14),
                     Expanded(
@@ -900,6 +908,8 @@ class _HeroIpCardState extends State<_HeroIpCard> {
           ),
         ],
       ),
+        ),
+      ),
     );
   }
 }
@@ -927,60 +937,111 @@ class _SpeedMetricCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.kanso;
     return KansoSolidCard(
-      padding: const EdgeInsets.all(KansoSpacing.s16),
+      padding: EdgeInsets.zero,
+      glowColor: tint,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: <Widget>[
-          Row(
-            children: <Widget>[
-              Container(
-                width: 26,
-                height: 26,
-                decoration: BoxDecoration(
-                  color: tint.withValues(alpha: 0.14),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(icon, size: 14, color: tint),
+          // BoardUI / Awesmos luminous top accent hairline
+          Container(
+            height: 2,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: <Color>[
+                  tint.withValues(alpha: 0.0),
+                  tint.withValues(alpha: 0.85),
+                  tint.withValues(alpha: 0.0),
+                ],
               ),
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: KansoTypography.bodySecondary(t.textSecondary)
-                    .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(KansoSpacing.s16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: <Widget>[
+                  Row(
+                    children: <Widget>[
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: ShapeDecoration(
+                          color: tint.withValues(alpha: 0.16),
+                          shape: KansoShapes.squircle(
+                            9,
+                            side: BorderSide(
+                              color: tint.withValues(alpha: 0.35),
+                              width: 0.8,
+                            ),
+                          ),
+                        ),
+                        child: Icon(icon, size: 15, color: tint),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        label,
+                        style: KansoTypography.bodySecondary(t.textSecondary)
+                            .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tint.withValues(alpha: 0.11),
+                              borderRadius:
+                                  BorderRadius.circular(KansoRadii.pill),
+                              border: Border.all(
+                                color: tint.withValues(alpha: 0.24),
+                                width: 0.7,
+                              ),
+                            ),
+                            child: Text(
+                              '峰值 ${formatKansoRate(peakBps)}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: KansoTypography.codeMono(tint).copyWith(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: KansoSpacing.s12),
+                  KansoSplitMetric(
+                    formatted: rateBps == null ? '0 B/s' : formatKansoRate(rateBps),
+                    valueSize: 32,
+                    unitSize: 13.5,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '累计 ${formatKansoBytes(totalBytes)}',
+                    style: KansoTypography.codeMono(t.textTertiary)
+                        .copyWith(fontSize: 11.5),
+                  ),
+                  const SizedBox(height: KansoSpacing.s12),
+                  KansoSparkline(
+                    samples: samples,
+                    width: double.infinity,
+                    height: 54,
+                    color: tint,
+                    interactive: true,
+                    formatValue: (v) => formatKansoRate(v.round()),
+                  ),
+                ],
               ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  '峰值 ${formatKansoRate(peakBps)}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.right,
-                  style: KansoTypography.codeMono(t.textTertiary)
-                      .copyWith(fontSize: 11),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: KansoSpacing.s12),
-          KansoSplitMetric(
-            formatted: rateBps == null ? '0 B/s' : formatKansoRate(rateBps),
-            valueSize: 32,
-            unitSize: 13.5,
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '累计 ${formatKansoBytes(totalBytes)}',
-            style: KansoTypography.codeMono(t.textTertiary)
-                .copyWith(fontSize: 11.5),
-          ),
-          const SizedBox(height: KansoSpacing.s12),
-          KansoSparkline(
-            samples: samples,
-            width: double.infinity,
-            height: 40,
-            color: tint,
-          ),
+            ),
         ],
       ),
     );
@@ -1124,6 +1185,8 @@ class _QuickSwitchCard extends StatelessWidget {
         horizontal: KansoSpacing.s16,
         vertical: KansoSpacing.s12,
       ),
+      selected: value && activeHighlight,
+      glowColor: value ? t.accent : null,
       onTap: () => onChanged(!value),
       child: Row(
         children: <Widget>[
@@ -1134,6 +1197,15 @@ class _QuickSwitchCard extends StatelessWidget {
             decoration: BoxDecoration(
               color: badgeBg,
               borderRadius: BorderRadius.circular(12),
+              boxShadow: value
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: t.accent.withValues(alpha: 0.34),
+                        blurRadius: 12,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
             ),
             child: Icon(icon, size: 18, color: badgeFg),
           ),

@@ -537,6 +537,9 @@ class KansoPersistedSnapshot {
         'minimizeToTrayOnClose': s.minimizeToTrayOnClose,
         'sidebarCollapsed': s.sidebarCollapsed,
         'maxHistoryEvents': s.maxHistoryEvents,
+        'trafficChartMode': s.trafficChartMode.name,
+        'enforceTlsCertVerify': s.enforceTlsCertVerify,
+        'iosStrictAllNetworks': s.iosStrictAllNetworks,
       };
 
   static KansoSettingsState _settingsFromJson(Map<String, Object?> m) {
@@ -623,6 +626,16 @@ class KansoPersistedSnapshot {
                   m['maxHistoryEvents'] == 5000)
           ? m['maxHistoryEvents'] as int
           : defaults.maxHistoryEvents,
+      trafficChartMode: KansoTrafficChartMode.values.firstWhere(
+        (v) => v.name == m['trafficChartMode'],
+        orElse: () => defaults.trafficChartMode,
+      ),
+      enforceTlsCertVerify: m['enforceTlsCertVerify'] is bool
+          ? m['enforceTlsCertVerify'] as bool
+          : defaults.enforceTlsCertVerify,
+      iosStrictAllNetworks: m['iosStrictAllNetworks'] is bool
+          ? m['iosStrictAllNetworks'] as bool
+          : defaults.iosStrictAllNetworks,
     );
   }
 

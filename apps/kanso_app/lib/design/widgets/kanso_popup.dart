@@ -1159,6 +1159,21 @@ class _KansoToggleSwitchState extends State<KansoToggleSwitch> {
                     ? t.accent
                     : (_hovered ? t.surfaceElevated : t.surfaceSubtle),
                 borderRadius: BorderRadius.circular(KansoRadii.pill),
+                border: Border.all(
+                  color: widget.value
+                      ? t.accent.withValues(alpha: 0.6)
+                      : (_hovered ? t.glassRim : t.borderHairline),
+                  width: 0.8,
+                ),
+                boxShadow: widget.value
+                    ? <BoxShadow>[
+                        BoxShadow(
+                          color: t.accent.withValues(alpha: _hovered ? 0.38 : 0.24),
+                          blurRadius: _hovered ? 12 : 8,
+                          offset: const Offset(0, 2),
+                        ),
+                      ]
+                    : null,
               ),
               child: AnimatedAlign(
                 duration: dur,

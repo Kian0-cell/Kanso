@@ -987,6 +987,39 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                 effect: KansoSettingEffect.hotReload,
               ),
               KansoSettingsRow(
+                leading: _leadingIcon(context, Icons.donut_large_rounded),
+                title: '总览流量分布图模式',
+                subtitle: switch (s.trafficChartMode) {
+                  KansoTrafficChartMode.upDown => '按上传 / 下载双通道分段展示',
+                  KansoTrafficChartMode.proxyDirect => '按代理 / 直连分流占比展示',
+                  KansoTrafficChartMode.fourWay => '四段全维展示（代理下载/上传 · 直连下载/上传）',
+                },
+                trailing: SizedBox(
+                  width: 240,
+                  child: KansoSegmentedPill<KansoTrafficChartMode>(
+                    height: 30,
+                    items: const <KansoSegmentItem<KansoTrafficChartMode>>[
+                      KansoSegmentItem(
+                        value: KansoTrafficChartMode.upDown,
+                        label: '上传/下载',
+                      ),
+                      KansoSegmentItem(
+                        value: KansoTrafficChartMode.proxyDirect,
+                        label: '代理/直连',
+                      ),
+                      KansoSegmentItem(
+                        value: KansoTrafficChartMode.fourWay,
+                        label: '全维4段',
+                      ),
+                    ],
+                    selected: s.trafficChartMode,
+                    onChanged: (v) => notifier.updateSettings(
+                      (cur) => cur.copyWith(trafficChartMode: v),
+                    ),
+                  ),
+                ),
+              ),
+              KansoSettingsRow(
                 leading: _leadingIcon(context, Icons.history_rounded),
                 title: '最近请求保留上限',
                 subtitle: s.maxHistoryEvents == 0

@@ -1,6 +1,5 @@
 import 'dart:io' show Platform;
 
-import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -952,10 +951,18 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
         ),
         const SizedBox(height: KansoSpacing.s16),
 
-        // Hero Analytics Card (Radial Tick Gauge + Bar Chart)
+        // Hero Analytics Card (Mesh Aura + Border Beam + Radial Tick Gauge + Bar Chart)
         KansoSolidCard(
-          padding: const EdgeInsets.all(KansoSpacing.s20),
-          child: LayoutBuilder(
+          padding: EdgeInsets.zero,
+          glowColor: t.accent,
+          enableBorderBeam: totalBytes > 0,
+          child: KansoMeshAuraBackground(
+            active: totalBytes > 0,
+            tint: t.accent,
+            motionTier: state.settings.motionTier,
+            child: Padding(
+              padding: const EdgeInsets.all(KansoSpacing.s20),
+              child: LayoutBuilder(
             builder: (context, constraints) {
               final sideBySide = constraints.maxWidth >= 680;
               final leftSummary = Column(
@@ -1023,98 +1030,69 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
               );
 
               final hasLiveBuckets = windowBuckets.isNotEmpty;
+              final bucketByHour = <int, KansoHourlyBucket>{
+                for (final b in windowBuckets) b.hourBucket: b,
+              };
+              final List<KansoEvilBarPoint> barPoints;
+              if (state.statsWindow == KansoStatsWindow.day) {
+                // Continuous 24-hour axis for Today (00:00..23:00)
+                final startOfDay = DateTime(now.year, now.month, now.day);
+                final startHour = startOfDay.millisecondsSinceEpoch ~/ 3600000;
+                barPoints = <KansoEvilBarPoint>[
+                  for (var h = 0; h < 24; h++)
+                    () {
+                      final b = bucketByHour[startHour + h];
+                      return KansoEvilBarPoint(
+                        label: '${h.toString().padLeft(2, '0')}:00',
+                        download: (b?.bytesDown ?? 0).toDouble(),
+                        upload: (b?.bytesUp ?? 0).toDouble(),
+                      );
+                    }(),
+                ];
+              } else {
+                // Continuous 7-day (周) or 30-day (月) calendar axis (MM/DD)
+                final totalDays =
+                    state.statsWindow == KansoStatsWindow.week ? 7 : 30;
+                final todayStart = DateTime(now.year, now.month, now.day);
+                barPoints = <KansoEvilBarPoint>[
+                  for (var d = totalDays - 1; d >= 0; d--)
+                    () {
+                      final dayStart = todayStart.subtract(Duration(days: d));
+                      final dayStartHr =
+                          dayStart.millisecondsSinceEpoch ~/ 3600000;
+                      var downSum = 0;
+                      var upSum = 0;
+                      for (var h = 0; h < 24; h++) {
+                        final b = bucketByHour[dayStartHr + h];
+                        if (b != null) {
+                          downSum += b.bytesDown;
+                          upSum += b.bytesUp;
+                        }
+                      }
+                      return KansoEvilBarPoint(
+                        label:
+                            '${dayStart.month.toString().padLeft(2, '0')}/${dayStart.day.toString().padLeft(2, '0')}',
+                        download: downSum.toDouble(),
+                        upload: upSum.toDouble(),
+                      );
+                    }(),
+                ];
+              }
               final rightChart = SizedBox(
-                height: 170,
-                child: (rep == null || rep.entries.isEmpty) && !hasLiveBuckets
+                height: 196,
+                child: !hasLiveBuckets && (rep == null || rep.entries.isEmpty)
                     ? Center(
                         child: Text(
                           '暂无分时段统计柱图',
                           style: KansoTypography.bodySecondary(t.textTertiary),
                         ),
                       )
-                    : BarChart(
-                        BarChartData(
-                          gridData: FlGridData(
-                            show: true,
-                            drawVerticalLine: false,
-                            horizontalInterval: null,
-                            getDrawingHorizontalLine: (_) => FlLine(
-                              color: t.borderHairline,
-                              strokeWidth: 1,
-                              dashArray: const <int>[4, 4],
-                            ),
-                          ),
-                          borderData: FlBorderData(show: false),
-                          titlesData: const FlTitlesData(show: false),
-                          barTouchData: BarTouchData(
-                            enabled: true,
-                            touchTooltipData: BarTouchTooltipData(
-                              tooltipBorderRadius: BorderRadius.circular(10),
-                              tooltipPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              getTooltipColor: (_) => t.surfaceElevated,
-                              tooltipBorder: BorderSide(
-                                color: t.borderHairline,
-                                width: KansoRadii.hairlineWidth(context),
-                              ),
-                              getTooltipItem: (group, groupIndex, rod, rodIndex) {
-                                return BarTooltipItem(
-                                  formatKansoBytes(rod.toY.round()),
-                                  KansoTypography.codeMono(t.textPrimary)
-                                      .copyWith(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                          barGroups: (rep != null && rep.entries.isNotEmpty)
-                              ? <BarChartGroupData>[
-                                  for (var i = 0; i < rep.entries.length; i++)
-                                    BarChartGroupData(
-                                      x: i,
-                                      barRods: <BarChartRodData>[
-                                        BarChartRodData(
-                                          toY: (rep.entries[i].bytesUp +
-                                                  rep.entries[i].bytesDown)
-                                              .toDouble(),
-                                          color: t.chartDownload,
-                                          width: 18,
-                                          borderRadius:
-                                              const BorderRadius.vertical(
-                                            top: Radius.circular(6),
-                                            bottom: Radius.circular(2),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                ]
-                              : <BarChartGroupData>[
-                                  for (var i = 0;
-                                      i < windowBuckets.length;
-                                      i++)
-                                    BarChartGroupData(
-                                      x: i,
-                                      barRods: <BarChartRodData>[
-                                        BarChartRodData(
-                                          toY: (windowBuckets[i].bytesUp +
-                                                  windowBuckets[i].bytesDown)
-                                              .toDouble(),
-                                          color: t.chartDownload,
-                                          width: 18,
-                                          borderRadius:
-                                              const BorderRadius.vertical(
-                                            top: Radius.circular(6),
-                                            bottom: Radius.circular(2),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                ],
-                        ),
+                    : KansoEvilBarChart(
+                        points: barPoints,
+                        height: 196,
+                        downloadColor: t.chartDownload,
+                        uploadColor: t.chartUpload,
+                        formatValue: (v) => formatKansoBytes(v.round()),
                       ),
               );
 
@@ -1137,6 +1115,8 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                 ],
               );
             },
+          ),
+            ),
           ),
         ),
         const SizedBox(height: KansoSpacing.s16),
@@ -1442,15 +1422,37 @@ class _BreakdownCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 6),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(KansoRadii.pill),
-                      child: LinearProgressIndicator(
-                        minHeight: 3.5,
-                        value: ((row.bytesUp + row.bytesDown) / maxB)
-                            .clamp(0.04, 1.0),
-                        backgroundColor: t.surface,
-                        color: t.accent,
+                    const SizedBox(height: 7),
+                    Container(
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: t.surface,
+                        borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      ),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: FractionallySizedBox(
+                          widthFactor: ((row.bytesUp + row.bytesDown) / maxB)
+                              .clamp(0.05, 1.0),
+                          child: Container(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: <Color>[
+                                  t.accent,
+                                  t.chartDownload,
+                                ],
+                              ),
+                              borderRadius:
+                                  BorderRadius.circular(KansoRadii.pill),
+                              boxShadow: <BoxShadow>[
+                                BoxShadow(
+                                  color: t.accent.withValues(alpha: 0.42),
+                                  blurRadius: 6,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                   ],

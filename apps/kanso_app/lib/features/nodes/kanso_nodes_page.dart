@@ -496,11 +496,10 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                                                           const SizedBox(
                                                             width: 6,
                                                           ),
-                                                          const KansoRuleChip(
+                                                          KansoShimmerBadge(
                                                             label: '当前出口',
-                                                            tone:
-                                                                KansoStatusKind
-                                                                    .good,
+                                                            color: t.statusGood,
+                                                            active: true,
                                                           ),
                                                         ],
                                                       ],

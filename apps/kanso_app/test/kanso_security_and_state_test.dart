@@ -94,6 +94,85 @@ void main() {
       expect(KansoIpSnapshot.maskIp('2001:db8::1'), equals('2001:db8:••••'));
       expect(KansoIpSnapshot.maskIp(null), equals('—'));
     });
+
+    test('parses real api.ipapi.is IP type & native/broadcast origin accurately', () {
+      final homeNative = KansoIpSnapshot.parseIpApiIs(<String, dynamic>{
+        'ip': '117.170.107.149',
+        'is_datacenter': false,
+        'is_mobile': false,
+        'location': <String, dynamic>{
+          'country': 'China',
+          'country_code': 'CN',
+          'city': 'Beijing',
+        },
+        'asn': <String, dynamic>{
+          'asn': 9808,
+          'org': 'China Mobile Communications Corporation',
+          'country': 'CN',
+          'type': 'isp',
+        },
+        'company': <String, dynamic>{'type': 'isp'},
+      });
+      expect(homeNative, isNotNull);
+      expect(homeNative!.ipTypeLabel, equals('家庭宽带'));
+      expect(homeNative.ipOriginLabel, equals('原生'));
+      expect(homeNative.ipAttributeBadge, equals('家庭宽带 · 原生'));
+      expect(homeNative.isDatacenter, isFalse);
+
+      final dcBroadcast = KansoIpSnapshot.parseIpApiIs(<String, dynamic>{
+        'ip': '212.17.239.154',
+        'is_datacenter': true,
+        'is_mobile': false,
+        'location': <String, dynamic>{
+          'country': 'Germany',
+          'country_code': 'DE',
+          'city': 'Frankfurt am Main',
+        },
+        'asn': <String, dynamic>{
+          'asn': 209999,
+          'org': 'YUNYOO LTD',
+          'country': 'GB',
+          'type': 'hosting',
+        },
+        'company': <String, dynamic>{'type': 'hosting'},
+      });
+      expect(dcBroadcast, isNotNull);
+      expect(dcBroadcast!.ipTypeLabel, equals('机房'));
+      expect(dcBroadcast.ipOriginLabel, equals('广播'));
+      expect(dcBroadcast.ipAttributeBadge, equals('机房 · 广播'));
+      expect(dcBroadcast.isDatacenter, isTrue);
+
+      final ipApiMobile = KansoIpSnapshot.parseIpApiCom(<String, dynamic>{
+        'status': 'success',
+        'query': '117.170.107.149',
+        'country': 'China',
+        'city': 'Jinrongjie',
+        'isp': 'China Mobile communications corporation',
+        'as': 'AS56045 China Mobile',
+        'mobile': true,
+        'proxy': false,
+        'hosting': false,
+      });
+      expect(ipApiMobile, isNotNull);
+      expect(ipApiMobile!.ipAttributeBadge, equals('移动网络 · 原生'));
+      expect(ipApiMobile.country, equals('China'));
+      expect(ipApiMobile.city, equals('Jinrongjie'));
+
+      final ipApiDc = KansoIpSnapshot.parseIpApiCom(<String, dynamic>{
+        'status': 'success',
+        'query': '212.17.239.154',
+        'country': 'Germany',
+        'city': 'Frankfurt am Main',
+        'isp': 'Yunyoo LTD',
+        'as': 'AS206300 YUNYOO LTD',
+        'mobile': false,
+        'proxy': false,
+        'hosting': false,
+      });
+      expect(ipApiDc, isNotNull);
+      expect(ipApiDc!.ipAttributeBadge, equals('机房'));
+      expect(ipApiDc.isDatacenter, isTrue);
+    });
   });
 
   group('P3 KansoAppNotifier state, settings, overrides and history', () {

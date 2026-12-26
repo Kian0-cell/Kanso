@@ -2,6 +2,19 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.28] — Studio UI 2.0 Rebuild (OrbUI, Paper Shaders, EvilCharts, BoardUI, Transitions.dev) & Real IP Network Type Badge
+
+### Highlights
+- **EvilCharts Data Visualization Suite (`kanso_charts.dart` / `kanso_traffic_ring_card.dart` / `kanso_insights_page.dart`)**:
+  - Rebuilt Overview **Traffic Distribution Donut** (`KansoTrafficRingCard`) after EvilCharts `revenue-mix-pie-chart`: thick 12px rounded-cap segmented arcs with clean gaps, Gaussian neon glow, concentric inner hairline ring, `10×10` rounded-square legend swatches with interactive hover highlight, and persisted Settings selector (`上传/下载` · `代理/直连` · `全维4段`).
+  - Rebuilt Insights Bar Chart into **`KansoEvilBarChart`**: dual-series Download + Upload 45° diagonal-hatched glowing bars with continuous 24h (`00:00..23:00`) / 7d (`MM/DD`) / 30d (`MM/DD`) time/date X-axis, auto-scaled Y-axis, top legend, and rich multi-line hover tooltip.
+  - Upgraded `KansoSparkline` and `KansoLiveSpeedChart` with dotted background grids, GPU Gaussian neon bloom (`MaskFilter.blur`), and EvilCharts Clipped-Area hover scrubbing.
+- **OrbUI, Paper Shaders, BoardUI, OriginKit & Transitions.dev**:
+  - Added procedural 3-lobe liquid plasma **`KansoStatusOrb`**, animated **`KansoMeshAuraBackground`** aurora ribbon + dot matrix, angled **`KansoShimmerBadge`**, orbiting **`BorderBeam`** on active hero cards, BoardUI luminous top-accent KPI cards, and Bencho-style glowing `KansoToggleSwitch`.
+  - Replaced `IndexedStack` in `KansoShell` with directional shared-axis depth-scale **`KansoPageTransition`** (`transitions.dev`) and a spring-sliding `layoutId`-style sidebar indicator pill.
+- **Real IP Network Type Intelligence (`kanso_ip_info.dart` / `kanso_overview_page.dart`)**:
+  - Added real IP network type detection (`ip-api.com` primary with `ipwho.is` fallback) displaying `家庭宽带 · 原生` / `移动网络 · 原生` / `机房` / `商宽` right beside the Hero Exit IP controls with ASN tooltip.
+
 ## [0.1.27] — iOS Notification & VPN Permission Popups + UIScene Native Channel Fix
 
 ### Highlights

@@ -44,6 +44,7 @@ class KansoShell extends ConsumerStatefulWidget {
 
 class _KansoShellState extends ConsumerState<KansoShell> {
   int _selectedIndex = 0;
+  int _previousIndex = 0;
   int _insightsInitialTab = 0;
   bool _barMinimized = false;
   double _accumScrollDelta = 0;
@@ -100,6 +101,7 @@ class _KansoShellState extends ConsumerState<KansoShell> {
     if (idx != _selectedIndex) {
       KansoHaptics.selection();
       setState(() {
+        _previousIndex = _selectedIndex;
         _selectedIndex = idx;
         _barMinimized = false;
       });
@@ -171,35 +173,11 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       const KansoSettingsPage(),
     ];
 
-    final contentStack = IndexedStack(
-      index: _selectedIndex,
-      children: <Widget>[
-        for (var i = 0; i < pages.length; i++)
-          TickerMode(
-            enabled: i == _selectedIndex,
-            child: AnimatedOpacity(
-              opacity: i == _selectedIndex ? 1.0 : 0.0,
-              duration: KansoMotion.effectiveDuration(
-                context,
-                KansoMotion.durationTab,
-                tier: state.settings.motionTier,
-              ),
-              curve: KansoMotion.curveEaseOut,
-              child: AnimatedSlide(
-                offset: i == _selectedIndex
-                    ? Offset.zero
-                    : const Offset(0, 0.015),
-                duration: KansoMotion.effectiveDuration(
-                  context,
-                  KansoMotion.durationTab,
-                  tier: state.settings.motionTier,
-                ),
-                curve: KansoMotion.curveEaseOut,
-                child: pages[i],
-              ),
-            ),
-          ),
-      ],
+    final contentStack = KansoPageTransition(
+      childKey: ValueKey<int>(_selectedIndex),
+      direction: _selectedIndex >= _previousIndex ? 1 : -1,
+      motionTier: state.settings.motionTier,
+      child: pages[_selectedIndex],
     );
 
     final shortcuts = <ShortcutActivator, Intent>{
@@ -454,16 +432,83 @@ class _DesktopSidebar extends StatelessWidget {
             ],
           ),
           const SizedBox(height: KansoSpacing.s12),
-          for (var i = 0; i < destinations.length; i++)
-            _SidebarItem(
-              icon: i == selectedIndex
-                  ? destinations[i].selectedIcon
-                  : destinations[i].icon,
-              label: destinations[i].label,
-              selected: i == selectedIndex,
-              collapsed: collapsed,
-              onTap: () => onSelect(i),
-            ),
+          // Sliding shared-element (`layoutId`) active indicator across primary nav items
+          Stack(
+            children: <Widget>[
+              if (selectedIndex >= 0 && selectedIndex < destinations.length)
+                AnimatedPositioned(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 280),
+                  curve: Curves.easeOutBack,
+                  top: selectedIndex * 50.0 + 3.0,
+                  left: 0,
+                  right: 0,
+                  height: 44,
+                  child: IgnorePointer(
+                    child: Stack(
+                      alignment: Alignment.centerLeft,
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: Container(
+                            margin: EdgeInsets.symmetric(
+                              horizontal: collapsed ? 4 : 2,
+                            ),
+                            decoration: ShapeDecoration(
+                              color: t.accentSoft,
+                              shape: KansoShapes.squircle(
+                                12,
+                                side: BorderSide(
+                                  color: t.accent.withValues(alpha: 0.35),
+                                  width: KansoRadii.hairlineWidth(context),
+                                ),
+                              ),
+                              shadows: <BoxShadow>[
+                                BoxShadow(
+                                  color: t.accent.withValues(alpha: 0.16),
+                                  blurRadius: 12,
+                                  offset: const Offset(0, 2),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        Container(
+                          width: 3.5,
+                          height: 20,
+                          decoration: BoxDecoration(
+                            color: t.accent,
+                            borderRadius:
+                                BorderRadius.circular(KansoRadii.pill),
+                            boxShadow: <BoxShadow>[
+                              BoxShadow(
+                                color: t.accent.withValues(alpha: 0.65),
+                                blurRadius: 8,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  for (var i = 0; i < destinations.length; i++)
+                    _SidebarItem(
+                      icon: i == selectedIndex
+                          ? destinations[i].selectedIcon
+                          : destinations[i].icon,
+                      label: destinations[i].label,
+                      selected: i == selectedIndex,
+                      collapsed: collapsed,
+                      onTap: () => onSelect(i),
+                    ),
+                ],
+              ),
+            ],
+          ),
           const Spacer(),
           if (onOpenTrayMode != null)
             _SidebarItem(
@@ -508,19 +553,9 @@ class _DesktopSidebar extends StatelessWidget {
                 ),
                 child: Row(
                   children: <Widget>[
-                    KansoPulseDot(
-                      size: 7,
-                      active: connectionState ==
-                              KansoConnectionVisualState.connected ||
-                          connectionState ==
-                              KansoConnectionVisualState.connecting,
-                      color: switch (connectionState) {
-                        KansoConnectionVisualState.connected => t.statusGood,
-                        KansoConnectionVisualState.connecting => t.statusWarn,
-                        KansoConnectionVisualState.error => t.statusError,
-                        KansoConnectionVisualState.disconnected =>
-                          t.textTertiary,
-                      },
+                    KansoStatusOrb(
+                      state: connectionState,
+                      size: 22,
                     ),
                     const SizedBox(width: 8),
                     Expanded(

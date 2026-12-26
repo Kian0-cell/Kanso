@@ -56,6 +56,9 @@ enum KansoDnsMode { fakeIp, realIp }
 
 enum KansoIpv6Policy { takeOver, ipv4OnlyBlockV6, followNetwork }
 
+/// Display mode for the Overview EvilCharts donut (`上传/下载`, `代理/直连`, or `全维4段`).
+enum KansoTrafficChartMode { upDown, proxyDirect, fourWay }
+
 enum KansoStatsWindow { day, week, month }
 
 enum KansoStatsDimension { domain, process, node, group, action }
@@ -536,6 +539,7 @@ class KansoSettingsState {
     this.minimizeToTrayOnClose = true,
     this.sidebarCollapsed = true,
     this.maxHistoryEvents = 1000,
+    this.trafficChartMode = KansoTrafficChartMode.upDown,
   });
 
   final KansoTransportPreset transportPreset;
@@ -570,6 +574,8 @@ class KansoSettingsState {
   final bool sidebarCollapsed;
   /// Max recent request records retained (`1000`, `5000`, or `0` = unlimited).
   final int maxHistoryEvents;
+  /// Overview traffic donut display mode (`upDown` / `proxyDirect` / `fourWay`).
+  final KansoTrafficChartMode trafficChartMode;
 
   KansoSettingsState copyWith({
     KansoTransportPreset? transportPreset,
@@ -601,6 +607,7 @@ class KansoSettingsState {
     bool? minimizeToTrayOnClose,
     bool? sidebarCollapsed,
     int? maxHistoryEvents,
+    KansoTrafficChartMode? trafficChartMode,
   }) {
     return KansoSettingsState(
       transportPreset: transportPreset ?? this.transportPreset,
@@ -634,6 +641,7 @@ class KansoSettingsState {
           minimizeToTrayOnClose ?? this.minimizeToTrayOnClose,
       sidebarCollapsed: sidebarCollapsed ?? this.sidebarCollapsed,
       maxHistoryEvents: maxHistoryEvents ?? this.maxHistoryEvents,
+      trafficChartMode: trafficChartMode ?? this.trafficChartMode,
     );
   }
 }
