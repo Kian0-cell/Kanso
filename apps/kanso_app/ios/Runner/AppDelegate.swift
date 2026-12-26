@@ -592,7 +592,7 @@ final class KansoIosLiquidGlassTabBarView: NSObject, FlutterPlatformView {
             btn.configuration = cfg
         }
 
-        let updatePill = { [weak self] in
+        let updatePill: () -> Void = { [weak self] in
             self?.syncPillFrame()
         }
 
