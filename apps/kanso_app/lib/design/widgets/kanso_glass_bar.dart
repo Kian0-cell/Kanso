@@ -1,32 +1,29 @@
-import 'dart:io' show Platform;
-import 'dart:ui' show ImageFilter;
-
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../kanso_colors.dart';
 import '../kanso_motion.dart';
 import '../kanso_spacing.dart';
 
-/// Glass material mode selectable in Settings → Appearance.
+/// Retained enum for persisted settings compatibility; Kanso now renders pure
+/// solid high-craft Studio surfaces with zero liquid-glass blur everywhere.
 enum KansoGlassMaterialMode {
   auto,
   refractive,
   solid,
 }
 
-/// Floating glass surface container — the ONLY place allowed to use [BackdropFilter].
+/// Pure solid Studio floating dock / toolbar container (BoardUI & Awesmos style).
 ///
-/// Never nest refractive glass inside refractive glass. Automatically falls back
-/// to a high-opacity solid surface when [reduceTransparency] or [KansoGlassMaterialMode.solid]
-/// is active.
+/// Zero `BackdropFilter`, zero liquid glass translucency — crisp opaque surface
+/// with 1px hairline border and subtle ambient elevation shadow.
 class KansoGlassSurface extends StatelessWidget {
   const KansoGlassSurface({
     super.key,
     required this.child,
     this.borderRadius = KansoRadii.outer,
     this.padding = const EdgeInsets.all(KansoSpacing.s8),
-    this.materialMode = KansoGlassMaterialMode.auto,
+    this.materialMode = KansoGlassMaterialMode.solid,
     this.reduceTransparency = false,
     this.applyComplexScrim = false,
   });
@@ -38,67 +35,34 @@ class KansoGlassSurface extends StatelessWidget {
   final bool reduceTransparency;
   final bool applyComplexScrim;
 
-  bool get _useBlur {
-    if (reduceTransparency) return false;
-    if (materialMode == KansoGlassMaterialMode.solid) return false;
-    return true;
-  }
-
-  double get _sigma {
-    if (materialMode == KansoGlassMaterialMode.refractive) return 18;
-    if (!kIsWeb && Platform.isWindows) return 12;
-    return 18;
-  }
-
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
     final hairline = KansoRadii.hairlineWidth(context);
     final radius = BorderRadius.circular(borderRadius);
-    final fill = _useBlur
-        ? t.surfaceElevated.withValues(alpha: t.isDark ? 0.72 : 0.78)
-        : t.surfaceElevated;
 
-    Widget content = DecoratedBox(
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: radius,
-        border: Border.all(
-          color: t.highContrast ? t.borderHairline : t.glassRim,
-          width: hairline,
-        ),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: t.isDark
-                ? KansoColors.darkCanvas.withValues(alpha: 0.45)
-                : KansoColors.lightTextPrimary.withValues(alpha: 0.08),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+    return RepaintBoundary(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: t.surfaceElevated,
+          borderRadius: radius,
+          border: Border.all(
+            color: t.borderHairline,
+            width: hairline,
           ),
-        ],
-      ),
-      child: applyComplexScrim && _useBlur
-          ? DecoratedBox(
-              decoration: BoxDecoration(
-                color: KansoColors.clearGlassScrim,
-                borderRadius: radius,
-              ),
-              child: Padding(padding: padding, child: child),
-            )
-          : Padding(padding: padding, child: child),
-    );
-
-    if (_useBlur) {
-      content = ClipRRect(
-        borderRadius: radius,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: _sigma, sigmaY: _sigma),
-          child: content,
+          boxShadow: <BoxShadow>[
+            BoxShadow(
+              color: t.isDark
+                  ? KansoColors.darkCanvas.withValues(alpha: 0.65)
+                  : KansoColors.lightTextPrimary.withValues(alpha: 0.10),
+              blurRadius: 20,
+              offset: const Offset(0, 8),
+            ),
+          ],
         ),
-      );
-    }
-
-    return RepaintBoundary(child: content);
+        child: Padding(padding: padding, child: child),
+      ),
+    );
   }
 }
 
@@ -116,7 +80,8 @@ class KansoBarDestination {
   final String label;
 }
 
-/// iOS floating bottom pill bar with scroll-aware minimize/expand behavior.
+/// Mobile floating solid Studio bottom navigation dock with scroll-aware
+/// minimize/expand and Bencho/OriginKit tactile spring press micro-interactions.
 class KansoGlassBar extends StatelessWidget {
   const KansoGlassBar({
     super.key,
@@ -124,7 +89,7 @@ class KansoGlassBar extends StatelessWidget {
     required this.selectedIndex,
     required this.onSelected,
     this.minimized = false,
-    this.materialMode = KansoGlassMaterialMode.auto,
+    this.materialMode = KansoGlassMaterialMode.solid,
     this.reduceTransparency = false,
     this.motionTier = KansoMotionTier.standard,
   });
@@ -152,17 +117,17 @@ class KansoGlassBar extends StatelessWidget {
     );
 
     return AnimatedScale(
-      scale: minimized ? 0.9 : 1.0,
+      scale: minimized ? 0.92 : 1.0,
       duration: dur,
       curve: curve,
       child: KansoGlassSurface(
         borderRadius: KansoRadii.pill,
         padding: EdgeInsets.symmetric(
-          horizontal: minimized ? KansoSpacing.s8 : KansoSpacing.s8,
+          horizontal: minimized ? 6 : 8,
           vertical: minimized ? 4 : 6,
         ),
-        materialMode: materialMode,
-        reduceTransparency: reduceTransparency,
+        materialMode: KansoGlassMaterialMode.solid,
+        reduceTransparency: true,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -184,7 +149,7 @@ class KansoGlassBar extends StatelessWidget {
   }
 }
 
-class _BarItem extends StatelessWidget {
+class _BarItem extends StatefulWidget {
   const _BarItem({
     required this.destination,
     required this.selected,
@@ -206,51 +171,85 @@ class _BarItem extends StatelessWidget {
   final Duration duration;
 
   @override
+  State<_BarItem> createState() => _BarItemState();
+}
+
+class _BarItemState extends State<_BarItem> {
+  bool _down = false;
+
+  @override
   Widget build(BuildContext context) {
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
     return Semantics(
-      selected: selected,
+      selected: widget.selected,
       button: true,
-      label: destination.label,
+      label: widget.destination.label,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: duration,
-          curve: KansoMotion.curveEaseOut,
-          constraints: const BoxConstraints(minWidth: 56, minHeight: 44),
-          padding: EdgeInsets.symmetric(
-            horizontal: minimized ? 10 : 14,
-            vertical: minimized ? 4 : 6,
-          ),
-          decoration: BoxDecoration(
-            color: selected ? accentSoft : KansoColors.transparent,
-            borderRadius: BorderRadius.circular(KansoRadii.pill),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: <Widget>[
-              Icon(
-                selected ? destination.selectedIcon : destination.icon,
-                size: 20,
-                color: selected ? accent : muted,
-              ),
-              if (!minimized) ...<Widget>[
-                const SizedBox(height: 2),
-                Text(
-                  destination.label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 10,
-                    height: 1.1,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: selected ? accent : muted,
-                  ),
+        onTapDown: (_) => setState(() => _down = true),
+        onTapCancel: () => setState(() => _down = false),
+        onTapUp: (_) {
+          setState(() => _down = false);
+          widget.onTap();
+        },
+        child: AnimatedScale(
+          scale: (_down && !disableAnim) ? 0.90 : 1.0,
+          duration: disableAnim
+              ? Duration.zero
+              : const Duration(milliseconds: 110),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: widget.duration,
+            curve: KansoMotion.curveEaseOut,
+            constraints: BoxConstraints(
+              minWidth: widget.minimized ? 44 : 50,
+              minHeight: 42,
+            ),
+            padding: EdgeInsets.symmetric(
+              horizontal: widget.minimized ? 9 : 11,
+              vertical: widget.minimized ? 4 : 6,
+            ),
+            decoration: BoxDecoration(
+              color: widget.selected
+                  ? widget.accentSoft
+                  : KansoColors.transparent,
+              borderRadius: BorderRadius.circular(KansoRadii.pill),
+              border: widget.selected
+                  ? Border.all(
+                      color: widget.accent.withValues(alpha: 0.35),
+                      width: KansoRadii.hairlineWidth(context),
+                    )
+                  : null,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: <Widget>[
+                Icon(
+                  widget.selected
+                      ? widget.destination.selectedIcon
+                      : widget.destination.icon,
+                  size: 19,
+                  color: widget.selected ? widget.accent : widget.muted,
                 ),
+                if (!widget.minimized) ...<Widget>[
+                  const SizedBox(height: 2),
+                  Text(
+                    widget.destination.label,
+                    maxLines: 1,
+                    softWrap: false,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10,
+                      height: 1.1,
+                      fontWeight:
+                          widget.selected ? FontWeight.w700 : FontWeight.w500,
+                      color: widget.selected ? widget.accent : widget.muted,
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),
@@ -258,12 +257,12 @@ class _BarItem extends StatelessWidget {
   }
 }
 
-/// Floating glass toolbar used for compact action clusters above scrolling content.
+/// Floating solid toolbar used for compact action clusters above scrolling content.
 class KansoGlassToolbar extends StatelessWidget {
   const KansoGlassToolbar({
     super.key,
     required this.children,
-    this.materialMode = KansoGlassMaterialMode.auto,
+    this.materialMode = KansoGlassMaterialMode.solid,
     this.reduceTransparency = false,
   });
 
@@ -276,11 +275,101 @@ class KansoGlassToolbar extends StatelessWidget {
     return KansoGlassSurface(
       borderRadius: KansoRadii.pill,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      materialMode: materialMode,
-      reduceTransparency: reduceTransparency,
+      materialMode: KansoGlassMaterialMode.solid,
+      reduceTransparency: true,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: children,
+      ),
+    );
+  }
+}
+
+/// Native iOS 26/27 Liquid Glass bottom tab bar backed by UIKit `UIGlassEffect`
+/// (`UiKitView` -> `com.kanso.app/ios_liquid_glass_tab_bar`).
+///
+/// Used EXCLUSIVELY for the iOS bottom navigation bar; desktop sidebar and all
+/// other platforms remain pure solid Studio surfaces.
+class KansoIosNativeLiquidGlassBar extends StatefulWidget {
+  const KansoIosNativeLiquidGlassBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onSelected,
+    this.minimized = false,
+  });
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+  final bool minimized;
+
+  @override
+  State<KansoIosNativeLiquidGlassBar> createState() =>
+      _KansoIosNativeLiquidGlassBarState();
+}
+
+class _KansoIosNativeLiquidGlassBarState
+    extends State<KansoIosNativeLiquidGlassBar> {
+  MethodChannel? _channel;
+
+  void _syncNative() {
+    final ch = _channel;
+    if (ch == null || !mounted) return;
+    final t = context.kanso;
+    ch.invokeMethod<void>('updateState', <String, Object>{
+      'selectedIndex': widget.selectedIndex,
+      'minimized': widget.minimized,
+      'isDark': t.isDark,
+      'accentArgb': t.accent.toARGB32(),
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant KansoIosNativeLiquidGlassBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedIndex != widget.selectedIndex ||
+        oldWidget.minimized != widget.minimized) {
+      _syncNative();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncNative();
+  }
+
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return SizedBox(
+      height: 66,
+      width: double.infinity,
+      child: UiKitView(
+        viewType: 'com.kanso.app/ios_liquid_glass_tab_bar',
+        creationParams: <String, Object>{
+          'selectedIndex': widget.selectedIndex,
+          'minimized': widget.minimized,
+          'isDark': t.isDark,
+          'accentArgb': t.accent.toARGB32(),
+        },
+        creationParamsCodec: const StandardMessageCodec(),
+        onPlatformViewCreated: (int viewId) {
+          final ch = MethodChannel(
+            'com.kanso.app/ios_liquid_glass_tab_bar_$viewId',
+          );
+          ch.setMethodCallHandler((MethodCall call) async {
+            if (call.method == 'onTabSelected' && call.arguments is int) {
+              widget.onSelected(call.arguments as int);
+            }
+          });
+          _channel = ch;
+        },
       ),
     );
   }

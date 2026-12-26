@@ -321,10 +321,10 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
     );
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(
-        KansoSpacing.s24,
+      padding: EdgeInsets.fromLTRB(
+        isWide ? KansoSpacing.s24 : KansoSpacing.s16,
         KansoSpacing.s8,
-        KansoSpacing.s24,
+        isWide ? KansoSpacing.s24 : KansoSpacing.s16,
         96,
       ),
       children: <Widget>[
@@ -508,13 +508,9 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
           const SizedBox(height: KansoSpacing.s12),
           outboundStrip,
           const SizedBox(height: KansoSpacing.s12),
-          Row(
-            children: <Widget>[
-              Expanded(child: sysProxyCard),
-              const SizedBox(width: KansoSpacing.s12),
-              Expanded(child: tunCard),
-            ],
-          ),
+          sysProxyCard,
+          const SizedBox(height: KansoSpacing.s12),
+          tunCard,
           const SizedBox(height: KansoSpacing.s12),
           lanCard,
           const SizedBox(height: KansoSpacing.s12),
@@ -523,6 +519,8 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
           serviceCard,
           const SizedBox(height: KansoSpacing.s12),
           memoryCard,
+          const SizedBox(height: KansoSpacing.s12),
+          trafficRingCard,
           const SizedBox(height: KansoSpacing.s12),
           tableCard,
           const SizedBox(height: KansoSpacing.s12),
@@ -936,6 +934,7 @@ class _SpeedMetricCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
+    final compact = MediaQuery.sizeOf(context).width < 600;
     return KansoSolidCard(
       padding: EdgeInsets.zero,
       glowColor: tint,
@@ -957,7 +956,7 @@ class _SpeedMetricCard extends StatelessWidget {
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(KansoSpacing.s16),
+            padding: EdgeInsets.all(compact ? KansoSpacing.s12 : KansoSpacing.s16),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -966,51 +965,57 @@ class _SpeedMetricCard extends StatelessWidget {
                   Row(
                     children: <Widget>[
                       Container(
-                        width: 28,
-                        height: 28,
+                        width: compact ? 24 : 28,
+                        height: compact ? 24 : 28,
                         decoration: ShapeDecoration(
                           color: tint.withValues(alpha: 0.16),
                           shape: KansoShapes.squircle(
-                            9,
+                            compact ? 8 : 9,
                             side: BorderSide(
                               color: tint.withValues(alpha: 0.35),
                               width: 0.8,
                             ),
                           ),
                         ),
-                        child: Icon(icon, size: 15, color: tint),
+                        child: Icon(icon, size: compact ? 13 : 15, color: tint),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 6),
                       Text(
                         label,
                         style: KansoTypography.bodySecondary(t.textSecondary)
-                            .copyWith(fontSize: 13, fontWeight: FontWeight.w600),
+                            .copyWith(
+                          fontSize: compact ? 12 : 13,
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
-                      const SizedBox(width: 6),
+                      const SizedBox(width: 4),
                       Expanded(
                         child: Align(
                           alignment: Alignment.centerRight,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 7,
-                              vertical: 2.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: tint.withValues(alpha: 0.11),
-                              borderRadius:
-                                  BorderRadius.circular(KansoRadii.pill),
-                              border: Border.all(
-                                color: tint.withValues(alpha: 0.24),
-                                width: 0.7,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Container(
+                              padding: EdgeInsets.symmetric(
+                                horizontal: compact ? 6 : 7,
+                                vertical: 2.5,
                               ),
-                            ),
-                            child: Text(
-                              '峰值 ${formatKansoRate(peakBps)}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: KansoTypography.codeMono(tint).copyWith(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
+                              decoration: BoxDecoration(
+                                color: tint.withValues(alpha: 0.11),
+                                borderRadius:
+                                    BorderRadius.circular(KansoRadii.pill),
+                                border: Border.all(
+                                  color: tint.withValues(alpha: 0.24),
+                                  width: 0.7,
+                                ),
+                              ),
+                              child: Text(
+                                '峰值 ${formatKansoRate(peakBps)}',
+                                maxLines: 1,
+                                style: KansoTypography.codeMono(tint).copyWith(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
                           ),
@@ -1021,8 +1026,8 @@ class _SpeedMetricCard extends StatelessWidget {
                   const SizedBox(height: KansoSpacing.s12),
                   KansoSplitMetric(
                     formatted: rateBps == null ? '0 bps' : formatKansoRate(rateBps),
-                    valueSize: 32,
-                    unitSize: 13.5,
+                    valueSize: compact ? 26 : 32,
+                    unitSize: compact ? 12 : 13.5,
                   ),
                   const SizedBox(height: 4),
                   Text(

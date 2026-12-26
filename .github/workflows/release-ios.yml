@@ -48,6 +48,8 @@ jobs:
             rsync -a --ignore-existing "$TMP_APP/kanso_app/ios/" "apps/kanso_app/ios/"
           fi
           PLIST="apps/kanso_app/ios/Runner/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleDisplayName string 'Kanso'" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName 'Kanso'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Kanso 需要访问局域网以支持局域网代理共享与本地节点连接'" "$PLIST" 2>/dev/null || \
             /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'Kanso 需要访问局域网以支持局域网代理共享与本地节点连接'" "$PLIST"
           /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" 2>/dev/null || true
@@ -78,6 +80,59 @@ jobs:
           mkdir -p build/ios/iphoneos
           rm -rf build/ios/iphoneos/Runner.app
           cp -R build/ios/DerivedData/Build/Products/Release-iphoneos/Runner.app build/ios/iphoneos/Runner.app
+      - name: Build & embed KansoTunnel.appex into Runner.app/PlugIns/
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_DIR="apps/kanso_app/build/ios/iphoneos/Runner.app"
+          APPEX_DIR="$APP_DIR/PlugIns/KansoTunnel.appex"
+          SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
+          XO_SLICE="build/XoCore.xcframework/ios-arm64"
+          APP_BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_DIR/Info.plist")"
+          APP_SHORT_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_DIR/Info.plist" 2>/dev/null || echo '0.1.0')"
+          APP_BUILD_VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_DIR/Info.plist" 2>/dev/null || echo '1')"
+          TUNNEL_BUNDLE_ID="${APP_BUNDLE_ID}.KansoTunnel"
+
+          echo "==> Building KansoTunnel.appex ($TUNNEL_BUNDLE_ID)"
+          rm -rf "$APPEX_DIR"
+          mkdir -p "$APPEX_DIR"
+
+          xcrun --sdk iphoneos swiftc \
+            -target arm64-apple-ios17.0 \
+            -sdk "$SDK_PATH" \
+            -application-extension \
+            -parse-as-library \
+            -O \
+            -module-name KansoTunnel \
+            -I "$XO_SLICE/Headers" \
+            -L "$XO_SLICE" \
+            -lxo_ffi \
+            -framework Foundation \
+            -framework NetworkExtension \
+            -framework Network \
+            -framework Security \
+            -framework SystemConfiguration \
+            -lresolv \
+            -Xlinker -e -Xlinker _NSExtensionMain \
+            -o "$APPEX_DIR/KansoTunnel" \
+            apps/kanso_app/ios/KansoTunnel/*.swift
+
+          cp apps/kanso_app/ios/KansoTunnel/Info.plist "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier $TUNNEL_BUNDLE_ID" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleName KansoTunnel" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :CFBundleExecutable string KansoTunnel" "$APPEX_DIR/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :CFBundleExecutable KansoTunnel" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_SHORT_VER" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD_VER" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Set :NSExtension:NSExtensionPrincipalClass KansoTunnel.PacketTunnelProvider" "$APPEX_DIR/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :MinimumOSVersion string 17.0" "$APPEX_DIR/Info.plist" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :MinimumOSVersion 17.0" "$APPEX_DIR/Info.plist"
+
+          # Ad-hoc sign with real entitlements so TrollStore & sideloaders read
+          # packet-tunnel-provider + App Group entitlements on both appex and Runner.
+          codesign --force --sign - --entitlements apps/kanso_app/ios/KansoTunnel/KansoTunnel.entitlements "$APPEX_DIR"
+          codesign --force --sign - --entitlements apps/kanso_app/ios/Runner/Runner.entitlements "$APP_DIR"
+          ls -lh "$APPEX_DIR/KansoTunnel"
       - name: Package Payload into Kanso-iOS-unsigned.ipa and SHA-256
         shell: bash
         run: |
@@ -112,7 +167,7 @@ jobs:
           - 文件：\`Kanso-iOS-unsigned.ipa\`
           - SHA-256：\`${IOS_SHA256}\`
           - 支持：**巨魔（TrollStore）** 与 **AltStore / SideStore / Sideloadly / ESign / Feather** 自签安装。
-          - 当前说明：CI 工程暂未在 macOS Xcode 中绑定 \`KansoTunnel\` / \`KansoWidgets\` 扩展 Target，现阶段 IPA 仅包含主 App 壳。
+          - 已内置 \`KansoTunnel.appex\`（\`NEPacketTunnelProvider\` + \`XoCore.xcframework\`）并写入 \`packet-tunnel-provider\` 与 \`group.com.kanso.app\` 权限声明。
 
           ### 变更摘要
           详见仓库 \`CHANGELOG.md\` 及下方 GitHub 自动生成的提交变更记录。

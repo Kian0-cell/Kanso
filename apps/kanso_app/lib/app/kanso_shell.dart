@@ -302,25 +302,34 @@ class _KansoShellState extends ConsumerState<KansoShell> {
                           Positioned(
                             left: 0,
                             right: 0,
-                            bottom: KansoSpacing.s16,
-                            child: Center(
-                              child: KansoGlassBar(
-                                destinations: <KansoBarDestination>[
-                                  ..._primaryDestinations,
-                                  const KansoBarDestination(
-                                    icon: Icons.settings_outlined,
-                                    selectedIcon: Icons.settings_rounded,
-                                    label: '设置',
+                            bottom: KansoSpacing.s12,
+                            child: (!kIsWeb &&
+                                    Platform.isIOS &&
+                                    !Platform.environment
+                                        .containsKey('FLUTTER_TEST'))
+                                ? KansoIosNativeLiquidGlassBar(
+                                    selectedIndex: _selectedIndex,
+                                    onSelected: _selectIndex,
+                                    minimized: _barMinimized,
+                                  )
+                                : Center(
+                                    child: KansoGlassBar(
+                                      destinations: <KansoBarDestination>[
+                                        ..._primaryDestinations,
+                                        const KansoBarDestination(
+                                          icon: Icons.settings_outlined,
+                                          selectedIcon: Icons.settings_rounded,
+                                          label: '设置',
+                                        ),
+                                      ],
+                                      selectedIndex: _selectedIndex,
+                                      onSelected: _selectIndex,
+                                      minimized: _barMinimized,
+                                      materialMode: KansoGlassMaterialMode.solid,
+                                      reduceTransparency: true,
+                                      motionTier: state.settings.motionTier,
+                                    ),
                                   ),
-                                ],
-                                selectedIndex: _selectedIndex,
-                                onSelected: _selectIndex,
-                                minimized: _barMinimized,
-                                materialMode: state.settings.glassMode,
-                                reduceTransparency: widget.reduceTransparency,
-                                motionTier: state.settings.motionTier,
-                              ),
-                            ),
                           ),
                         ],
                       ),
@@ -403,15 +412,29 @@ class _DesktopSidebar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      child: Icon(
-                        Icons.menu_rounded,
-                        size: 18,
-                        color: t.textSecondary,
+                      child: Image.asset(
+                        'assets/icons/kanso_logo_dark.png',
+                        width: 22,
+                        height: 22,
+                        filterQuality: FilterQuality.high,
+                        errorBuilder: (_, _, _) => Icon(
+                          Icons.menu_rounded,
+                          size: 18,
+                          color: t.textSecondary,
+                        ),
                       ),
                     ),
                   ),
                 )
               else ...<Widget>[
+                const SizedBox(width: 8),
+                Image.asset(
+                  'assets/icons/kanso_logo_dark.png',
+                  width: 22,
+                  height: 22,
+                  filterQuality: FilterQuality.high,
+                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ),
                 const SizedBox(width: 8),
                 Text(
                   'Kanso',

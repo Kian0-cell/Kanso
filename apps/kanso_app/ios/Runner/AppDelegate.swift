@@ -8,6 +8,7 @@ import UserNotifications
     private var vpnChannel: FlutterMethodChannel?
     private var a11yChannel: FlutterMethodChannel?
     private var channelsRegistered = false
+    private var tabBarFactoryRegistered = false
 
     override func application(
         _ application: UIApplication,
@@ -15,13 +16,27 @@ import UserNotifications
     ) -> Bool {
         GeneratedPluginRegistrant.register(with: self)
         UNUserNotificationCenter.current().delegate = self
+        ensureNativeTabBarRegistered()
         ensureChannelsRegistered()
         return super.application(application, didFinishLaunchingWithOptions: launchOptions)
     }
 
     override func applicationDidBecomeActive(_ application: UIApplication) {
         super.applicationDidBecomeActive(application)
+        ensureNativeTabBarRegistered()
         ensureChannelsRegistered()
+    }
+
+    private func ensureNativeTabBarRegistered() {
+        guard !tabBarFactoryRegistered,
+              let registrar = self.registrar(forPlugin: "KansoIosLiquidGlassTabBar") else {
+            return
+        }
+        tabBarFactoryRegistered = true
+        registrar.register(
+            KansoIosLiquidGlassTabBarFactory(messenger: registrar.messenger()),
+            withId: "com.kanso.app/ios_liquid_glass_tab_bar"
+        )
     }
 
     /// Works reliably under both legacy UIApplicationDelegate and Flutter 3.50 UISceneDelegate.
@@ -345,5 +360,274 @@ import UserNotifications
                 result(label)
             }
         }
+    }
+}
+
+// MARK: - Native iOS 26/27 Liquid Glass Bottom Tab Bar (iOS-only PlatformView)
+
+final class KansoIosLiquidGlassTabBarFactory: NSObject, FlutterPlatformViewFactory {
+    private let messenger: FlutterBinaryMessenger
+
+    init(messenger: FlutterBinaryMessenger) {
+        self.messenger = messenger
+        super.init()
+    }
+
+    func createArgsCodec() -> FlutterMessageCodec & NSObjectProtocol {
+        FlutterStandardMessageCodec.sharedInstance()
+    }
+
+    func create(
+        withFrame frame: CGRect,
+        viewIdentifier viewId: Int64,
+        arguments args: Any?
+    ) -> FlutterPlatformView {
+        KansoIosLiquidGlassTabBarView(
+            frame: frame,
+            viewId: viewId,
+            arguments: args as? [String: Any],
+            messenger: messenger
+        )
+    }
+}
+
+final class KansoTabBarHostView: UIView {
+    var onLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        onLayout?()
+    }
+}
+
+final class KansoIosLiquidGlassTabBarView: NSObject, FlutterPlatformView {
+    private let containerView: KansoTabBarHostView
+    private let glassEffectView: UIVisualEffectView
+    private let activePillView: UIVisualEffectView
+    private let stackView: UIStackView
+    private var buttons: [UIButton] = []
+    private var selectedIndex: Int = 0
+    private var minimized: Bool = false
+    private var isDark: Bool = true
+    private var accentColor: UIColor = UIColor(red: 0.45, green: 0.65, blue: 1.0, alpha: 1.0)
+    private let channel: FlutterMethodChannel
+
+    private let items: [(title: String, symbol: String, selectedSymbol: String)] = [
+        ("总览", "square.grid.2x2", "square.grid.2x2.fill"),
+        ("节点", "server.rack", "server.rack"),
+        ("策略组", "point.3.connected.trianglepath.dotted", "point.3.filled.connected.trianglepath.dotted"),
+        ("洞察", "chart.xyaxis.line", "chart.xyaxis.line"),
+        ("扩展", "puzzlepiece.extension", "puzzlepiece.extension.fill"),
+        ("设置", "gearshape", "gearshape.fill"),
+    ]
+
+    init(
+        frame: CGRect,
+        viewId: Int64,
+        arguments args: [String: Any]?,
+        messenger: FlutterBinaryMessenger
+    ) {
+        self.containerView = KansoTabBarHostView(frame: frame)
+        self.containerView.backgroundColor = .clear
+
+        // Native iOS 26/27 Liquid Glass effect (`UIGlassEffect`), falling back
+        // gracefully to `UIBlurEffect` on older iOS versions.
+        let barEffect: UIVisualEffect
+        if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .regular)
+            glass.isInteractive = true
+            barEffect = glass
+        } else {
+            barEffect = UIBlurEffect(style: .systemChromeMaterial)
+        }
+        self.glassEffectView = UIVisualEffectView(effect: barEffect)
+        self.glassEffectView.clipsToBounds = true
+        self.glassEffectView.layer.cornerRadius = 31
+        self.glassEffectView.layer.cornerCurve = .continuous
+
+        let pillEffect: UIVisualEffect
+        if #available(iOS 26.0, *) {
+            let innerGlass = UIGlassEffect(style: .regular)
+            innerGlass.isInteractive = true
+            pillEffect = innerGlass
+        } else {
+            pillEffect = UIBlurEffect(style: .systemThinMaterial)
+        }
+        self.activePillView = UIVisualEffectView(effect: pillEffect)
+        self.activePillView.clipsToBounds = true
+        self.activePillView.layer.cornerRadius = 24
+        self.activePillView.layer.cornerCurve = .continuous
+        self.activePillView.isUserInteractionEnabled = false
+
+        self.stackView = UIStackView()
+        self.stackView.axis = .horizontal
+        self.stackView.distribution = .fillEqually
+        self.stackView.alignment = .fill
+        self.stackView.spacing = 2
+
+        self.channel = FlutterMethodChannel(
+            name: "com.kanso.app/ios_liquid_glass_tab_bar_\(viewId)",
+            binaryMessenger: messenger
+        )
+
+        super.init()
+
+        if let idx = args?["selectedIndex"] as? Int {
+            self.selectedIndex = max(0, min(idx, items.count - 1))
+        }
+        if let minFlag = args?["minimized"] as? Bool {
+            self.minimized = minFlag
+        }
+        if let darkFlag = args?["isDark"] as? Bool {
+            self.isDark = darkFlag
+        }
+        if let rgb = args?["accentArgb"] as? Int {
+            self.accentColor = Self.colorFromArgb(rgb)
+        }
+
+        setupHierarchy()
+        setupButtons()
+        self.containerView.onLayout = { [weak self] in
+            self?.syncPillFrame()
+        }
+        applyAppearance(animated: false)
+
+        channel.setMethodCallHandler { [weak self] call, result in
+            guard let self else {
+                result(nil)
+                return
+            }
+            if call.method == "updateState", let map = call.arguments as? [String: Any] {
+                if let idx = map["selectedIndex"] as? Int {
+                    self.selectedIndex = max(0, min(idx, self.items.count - 1))
+                }
+                if let minFlag = map["minimized"] as? Bool {
+                    self.minimized = minFlag
+                }
+                if let darkFlag = map["isDark"] as? Bool {
+                    self.isDark = darkFlag
+                }
+                if let rgb = map["accentArgb"] as? Int {
+                    self.accentColor = Self.colorFromArgb(rgb)
+                }
+                self.applyAppearance(animated: true)
+                result(true)
+            } else {
+                result(FlutterMethodNotImplemented)
+            }
+        }
+    }
+
+    func view() -> UIView {
+        containerView
+    }
+
+    private func setupHierarchy() {
+        glassEffectView.translatesAutoresizingMaskIntoConstraints = false
+        containerView.addSubview(glassEffectView)
+
+        NSLayoutConstraint.activate([
+            glassEffectView.leadingAnchor.constraint(equalTo: containerView.leadingAnchor, constant: 12),
+            glassEffectView.trailingAnchor.constraint(equalTo: containerView.trailingAnchor, constant: -12),
+            glassEffectView.topAnchor.constraint(equalTo: containerView.topAnchor, constant: 2),
+            glassEffectView.bottomAnchor.constraint(equalTo: containerView.bottomAnchor, constant: -2),
+        ])
+
+        glassEffectView.contentView.addSubview(activePillView)
+
+        stackView.translatesAutoresizingMaskIntoConstraints = false
+        glassEffectView.contentView.addSubview(stackView)
+        NSLayoutConstraint.activate([
+            stackView.leadingAnchor.constraint(equalTo: glassEffectView.contentView.leadingAnchor, constant: 6),
+            stackView.trailingAnchor.constraint(equalTo: glassEffectView.contentView.trailingAnchor, constant: -6),
+            stackView.topAnchor.constraint(equalTo: glassEffectView.contentView.topAnchor, constant: 5),
+            stackView.bottomAnchor.constraint(equalTo: glassEffectView.contentView.bottomAnchor, constant: -5),
+        ])
+    }
+
+    private func setupButtons() {
+        for (idx, item) in items.enumerated() {
+            let btn = UIButton(type: .system)
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(handleTap(_:)), for: .touchUpInside)
+            btn.accessibilityLabel = item.title
+            buttons.append(btn)
+            stackView.addArrangedSubview(btn)
+        }
+    }
+
+    @objc private func handleTap(_ sender: UIButton) {
+        let idx = sender.tag
+        guard idx != selectedIndex else { return }
+        selectedIndex = idx
+        UISelectionFeedbackGenerator().selectionChanged()
+        applyAppearance(animated: true)
+        channel.invokeMethod("onTabSelected", arguments: idx)
+    }
+
+    private func applyAppearance(animated: Bool) {
+        containerView.overrideUserInterfaceStyle = isDark ? .dark : .light
+        activePillView.contentView.backgroundColor = accentColor.withAlphaComponent(isDark ? 0.18 : 0.14)
+
+        for (idx, btn) in buttons.enumerated() {
+            let item = items[idx]
+            let selected = idx == selectedIndex
+            var cfg = UIButton.Configuration.plain()
+            cfg.imagePlacement = .top
+            cfg.imagePadding = minimized ? 0 : 2
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 2, bottom: 4, trailing: 2)
+            let symbolCfg = UIImage.SymbolConfiguration(pointSize: minimized ? 18 : 16, weight: selected ? .semibold : .regular)
+            cfg.image = UIImage(
+                systemName: selected ? item.selectedSymbol : item.symbol,
+                withConfiguration: symbolCfg
+            )
+            if !minimized {
+                var titleAttr = AttributedString(item.title)
+                titleAttr.font = .systemFont(ofSize: 10, weight: selected ? .semibold : .medium)
+                cfg.attributedTitle = titleAttr
+            }
+            cfg.baseForegroundColor = selected
+                ? accentColor
+                : (isDark ? UIColor.white.withAlphaComponent(0.72) : UIColor.black.withAlphaComponent(0.62))
+            btn.configuration = cfg
+        }
+
+        let updatePill = { [weak self] in
+            self?.syncPillFrame()
+        }
+
+        if animated {
+            UIView.animate(
+                withDuration: 0.34,
+                delay: 0,
+                usingSpringWithDamping: 0.78,
+                initialSpringVelocity: 0.5,
+                options: [.allowUserInteraction, .beginFromCurrentState],
+                animations: updatePill
+            )
+        } else {
+            DispatchQueue.main.async(execute: updatePill)
+        }
+    }
+
+    private func syncPillFrame() {
+        guard selectedIndex < buttons.count else { return }
+        containerView.layoutIfNeeded()
+        let target = buttons[selectedIndex]
+        guard target.bounds.width > 0, target.bounds.height > 0 else { return }
+        let frameInGlass = target.convert(target.bounds, to: glassEffectView.contentView)
+        activePillView.frame = frameInGlass
+        activePillView.layer.cornerRadius = frameInGlass.height / 2
+        glassEffectView.transform = minimized
+            ? CGAffineTransform(scaleX: 0.92, y: 0.90)
+            : .identity
+    }
+
+    private static func colorFromArgb(_ argb: Int) -> UIColor {
+        let a = CGFloat((argb >> 24) & 0xFF) / 255.0
+        let r = CGFloat((argb >> 16) & 0xFF) / 255.0
+        let g = CGFloat((argb >> 8) & 0xFF) / 255.0
+        let b = CGFloat(argb & 0xFF) / 255.0
+        return UIColor(red: r, green: g, blue: b, alpha: a > 0 ? a : 1.0)
     }
 }

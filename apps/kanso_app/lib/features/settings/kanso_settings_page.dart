@@ -755,37 +755,8 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
           const SizedBox(height: KansoSpacing.s16),
           KansoSettingsGroup(
-            title: '材质与交互反馈',
+            title: '动效与交互反馈',
             children: <Widget>[
-              KansoSettingsRow(
-                leading: _leadingIcon(context, Icons.layers_outlined),
-                title: '悬浮玻璃质感',
-                subtitle: 'iOS 悬浮栏支持实时折射，Windows 桌面端默认纯净实体层',
-                trailing: SizedBox(
-                  width: 196,
-                  child: KansoSegmentedPill<KansoGlassMaterialMode>(
-                    height: 30,
-                    items: const <KansoSegmentItem<KansoGlassMaterialMode>>[
-                      KansoSegmentItem(
-                        value: KansoGlassMaterialMode.auto,
-                        label: '自动',
-                      ),
-                      KansoSegmentItem(
-                        value: KansoGlassMaterialMode.refractive,
-                        label: '折射',
-                      ),
-                      KansoSegmentItem(
-                        value: KansoGlassMaterialMode.solid,
-                        label: '实体',
-                      ),
-                    ],
-                    selected: s.glassMode,
-                    onChanged: (v) => notifier.updateSettings(
-                      (cur) => cur.copyWith(glassMode: v),
-                    ),
-                  ),
-                ),
-              ),
               KansoSettingsRow(
                 leading: _leadingIcon(context, Icons.animation_rounded),
                 title: '动效档位',
@@ -1165,13 +1136,11 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
             padding: const EdgeInsets.all(KansoSpacing.s20),
             child: Row(
               children: <Widget>[
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    'assets/icons/kanso_logo_dark.png',
-                    width: 52,
-                    height: 52,
-                  ),
+                Image.asset(
+                  'assets/icons/kanso_logo_dark.png',
+                  width: 52,
+                  height: 52,
+                  filterQuality: FilterQuality.high,
                 ),
                 const SizedBox(width: 16),
                 Expanded(

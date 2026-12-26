@@ -148,17 +148,15 @@ class _KansoTrayPopoverViewState extends ConsumerState<KansoTrayPopoverView> {
                           child: DragToMoveArea(
                             child: Row(
                               children: <Widget>[
-                                ClipRRect(
-                                  borderRadius: BorderRadius.circular(7),
-                                  child: Image.asset(
-                                    'assets/icons/kanso_logo_dark.png',
-                                    width: 22,
-                                    height: 22,
-                                    errorBuilder: (_, _, _) => Icon(
-                                      Icons.blur_on_rounded,
-                                      size: 18,
-                                      color: t.accent,
-                                    ),
+                                Image.asset(
+                                  'assets/icons/kanso_logo_dark.png',
+                                  width: 22,
+                                  height: 22,
+                                  filterQuality: FilterQuality.high,
+                                  errorBuilder: (_, _, _) => Icon(
+                                    Icons.blur_on_rounded,
+                                    size: 18,
+                                    color: t.accent,
                                   ),
                                 ),
                                 const SizedBox(width: 8),

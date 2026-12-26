@@ -13,10 +13,11 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         completionHandler: @escaping (Error?) -> Void
     ) {
         let cfgDict = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
-        guard let sharedDir = cfgDict["shared_dir"] as? String, !sharedDir.isEmpty else {
-            completionHandler(NSError(domain: "XoTunnel", code: 1, userInfo: [NSLocalizedDescriptionKey: "Missing shared_dir in providerConfiguration"]))
-            return
-        }
+        let configuredDir = (cfgDict["shared_dir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fallbackDir = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: "group.com.kanso.app")?
+            .path ?? NSTemporaryDirectory()
+        let sharedDir = (configuredDir != nil && !configuredDir!.isEmpty) ? configuredDir! : fallbackDir
         let manifestPath = (cfgDict["manifest_path"] as? String) ?? ""
         let runMode = (cfgDict["run_mode"] as? UInt8) ?? 0
         let mtu = (cfgDict["mtu"] as? Int) ?? 1400
