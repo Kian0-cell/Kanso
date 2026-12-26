@@ -1,5 +1,7 @@
 import Foundation
 import NetworkExtension
+import XoCore
+import os
 
 /// Minimal Swift 6.4 strict-concurrency `NEPacketTunnelProvider` thin host for **Xo**.
 public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Sendable {
@@ -25,9 +27,9 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         let includeAllNetworks = (cfgDict["include_all_networks"] as? Bool) ?? false
 
         // 1) Set up packet bridge & XoCoreClient (zero SQLite, zero YAML parsing here!).
-        var bridgeRef: PacketBridge?
+        let bridgeSlot = OSAllocatedUnfairLock<PacketBridge?>(initialState: nil)
         let client = XoCoreClient { batch in
-            bridgeRef?.writeBatch(batch) ?? 0
+            bridgeSlot.withLock { $0 }?.writeBatch(batch) ?? 0
         }
         let createStatus = client.create()
         guard createStatus == XO_FFI_STATUS_OK else {
@@ -38,7 +40,7 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         let bridge = PacketBridge(packetFlow: packetFlow) { datas, protos in
             client.pushPackets(datas, protocols: protos)
         }
-        bridgeRef = bridge
+        bridgeSlot.withLock { $0 = bridge }
 
         let settings = TunnelSettingsBuilder.build(
             mtu: mtu,
