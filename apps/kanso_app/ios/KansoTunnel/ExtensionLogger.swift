@@ -3,7 +3,7 @@ import os
 
 /// Privacy-preserving logger wrapping `os.Logger` (`privacy: .private` on sensitive fields).
 public enum ExtensionLogger {
-    private static let logger = Logger(subsystem: "com.example.kanso.tunnel", category: "xo")
+    private static let logger = Logger(subsystem: "com.kanso.app.kansoApp.KansoTunnel", category: "xo")
 
     public static func info(_ message: String) {
         logger.info("\(message, privacy: .public)")

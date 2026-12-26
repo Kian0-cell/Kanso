@@ -47,8 +47,10 @@ public enum TunnelSettingsBuilder {
         dns.matchDomainsNoSearch = true
         settings.dnsSettings = dns
 
-        // Optional strict global mode (defaults to false to preserve push/AirPlay/LAN).
-        settings.includeAllNetworks = includeAllNetworks
+        // Note: `includeAllNetworks` is a `Bool` property on `NETunnelProviderProtocol`
+        // (configured in `AppDelegate.swift` before starting the tunnel), not on
+        // `NEPacketTunnelNetworkSettings` (where iOS 27 uses `IPFamily`).
+        _ = includeAllNetworks
         return settings
     }
 }

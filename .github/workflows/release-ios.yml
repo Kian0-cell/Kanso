@@ -108,11 +108,13 @@ jobs:
             -L "$XO_SLICE" \
             -lxo_ffi \
             -framework Foundation \
+            -framework CoreFoundation \
             -framework NetworkExtension \
             -framework Network \
             -framework Security \
             -framework SystemConfiguration \
             -lresolv \
+            -lc++ \
             -Xlinker -e -Xlinker _NSExtensionMain \
             -o "$APPEX_DIR/KansoTunnel" \
             apps/kanso_app/ios/KansoTunnel/*.swift

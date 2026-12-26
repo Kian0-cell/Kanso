@@ -89,11 +89,11 @@ public final class XoCoreClient: @unchecked Sendable {
                 manBytes.withUnsafeBufferPointer { manBuf in
                     var cfg = XoFfiStartConfig(
                         shared_dir_ptr: dirBuf.baseAddress,
-                        shared_dir_len: dirBuf.count,
+                        shared_dir_len: UInt(dirBuf.count),
                         socket_name_ptr: sockBuf.baseAddress,
-                        socket_name_len: sockBuf.count,
+                        socket_name_len: UInt(sockBuf.count),
                         manifest_path_ptr: manBuf.baseAddress,
-                        manifest_path_len: manBuf.count,
+                        manifest_path_len: UInt(manBuf.count),
                         run_mode: runMode,
                         mtu: mtu,
                         enable_ipv6: enableIPv6,
@@ -115,7 +115,7 @@ public final class XoCoreClient: @unchecked Sendable {
         let count = min(packets.count, protocols.count)
         guard count > 0 else { return 0 }
 
-        var accepted = 0
+        var accepted: UInt = 0
         // Keep backing Data pointers pinned strictly inside this synchronous call frame.
         var views = [XoFfiPacketView]()
         views.reserveCapacity(count)
@@ -123,19 +123,19 @@ public final class XoCoreClient: @unchecked Sendable {
         func pushRange(_ index: Int) {
             if index == count {
                 views.withUnsafeBufferPointer { buf in
-                    _ = xo_ffi_push_packets(ptr, buf.baseAddress, buf.count, &accepted)
+                    _ = xo_ffi_push_packets(ptr, buf.baseAddress, UInt(buf.count), &accepted)
                 }
                 return
             }
             let proto: UInt8 = (protocols[index].int32Value == AF_INET6) ? 6 : 4
             packets[index].withUnsafeBytes { raw in
                 let dataPtr = raw.bindMemory(to: UInt8.self).baseAddress
-                views.append(XoFfiPacketView(proto_family: proto, data: dataPtr, len: raw.count))
+                views.append(XoFfiPacketView(proto_family: proto, data: dataPtr, len: UInt(raw.count)))
                 pushRange(index + 1)
             }
         }
         pushRange(0)
-        return accepted
+        return Int(accepted)
     }
 
     public func onMemoryPressure(level: UInt32, physFootprint: UInt64, available: UInt64) {
@@ -155,11 +155,11 @@ public final class XoCoreClient: @unchecked Sendable {
         defer { leaveCall() }
         var out = XoFfiOwnedBytes(ptr: nil, len: 0, cap: 0)
         let st = req.withUnsafeBytes { raw -> XoFfiStatus in
-            xo_ffi_handle_app_message(ptr, raw.bindMemory(to: UInt8.self).baseAddress, raw.count, &out)
+            xo_ffi_handle_app_message(ptr, raw.bindMemory(to: UInt8.self).baseAddress, UInt(raw.count), &out)
         }
         defer { xo_ffi_free_bytes(out) }
         guard st == XO_FFI_STATUS_OK, let outPtr = out.ptr, out.len > 0 else { return nil }
-        return Data(bytes: outPtr, count: out.len)
+        return Data(bytes: outPtr, count: Int(out.len))
     }
 
     public func flushStats() {
@@ -199,7 +199,7 @@ public final class XoCoreClient: @unchecked Sendable {
         batch.reserveCapacity(views.count)
         for v in views {
             guard let dataPtr = v.data, v.len > 0 else { continue }
-            batch.append((v.proto_family, Data(bytes: dataPtr, count: v.len)))
+            batch.append((v.proto_family, Data(bytes: dataPtr, count: Int(v.len))))
         }
         return onWritePackets(batch)
     }
@@ -208,12 +208,12 @@ public final class XoCoreClient: @unchecked Sendable {
 private let xoWritePacketsBridge: @convention(c) (
     UnsafeMutableRawPointer?,
     UnsafePointer<XoFfiPacketView>?,
-    Int
-) -> Int = { ctx, packets, count in
+    UInt
+) -> UInt = { ctx, packets, count in
     guard let ctx, let packets, count > 0 else { return 0 }
     let client = Unmanaged<XoCoreClient>.fromOpaque(ctx).takeUnretainedValue()
-    let buf = UnsafeBufferPointer(start: packets, count: count)
-    return client.forwardWritePackets(buf)
+    let buf = UnsafeBufferPointer(start: packets, count: Int(count))
+    return UInt(max(0, client.forwardWritePackets(buf)))
 }
 
 private let xoQueryMemoryBridge: @convention(c) (
@@ -243,7 +243,7 @@ private let xoFatalErrorBridge: @convention(c) (
 ) -> Void = { _, status, msg in
     let text: String
     if let p = msg.ptr, msg.len > 0 {
-        text = String(decoding: UnsafeBufferPointer(start: p, count: msg.len), as: UTF8.self)
+        text = String(decoding: UnsafeBufferPointer(start: p, count: Int(msg.len)), as: UTF8.self)
     } else {
         text = "unknown"
     }
@@ -257,10 +257,10 @@ private let xoLogBridge: @convention(c) (
     XoFfiBytes
 ) -> Void = { _, level, target, msg in
     let t = (target.ptr != nil && target.len > 0)
-        ? String(decoding: UnsafeBufferPointer(start: target.ptr!, count: target.len), as: UTF8.self)
+        ? String(decoding: UnsafeBufferPointer(start: target.ptr!, count: Int(target.len)), as: UTF8.self)
         : "xo::ffi"
     let m = (msg.ptr != nil && msg.len > 0)
-        ? String(decoding: UnsafeBufferPointer(start: msg.ptr!, count: msg.len), as: UTF8.self)
+        ? String(decoding: UnsafeBufferPointer(start: msg.ptr!, count: Int(msg.len)), as: UTF8.self)
         : ""
     ExtensionLogger.fromRust(level: level, target: t, message: m)
 }
