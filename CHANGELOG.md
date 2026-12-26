@@ -2,6 +2,16 @@
 
 All notable changes to **Kanso × Xo** will be documented in this file.
 
+## [0.1.27] — iOS Notification & VPN Permission Popups + UIScene Native Channel Fix
+
+### Highlights
+- **iOS UIScene Native Channel Registration (`apps/kanso_app/ios/Runner/AppDelegate.swift`)**:
+  - Fixed `com.kanso.app/vpn` and `com.kanso.app/accessibility` channels failing to register when `window?.rootViewController` is `nil` during `didFinishLaunchingWithOptions` under Flutter 3.50 `UIScene` lifecycle, resolving via `UIWindowScene` / `registrar(forPlugin:)` with `applicationDidBecomeActive` fallback.
+- **iOS Notification & VPN Permission Prompts (`AppDelegate.swift` / `kanso_app.dart` / `kanso_platform_bridge.dart`)**:
+  - Added `UNUserNotificationCenter.requestAuthorization([.alert, .sound, .badge])`, foreground `UNUserNotificationCenterDelegate` presentation, and `showLocalNotification` status banners on VPN connect.
+  - Sequentially triggers iOS Notification permission and VPN Configuration permission after first frame so iOS presents both system alerts cleanly without suppressing either.
+  - Injected `NSLocalNetworkUsageDescription` and `UIBackgroundModes` (`fetch`, `network-authentication`) into `Runner/Info.plist` during `release-ios.yml`.
+
 ## [0.1.26] — P0–P3 Security & Engineering Audit Hardening + iOS VPN Permission & Tunnel Bridge
 
 ### Highlights

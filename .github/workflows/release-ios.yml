@@ -47,6 +47,12 @@ jobs:
             flutter create --platforms=ios --project-name kanso_app --org com.kanso.app "$TMP_APP/kanso_app"
             rsync -a --ignore-existing "$TMP_APP/kanso_app/ios/" "apps/kanso_app/ios/"
           fi
+          PLIST="apps/kanso_app/ios/Runner/Info.plist"
+          /usr/libexec/PlistBuddy -c "Add :NSLocalNetworkUsageDescription string 'Kanso 需要访问局域网以支持局域网代理共享与本地节点连接'" "$PLIST" 2>/dev/null || \
+            /usr/libexec/PlistBuddy -c "Set :NSLocalNetworkUsageDescription 'Kanso 需要访问局域网以支持局域网代理共享与本地节点连接'" "$PLIST"
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes array" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:0 string fetch" "$PLIST" 2>/dev/null || true
+          /usr/libexec/PlistBuddy -c "Add :UIBackgroundModes:1 string network-authentication" "$PLIST" 2>/dev/null || true
       - name: Build Flutter iOS release app (unsigned, for TrollStore / self-signing)
         shell: bash
         working-directory: apps/kanso_app

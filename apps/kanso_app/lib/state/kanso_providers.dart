@@ -564,6 +564,13 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           state = state.copyWith(
             lastBannerMessage: 'iOS VPN 隧道启动提示：${vpnRes.error}',
           );
+        } else if (vpnRes.ok) {
+          unawaited(
+            KansoPlatformBridge.showIosNotification(
+              title: 'Kanso 已连接',
+              body: '当前出站：${started.nodeName}',
+            ),
+          );
         }
       }
 

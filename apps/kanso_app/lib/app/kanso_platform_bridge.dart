@@ -14,6 +14,35 @@ class KansoPlatformBridge {
   static const MethodChannel _iosVpnChannel =
       MethodChannel('com.kanso.app/vpn');
 
+  /// Triggers the native iOS "Kanso Would Like to Send You Notifications" alert.
+  static Future<({bool granted, String? error})>
+      requestIosNotificationPermission() async {
+    if (kIsWeb || !Platform.isIOS) return (granted: true, error: null);
+    try {
+      final ok = await _iosVpnChannel
+          .invokeMethod<bool>('requestNotificationPermission');
+      return (granted: ok ?? false, error: null);
+    } on PlatformException catch (e) {
+      return (granted: false, error: e.message ?? e.code);
+    } on MissingPluginException {
+      return (granted: false, error: 'iOS 通知原生通道未就绪');
+    }
+  }
+
+  /// Displays an immediate native iOS local notification banner.
+  static Future<void> showIosNotification({
+    required String title,
+    required String body,
+  }) async {
+    if (kIsWeb || !Platform.isIOS) return;
+    try {
+      await _iosVpnChannel.invokeMethod<bool>(
+        'showLocalNotification',
+        <String, dynamic>{'title': title, 'body': body},
+      );
+    } catch (_) {}
+  }
+
   /// Triggers the native iOS "Allow Kanso to Add VPN Configurations" system prompt.
   /// Returns `(granted, errorMessage)`. On non-iOS platforms, returns `(true, null)`.
   static Future<({bool granted, String? error})> requestIosVpnPermission() async {

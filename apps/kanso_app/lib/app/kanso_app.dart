@@ -100,9 +100,14 @@ class _KansoRootAppState extends ConsumerState<KansoRootApp> {
       setState(() => _reduceTransparency = rt);
     }
     if (!kIsWeb && Platform.isIOS) {
-      // Proactively request iOS VPN configuration permission on first launch so
-      // turning on the proxy takes effect immediately.
-      await KansoPlatformBridge.requestIosVpnPermission();
+      // Wait for first frame so UIScene/UIWindow is active before presenting
+      // sequential iOS system permission popups (Notifications -> VPN Profile).
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        await KansoPlatformBridge.requestIosNotificationPermission();
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+        await KansoPlatformBridge.requestIosVpnPermission();
+      });
     }
   }
 

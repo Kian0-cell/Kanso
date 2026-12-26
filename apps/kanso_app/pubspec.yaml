@@ -1,7 +1,7 @@
 name: kanso_app
 description: "Kanso — powered by Xo pure-Rust proxy kernel"
 publish_to: "none"
-version: 0.1.26+26
+version: 0.1.27+27
 
 environment:
   sdk: ^3.14.0
