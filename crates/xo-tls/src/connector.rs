@@ -1,8 +1,9 @@
 //! Standard TLS connector backed by `tokio-rustls` and the global `aws-lc-rs` provider.
 
+use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 
 use rustls::ClientConfig;
@@ -116,19 +117,61 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for XoClientHelloFragmentStream<S> {
     }
 }
 
-/// Build a `rustls::ClientConfig` strictly using `aws-lc-rs` (zero `ring`),
-/// with PQ `X25519MLKEM768` preferred, TLS 1.3 session resumption + 0-RTT
-/// early data, and real RFC 9637 ECH when `opts.ech_config` is provided.
-pub fn build_client_config(opts: &XoTlsConnectOptions) -> Result<Arc<ClientConfig>, XoError> {
-    let provider = ensure_crypto_provider()?;
+/// Return the process-wide pre-parsed Mozilla WebPKI root certificate store.
+pub fn shared_root_store() -> Arc<rustls::RootCertStore> {
+    static ROOTS: OnceLock<Arc<rustls::RootCertStore>> = OnceLock::new();
+    Arc::clone(ROOTS.get_or_init(|| {
+        let mut store = rustls::RootCertStore::empty();
+        store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        Arc::new(store)
+    }))
+}
 
-    let mut root_store = rustls::RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct TlsConfigCacheKey {
+    alpn: Vec<Vec<u8>>,
+    skip_cert_verify: bool,
+    ech_config: Option<Vec<u8>>,
+}
+
+fn tls_config_cache() -> &'static Mutex<HashMap<TlsConfigCacheKey, Arc<ClientConfig>>> {
+    static CACHE: OnceLock<Mutex<HashMap<TlsConfigCacheKey, Arc<ClientConfig>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Build (or return a cached) `rustls::ClientConfig` strictly using `aws-lc-rs`
+/// (zero `ring`), with PQ `X25519MLKEM768` preferred, shared TLS 1.3 session
+/// resumption + 0-RTT early data across repeat dials, and real RFC 9637 ECH.
+pub fn build_client_config(opts: &XoTlsConnectOptions) -> Result<Arc<ClientConfig>, XoError> {
+    let alpn: Vec<Vec<u8>> = if !opts.alpn.is_empty() {
+        opts.alpn.iter().map(|s| s.as_bytes().to_vec()).collect()
+    } else if !opts.profile.alpn.is_empty() {
+        opts.profile
+            .alpn
+            .iter()
+            .map(|s| s.as_bytes().to_vec())
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    let cache_key = TlsConfigCacheKey {
+        alpn: alpn.clone(),
+        skip_cert_verify: opts.skip_cert_verify,
+        ech_config: opts.ech_config.as_ref().filter(|b| !b.is_empty()).cloned(),
+    };
+
+    if let Ok(guard) = tls_config_cache().lock()
+        && let Some(cached) = guard.get(&cache_key)
+    {
+        return Ok(Arc::clone(cached));
+    }
+
+    let provider = ensure_crypto_provider()?;
+    let root_store = shared_root_store();
 
     let base_builder = ClientConfig::builder_with_provider(provider);
-    let versioned = if let Some(ech_bytes) = &opts.ech_config
-        && !ech_bytes.is_empty()
-    {
+    let versioned = if let Some(ech_bytes) = &cache_key.ech_config {
         let ech_list = EchConfigListBytes::from(ech_bytes.as_slice());
         let ech_cfg = EchConfig::new(
             ech_list,
@@ -155,23 +198,21 @@ pub fn build_client_config(opts: &XoTlsConnectOptions) -> Result<Arc<ClientConfi
             .with_no_client_auth()
     };
 
-    // Enable TLS 1.3 session resumption + 0-RTT early data for faster repeat handshakes.
-    let session_cap = if cfg!(feature = "ios-low-mem") { 32 } else { 256 };
+    // Shared across all dials using the same TLS profile so TLS 1.3 session tickets
+    // and 0-RTT early data actually hit cache on repeat handshakes!
+    let session_cap = if cfg!(feature = "ios-low-mem") { 32 } else { 512 };
     config.resumption = Resumption::in_memory_sessions(session_cap);
     config.enable_early_data = true;
+    config.alpn_protocols = alpn;
 
-    if !opts.alpn.is_empty() {
-        config.alpn_protocols = opts.alpn.iter().map(|s| s.as_bytes().to_vec()).collect();
-    } else if !opts.profile.alpn.is_empty() {
-        config.alpn_protocols = opts
-            .profile
-            .alpn
-            .iter()
-            .map(|s| s.as_bytes().to_vec())
-            .collect();
+    let arc = Arc::new(config);
+    if let Ok(mut guard) = tls_config_cache().lock() {
+        if guard.len() >= 64 {
+            guard.clear();
+        }
+        guard.insert(cache_key, Arc::clone(&arc));
     }
-
-    Ok(Arc::new(config))
+    Ok(arc)
 }
 
 /// Perform a standard TLS client handshake over any async stream.

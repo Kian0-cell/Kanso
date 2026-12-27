@@ -89,10 +89,10 @@ pub const ENGINE_CONN_POOL_SIZE: usize = 256;
 pub const ENGINE_CONN_POOL_SIZE: usize = 0;
 
 /// Per-direction relay copy buffer size in bytes.
-/// Desktop uses adaptive promotion (`16 KiB` -> `512 KiB`) so tiny requests stay
-/// lean while bulk downloads ramp to large zero-overhead reads.
+/// Desktop uses adaptive promotion (`128 KiB` -> `1 MiB`) so tiny requests stay
+/// lean while bulk downloads saturate high-BDP trans-continental links.
 #[cfg(not(feature = "ios-low-mem"))]
-pub const ENGINE_RELAY_BUF_BYTES: usize = 512 * 1024;
+pub const ENGINE_RELAY_BUF_BYTES: usize = 1024 * 1024;
 /// Per-direction relay copy buffer size in bytes under `ios-low-mem`.
 #[cfg(feature = "ios-low-mem")]
 pub const ENGINE_RELAY_BUF_BYTES: usize = 8 * 1024;

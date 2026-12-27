@@ -11,6 +11,7 @@ import 'kanso_ip_info.dart';
 import 'kanso_local_store.dart';
 import 'kanso_models.dart';
 import 'kanso_service_probe.dart';
+import 'kanso_windows_tun.dart';
 
 /// Real-time counters, live connections, DNS events, and hourly buckets read from `XoEngine`.
 class KansoLiveTelemetrySnapshot {
@@ -118,7 +119,7 @@ abstract class KansoCoreBridge {
     required bool enable,
     required String server,
     String bypassList =
-        '<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*',
+        'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>',
   });
   Future<KansoSimResult> simulateRule({
     required String runtimeBinPath,
@@ -224,7 +225,7 @@ class KansoUnboundBridge implements KansoCoreBridge {
     required bool enable,
     required String server,
     String bypassList =
-        '<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*',
+        'localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*;<local>',
   }) async {}
 
   @override
@@ -250,8 +251,14 @@ final kansoLocalStoreProvider = Provider<KansoLocalStore>(
   (ref) => const KansoNoopLocalStore(),
 );
 
+/// Set to `true` when Windows relaunches Kanso elevated with `--enable-tun`.
+final kansoAutoEnableTunProvider = Provider<bool>((ref) => false);
+
 class KansoAppNotifier extends Notifier<KansoAppState> {
   Timer? _telemetryTimer;
+  Timer? _liveLatencyTimer;
+  bool _liveLatencyInFlight = false;
+  bool _disposed = false;
   int _lastSessionUp = 0;
   int _lastSessionDown = 0;
   int _clearedRequestCutoffEventId = 0;
@@ -272,9 +279,20 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
   @override
   KansoAppState build() {
+    _disposed = false;
     ref.onDispose(() {
+      _disposed = true;
       _telemetryTimer?.cancel();
+      _liveLatencyTimer?.cancel();
     });
+    final isTestEnv = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+    if (!kIsWeb && !isTestEnv) {
+      _startLiveLatencyPolling();
+      if (Platform.isWindows) {
+        final autoTun = ref.read(kansoAutoEnableTunProvider);
+        unawaited(_initWindowsElevationState(autoEnableTun: autoTun));
+      }
+    }
     final store = ref.read(kansoLocalStoreProvider);
     final snap = store.initialSnapshot;
     if (snap == null) return const KansoAppState();
@@ -459,26 +477,129 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
   List<String> _overrideLines() =>
       state.overrideRules.map((r) => r.ruleText).toList(growable: false);
 
+  Future<void> _initWindowsElevationState({required bool autoEnableTun}) async {
+    final admin = await KansoWindowsTunManager.isRunningAsAdmin();
+    if (_disposed) return;
+    state = state.copyWith(isAdmin: admin);
+    if (autoEnableTun && admin) {
+      // Automatically connect & bring up Wintun after UAC restart.
+      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (_disposed) return;
+      final err = await toggleTunMode(true);
+      if (_disposed) return;
+      if (err != null) {
+        state = state.copyWith(lastBannerMessage: err);
+      }
+    }
+  }
+
+  /// Real-time 1-second lightweight TCP latency monitor (zero HTTP payload waste,
+  /// strictly non-overlapping via `_liveLatencyInFlight`).
+  void _startLiveLatencyPolling() {
+    _liveLatencyTimer?.cancel();
+    _liveLatencyTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed) return;
+      unawaited(probeLiveTcpLatency());
+    });
+    unawaited(probeLiveTcpLatency());
+  }
+
+  /// Measure a single real TCP SYN-ACK RTT (ms) to the active proxy server when
+  /// connected (non-Direct) or to domestic direct endpoint (`223.5.5.5:443`)
+  /// when disconnected/Direct.
+  Future<void> probeLiveTcpLatency() async {
+    if (_disposed || _liveLatencyInFlight || kIsWeb) return;
+    _liveLatencyInFlight = true;
+    try {
+      final connected =
+          state.connectionState == KansoConnectionVisualState.connected;
+      final node = activeNode;
+      final String host;
+      final int port;
+      final bool measuringProxyNode;
+      if (connected &&
+          state.runMode != KansoRunMode.direct &&
+          node != null &&
+          node.server.trim().isNotEmpty &&
+          node.port > 0) {
+        host = node.server.trim();
+        port = node.port;
+        measuringProxyNode = true;
+      } else {
+        host = '223.5.5.5';
+        port = 443;
+        measuringProxyNode = false;
+      }
+
+      final sw = Stopwatch()..start();
+      Socket? sock;
+      try {
+        sock = await Socket.connect(
+          host,
+          port,
+          timeout: const Duration(milliseconds: 2500),
+        );
+        sw.stop();
+        final rtt = sw.elapsedMilliseconds.clamp(1, 9999);
+        if (_disposed) return;
+        state = state.copyWith(
+          liveTcpRttMs: rtt,
+          liveTcpRttFailed: false,
+          activeNodeRttMs: measuringProxyNode ? rtt : state.activeNodeRttMs,
+        );
+      } catch (_) {
+        if (_disposed) return;
+        state = state.copyWith(liveTcpRttFailed: true);
+      } finally {
+        try {
+          sock?.destroy();
+        } catch (_) {}
+      }
+    } finally {
+      _liveLatencyInFlight = false;
+    }
+  }
+
   Future<void> setRunMode(KansoRunMode mode) async {
     state = state.copyWith(runMode: mode);
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await triggerHotReload();
       final bridge = ref.read(kansoBridgeProvider);
-      if (!kIsWeb &&
-          Platform.isWindows &&
-          bridge.isReady &&
-          state.systemProxyEnabled) {
-        try {
-          await bridge.applySystemProxy(
-            enable: true,
-            server: '127.0.0.1:${state.settings.localMixedPort}',
-          );
-        } catch (_) {}
+      if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+        // Switching to Global mode while connected ensures Windows System Proxy
+        // is actively enabled and freshly broadcast to Electron/Chromium/WinHTTP.
+        final shouldApplyProxy =
+            state.systemProxyEnabled || mode == KansoRunMode.global;
+        if (shouldApplyProxy && mode != KansoRunMode.direct) {
+          try {
+            await bridge.applySystemProxy(
+              enable: true,
+              server: '127.0.0.1:${state.settings.localMixedPort}',
+            );
+            if (!state.systemProxyEnabled) {
+              state = state.copyWith(systemProxyEnabled: true);
+            }
+          } catch (_) {}
+        }
+        if (state.tunActive) {
+          final sharedDir = await _resolveWindowsSharedDir();
+          if (sharedDir != null) {
+            final res = await KansoWindowsTunManager.startHelperTun(
+              sharedDir: sharedDir,
+              mode: _modeWire(mode),
+            );
+            if (!res.ok) {
+              state = state.copyWith(
+                tunActive: false,
+                lastBannerMessage: res.error,
+              );
+            }
+          }
+        }
       }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
-        final port = mode == KansoRunMode.direct ? 0 : state.settings.localMixedPort;
-        unawaited(_refreshIpThenServices(proxyPortOverride: port));
+        unawaited(probeLiveTcpLatency());
       }
     }
   }
@@ -670,7 +791,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         overrideRules: _overrideLines(),
       );
       if (!kIsWeb && Platform.isWindows) {
-        unawaited(_syncActiveNodeToSharedDir(sanitizedJson));
+        await _syncActiveNodeToSharedDir(sanitizedJson);
       }
       state = state.copyWith(
         isHotReloading: false,
@@ -700,8 +821,10 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         );
       }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
-        final httpPort = state.settings.localMixedPort;
-        unawaited(_refreshIpThenServices(proxyPortOverride: httpPort));
+        final effectivePort = state.runMode == KansoRunMode.direct
+            ? 0
+            : state.settings.localMixedPort;
+        unawaited(_refreshIpThenServices(proxyPortOverride: effectivePort));
       }
       return null;
     } catch (_) {
@@ -750,9 +873,20 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  Future<String?> _resolveWindowsSharedDir() async {
+    final existing = state.storageInfo?.sharedExchangeDir;
+    if (existing != null && existing.isNotEmpty) return existing;
+    if (kIsWeb || !Platform.isWindows) return null;
+    final appData = Platform.environment['APPDATA'];
+    if (appData != null && appData.isNotEmpty) {
+      return '$appData${Platform.pathSeparator}com.kanso.app${Platform.pathSeparator}kanso_app${Platform.pathSeparator}shared_exchange';
+    }
+    return null;
+  }
+
   Future<void> _syncActiveNodeToSharedDir(String? sanitizedNodeJson) async {
     if (kIsWeb || !Platform.isWindows) return;
-    final dirPath = state.storageInfo?.sharedExchangeDir;
+    final dirPath = await _resolveWindowsSharedDir();
     if (dirPath == null || dirPath.isEmpty) return;
     try {
       final dir = Directory(dirPath);
@@ -780,6 +914,10 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _telemetryTimer?.cancel();
     _telemetryTimer = null;
     final bridge = ref.read(kansoBridgeProvider);
+    if (!kIsWeb && Platform.isWindows && state.tunActive) {
+      final sharedDir = await _resolveWindowsSharedDir();
+      await KansoWindowsTunManager.stopHelperTun(sharedDir: sharedDir);
+    }
     await bridge.stopProxy();
     if (!kIsWeb && Platform.isWindows && bridge.isReady) {
       unawaited(_syncActiveNodeToSharedDir(null));
@@ -792,6 +930,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     state = state.copyWith(
       connectionState: KansoConnectionVisualState.disconnected,
       systemProxyEnabled: false,
+      tunActive: false,
       upBps: 0,
       downBps: 0,
       activeConns: 0,
@@ -1562,11 +1701,109 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _persist();
   }
 
-  void toggleTunMode(bool enabled) {
+  Future<String?> toggleTunMode(bool enabled) async {
+    final isTestEnv = !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');
+    if (kIsWeb || !Platform.isWindows || isTestEnv) {
+      state = state.copyWith(
+        tunActive: enabled,
+        settings: state.settings.copyWith(useTunMode: enabled),
+      );
+      _persist();
+      return null;
+    }
+
+    if (!enabled) {
+      final sharedDir = await _resolveWindowsSharedDir();
+      await KansoWindowsTunManager.stopHelperTun(sharedDir: sharedDir);
+      state = state.copyWith(
+        tunActive: false,
+        settings: state.settings.copyWith(useTunMode: false),
+      );
+      _persist();
+      return null;
+    }
+
+    // Enabling Windows TUN requires Administrator privileges for Wintun + routes.
+    final admin = await KansoWindowsTunManager.isRunningAsAdmin();
+    state = state.copyWith(isAdmin: admin);
+    if (!admin) {
+      // Persist intent, stop current proxy cleanly to free port 7890, then
+      // trigger Windows UAC elevation & auto-restart with `--enable-tun`.
+      state = state.copyWith(
+        settings: state.settings.copyWith(useTunMode: true),
+      );
+      _persist();
+      final wasConnected =
+          state.connectionState == KansoConnectionVisualState.connected;
+      if (wasConnected) {
+        await stopProxyAndRestore();
+      }
+      final launched = await KansoWindowsTunManager.relaunchElevatedForTun();
+      if (launched) {
+        // Elevated Kanso is booting with `--enable-tun`; exit non-admin process.
+        exit(0);
+      }
+      state = state.copyWith(
+        tunActive: false,
+        settings: state.settings.copyWith(useTunMode: false),
+      );
+      _persist();
+      return '已取消管理员授权，虚拟网卡未开启';
+    }
+
+    // Already running as Administrator: ensure active node is connected so
+    // `xo-active-node.json` is written, then launch Wintun via `xo-helper.exe`.
+    final node = activeNode;
+    if (node == null || node.nodeJson.isEmpty) {
+      state = state.copyWith(
+        tunActive: false,
+        settings: state.settings.copyWith(useTunMode: false),
+      );
+      _persist();
+      return '请先在「节点」页面选择或导入可用节点，再开启虚拟网卡';
+    }
+
+    if (state.connectionState != KansoConnectionVisualState.connected) {
+      await toggleConnection();
+      if (state.connectionState != KansoConnectionVisualState.connected) {
+        state = state.copyWith(
+          tunActive: false,
+          settings: state.settings.copyWith(useTunMode: false),
+        );
+        _persist();
+        return state.lastBannerMessage ?? '代理核心启动失败，无法开启虚拟网卡';
+      }
+    }
+
+    final sanitizedJson = node.sanitizedNodeJson(
+      enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+    );
+    await _syncActiveNodeToSharedDir(sanitizedJson);
+    final sharedDir = await _resolveWindowsSharedDir();
+    if (sharedDir == null) {
+      return '无法定位共享交换目录，虚拟网卡启动失败';
+    }
+
+    final res = await KansoWindowsTunManager.startHelperTun(
+      sharedDir: sharedDir,
+      mode: _modeWire(state.runMode),
+    );
+    if (!res.ok) {
+      state = state.copyWith(
+        tunActive: false,
+        settings: state.settings.copyWith(useTunMode: false),
+      );
+      _persist();
+      return res.error ?? '虚拟网卡启动失败';
+    }
+
     state = state.copyWith(
-      settings: state.settings.copyWith(useTunMode: enabled),
+      tunActive: true,
+      settings: state.settings.copyWith(useTunMode: true),
+      clearBanner: true,
     );
     _persist();
+    return null;
   }
 
   void pushRateSample(int upBps, int downBps) {

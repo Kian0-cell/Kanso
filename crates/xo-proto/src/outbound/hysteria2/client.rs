@@ -112,22 +112,26 @@ impl XoHysteria2Outbound {
         }
 
         let target_port = self.pick_port();
-        let addr: SocketAddr = tokio::net::lookup_host((self.endpoint.host.as_str(), target_port))
-            .await?
-            .next()
-            .ok_or_else(|| {
-                XoError::TransportError(format!(
-                    "Hysteria2 DNS resolution returned no address for {}",
-                    self.endpoint.host
-                ))
-            })?;
+        let resolved =
+            crate::transport::cached_resolve_endpoint(self.endpoint.host.as_str(), target_port)
+                .await?;
+        let addr: SocketAddr = resolved.into_iter().next().ok_or_else(|| {
+            XoError::TransportError(format!(
+                "Hysteria2 DNS resolution returned no address for {}",
+                self.endpoint.host
+            ))
+        })?;
 
         let bind_addr: SocketAddr = if addr.is_ipv6() {
             SocketAddr::from(([0u16; 8], 0))
         } else {
             SocketAddr::from(([0u8; 4], 0))
         };
-        let mut ep = Endpoint::client(bind_addr)?;
+        let std_sock = std::net::UdpSocket::bind(bind_addr)?;
+        crate::transport::tune_udp_socket(&std_sock);
+        let runtime = quinn::default_runtime()
+            .ok_or_else(|| XoError::TransportError("Hysteria2 quinn runtime unavailable".into()))?;
+        let mut ep = Endpoint::new(quinn::EndpointConfig::default(), None, std_sock, runtime)?;
         let client_cc_rx = self
             .down_mbps
             .map(|m| u64::from(m).saturating_mul(125_000))
@@ -217,11 +221,23 @@ impl XoOutbound for XoHysteria2Outbound {
     ) -> XoBoxFuture<'a, Result<Box<dyn XoStream>, XoError>> {
         let target_str = ctx.target.to_string();
         Box::pin(async move {
-            let (conn, _) = self.get_or_connect().await?;
-            let (mut send, mut recv) = conn
-                .open_bi()
-                .await
-                .map_err(|e| XoError::TransportError(format!("Hysteria2 TCP stream open: {e}")))?;
+            let (mut send, mut recv) = {
+                let (conn, _) = self.get_or_connect().await?;
+                match conn.open_bi().await {
+                    Ok(pair) => pair,
+                    Err(_) => {
+                        // Evict stale QUIC connection and reconnect once transparently.
+                        {
+                            let mut slot = self.conn_slot.lock().await;
+                            *slot = None;
+                        }
+                        let (fresh, _) = self.get_or_connect().await?;
+                        fresh.open_bi().await.map_err(|e| {
+                            XoError::TransportError(format!("Hysteria2 TCP stream open: {e}"))
+                        })?
+                    }
+                }
+            };
             let req = encode_tcp_request(&target_str, 16)?;
             send.write_all(&req)
                 .await
@@ -320,6 +336,10 @@ impl AsyncRead for XoHy2Stream {
                 buf.put_slice(src);
             }
             this.prefix_pos = this.prefix_pos.saturating_add(n);
+            if this.prefix_pos >= this.prefix.len() {
+                this.prefix = Vec::new();
+                this.prefix_pos = 0;
+            }
             return Poll::Ready(Ok(()));
         }
         Pin::new(&mut this.recv).poll_read(cx, buf)

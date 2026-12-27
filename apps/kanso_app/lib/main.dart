@@ -11,8 +11,9 @@ import 'state/kanso_frb_bridge.dart';
 import 'state/kanso_local_store.dart';
 import 'state/kanso_providers.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
+  final autoEnableTun = args.any((a) => a.trim() == '--enable-tun');
 
   // Hide native OS title bar on Windows so the app uses its seamless custom chrome.
   if (!kIsWeb && Platform.isWindows) {
@@ -37,6 +38,7 @@ Future<void> main() async {
     ProviderScope(
       overrides: [
         kansoLocalStoreProvider.overrideWithValue(localStore),
+        kansoAutoEnableTunProvider.overrideWithValue(autoEnableTun),
         if (frbBridge != null)
           kansoBridgeProvider.overrideWithValue(frbBridge),
       ],

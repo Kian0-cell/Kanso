@@ -675,6 +675,10 @@ class KansoAppState {
     this.ipMasked = false,
     this.connectedSince,
     this.systemProxyEnabled = false,
+    this.tunActive = false,
+    this.isAdmin = false,
+    this.liveTcpRttMs,
+    this.liveTcpRttFailed = false,
     this.appRssBytes,
     this.serviceProbes = KansoTelemetryService.defaultTargets,
     this.dnsQueries = const <KansoDnsEvent>[],
@@ -767,6 +771,10 @@ class KansoAppState {
   final bool ipMasked;
   final DateTime? connectedSince;
   final bool systemProxyEnabled;
+  final bool tunActive;
+  final bool isAdmin;
+  final int? liveTcpRttMs;
+  final bool liveTcpRttFailed;
   final int? appRssBytes;
   final List<KansoServiceProbeResult> serviceProbes;
   final List<KansoDnsEvent> dnsQueries;
@@ -845,6 +853,11 @@ class KansoAppState {
     DateTime? connectedSince,
     bool clearConnectedSince = false,
     bool? systemProxyEnabled,
+    bool? tunActive,
+    bool? isAdmin,
+    int? liveTcpRttMs,
+    bool clearLiveTcpRtt = false,
+    bool? liveTcpRttFailed,
     int? appRssBytes,
     List<KansoServiceProbeResult>? serviceProbes,
     List<KansoDnsEvent>? dnsQueries,
@@ -911,6 +924,11 @@ class KansoAppState {
           ? null
           : (connectedSince ?? this.connectedSince),
       systemProxyEnabled: systemProxyEnabled ?? this.systemProxyEnabled,
+      tunActive: tunActive ?? this.tunActive,
+      isAdmin: isAdmin ?? this.isAdmin,
+      liveTcpRttMs:
+          clearLiveTcpRtt ? null : (liveTcpRttMs ?? this.liveTcpRttMs),
+      liveTcpRttFailed: liveTcpRttFailed ?? this.liveTcpRttFailed,
       appRssBytes: appRssBytes ?? this.appRssBytes,
       serviceProbes: serviceProbes ?? this.serviceProbes,
       dnsQueries: dnsQueries ?? this.dnsQueries,

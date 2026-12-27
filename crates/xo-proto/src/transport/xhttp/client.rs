@@ -64,22 +64,22 @@ const PACKET_UP_CHUNK_BYTES: usize = 512 * 1024;
 const PACKET_UP_CHUNK_BYTES: usize = 64 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_INITIAL_STREAM_WINDOW: u32 = 32 * 1024 * 1024;
+const H2_INITIAL_STREAM_WINDOW: u32 = 64 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_INITIAL_STREAM_WINDOW: u32 = 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_INITIAL_CONN_WINDOW: u32 = 128 * 1024 * 1024;
+const H2_INITIAL_CONN_WINDOW: u32 = 256 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_INITIAL_CONN_WINDOW: u32 = 2 * 1024 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_FRAME_SIZE: u32 = 512 * 1024;
+const H2_MAX_FRAME_SIZE: u32 = 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_FRAME_SIZE: u32 = 16 * 1024;
 
 #[cfg(not(feature = "ios-low-mem"))]
-const H2_MAX_SEND_BUF: usize = 8 * 1024 * 1024;
+const H2_MAX_SEND_BUF: usize = 16 * 1024 * 1024;
 #[cfg(feature = "ios-low-mem")]
 const H2_MAX_SEND_BUF: usize = 128 * 1024;
 
@@ -169,7 +169,7 @@ impl XoH2MuxPool {
         max_concurrency: usize,
         max_reusable: Duration,
         max_reuse_times: u64,
-    ) -> Option<(h2::client::SendRequest<Bytes>, bool, MuxLease)> {
+    ) -> (Option<(h2::client::SendRequest<Bytes>, bool, MuxLease)>, bool) {
         let mut entries = self.entries.lock().await;
         entries.retain(|e| e.is_healthy(max_reusable, max_reuse_times));
         let mut best_idx: Option<usize> = None;
@@ -184,28 +184,34 @@ impl XoH2MuxPool {
                 best_idx = Some(idx);
             }
         }
-        // Spread across additional TCP+TLS+H2 sockets when the least-busy conn carries 4+ streams.
+        // Always reuse a healthy warm H2 socket immediately (zero dial_lock stall!)
+        // and signal async background scale-up early (>= 2 concurrent streams on desktop)
+        // to eliminate TCP head-of-line blocking on high-RTT transoceanic links.
         if let Some(idx) = best_idx {
-            let can_spread = entries.len() < max_conns && best_active >= 4;
-            if !can_spread && let Some(entry) = entries.get_mut(idx) {
+            let prewarm_threshold = if cfg!(feature = "ios-low-mem") { 4 } else { 2 };
+            let should_prewarm = entries.len() < max_conns && best_active >= prewarm_threshold;
+            if let Some(entry) = entries.get_mut(idx) {
                 entry.active_streams.fetch_add(1, Ordering::AcqRel);
                 entry.total_used = entry.total_used.saturating_add(1);
-                return Some((
-                    entry.sender.clone(),
-                    entry.is_tls_h2,
-                    MuxLease {
-                        active_streams: Arc::clone(&entry.active_streams),
-                        alive: Arc::clone(&entry.alive),
-                    },
-                ));
+                return (
+                    Some((
+                        entry.sender.clone(),
+                        entry.is_tls_h2,
+                        MuxLease {
+                            active_streams: Arc::clone(&entry.active_streams),
+                            alive: Arc::clone(&entry.alive),
+                        },
+                    )),
+                    should_prewarm,
+                );
             }
         }
-        None
+        (None, false)
     }
 
     #[allow(clippy::too_many_arguments)]
     async fn acquire(
-        &self,
+        self: &Arc<Self>,
         endpoint: &XoEndpoint,
         authority: &str,
         transport: &Arc<dyn XoTransport>,
@@ -215,21 +221,46 @@ impl XoH2MuxPool {
         force_fresh: bool,
     ) -> Result<(h2::client::SendRequest<Bytes>, bool, MuxLease), XoError> {
         let (max_conns, max_concurrency, max_reusable, max_reuse_times) = resolve_xmux_limits(cfg);
-        if !force_fresh
-            && let Some(reused) = self
+        if !force_fresh {
+            let (reused, should_prewarm) = self
                 .try_reuse(max_conns, max_concurrency, max_reusable, max_reuse_times)
-                .await
-        {
-            return Ok(reused);
+                .await;
+            if let Some(hit) = reused {
+                if should_prewarm {
+                    // Scale out an additional TCP+TLS+H2 socket asynchronously without
+                    // blocking the caller's stream!
+                    let pool_bg = Arc::clone(self);
+                    let ep_bg = endpoint.clone();
+                    let auth_bg = authority.to_owned();
+                    let tr_bg = Arc::clone(transport);
+                    let sec_bg = Arc::clone(security);
+                    let cfg_bg = cfg.clone();
+                    let mut ctx_bg = XoDialContext {
+                        target: ctx.target.clone(),
+                        inbound_source: ctx.inbound_source,
+                        network: ctx.network,
+                        sniffed_domain: ctx.sniffed_domain.clone(),
+                        cancel: ctx.cancel.clone(),
+                        timing: crate::traits::XoStageTiming::default(),
+                    };
+                    tokio::spawn(async move {
+                        let _ = pool_bg
+                            .prewarm_one(&ep_bg, &auth_bg, &tr_bg, &sec_bg, &cfg_bg, &mut ctx_bg)
+                            .await;
+                    });
+                }
+                return Ok(hit);
+            }
         }
 
         let _dial_guard = self.dial_lock.lock().await;
-        if !force_fresh
-            && let Some(reused) = self
+        if !force_fresh {
+            let (reused, _) = self
                 .try_reuse(max_conns, max_concurrency, max_reusable, max_reuse_times)
-                .await
-        {
-            return Ok(reused);
+                .await;
+            if let Some(hit) = reused {
+                return Ok(hit);
+            }
         }
 
         // Enforce `max_conns` strictly so bursts never exceed pool limits.
@@ -299,6 +330,54 @@ impl XoH2MuxPool {
         entries.push(entry);
         Ok((sender, is_tls_h2, lease))
     }
+
+    async fn prewarm_one(
+        &self,
+        endpoint: &XoEndpoint,
+        authority: &str,
+        transport: &Arc<dyn XoTransport>,
+        security: &Arc<dyn XoSecurity>,
+        cfg: &XoXHttpConfig,
+        ctx: &mut XoDialContext,
+    ) -> Result<(), XoError> {
+        let (max_conns, _, max_reusable, max_reuse_times) = resolve_xmux_limits(cfg);
+        let Ok(_guard) = self.dial_lock.try_lock() else {
+            return Ok(());
+        };
+        {
+            let mut entries = self.entries.lock().await;
+            entries.retain(|e| e.is_healthy(max_reusable, max_reuse_times));
+            if entries.len() >= max_conns {
+                return Ok(());
+            }
+        }
+        let raw = transport.dial(endpoint, ctx).await?;
+        let secured = security.wrap(raw, authority).await?;
+        let is_tls_h2 = secured
+            .alpn
+            .as_deref()
+            .is_some_and(|a| a.eq_ignore_ascii_case("h2"));
+        if let Some(ref proto) = secured.alpn
+            && !proto.eq_ignore_ascii_case("h2")
+        {
+            return Ok(());
+        }
+        let (sender, alive) = handshake_h2(secured.stream).await?;
+        let entry = MuxEntry {
+            sender,
+            active_streams: Arc::new(AtomicUsize::new(0)),
+            alive,
+            created_at: Instant::now(),
+            total_used: 0,
+            is_tls_h2,
+        };
+        let mut entries = self.entries.lock().await;
+        entries.retain(|e| e.is_healthy(max_reusable, max_reuse_times));
+        if entries.len() < max_conns {
+            entries.push(entry);
+        }
+        Ok(())
+    }
 }
 
 fn parse_range_max(raw: Option<&str>) -> Option<u64> {
@@ -340,18 +419,42 @@ fn resolve_xmux_limits(cfg: &XoXHttpConfig) -> (usize, usize, Duration, u64) {
 async fn handshake_h2(
     io: Box<dyn XoStream>,
 ) -> Result<(h2::client::SendRequest<Bytes>, Arc<AtomicBool>), XoError> {
-    let (h2_send, conn) = h2::client::Builder::new()
+    let (h2_send, mut conn) = h2::client::Builder::new()
         .initial_window_size(H2_INITIAL_STREAM_WINDOW)
         .initial_connection_window_size(H2_INITIAL_CONN_WINDOW)
         .max_frame_size(H2_MAX_FRAME_SIZE)
         .max_send_buffer_size(H2_MAX_SEND_BUF)
+        .enable_push(false)
+        .max_concurrent_reset_streams(256)
         .handshake(io)
         .await
         .map_err(|e| XoError::TransportError(format!("XHTTP h2 handshake: {e}")))?;
 
+    // Periodic HTTP/2 PING keep-alive prevents NAT gateways from silently killing idle pooled sockets.
+    let ping_pong = conn.ping_pong();
     let alive = Arc::new(AtomicBool::new(true));
     let alive_bg = Arc::clone(&alive);
     tokio::spawn(async move {
+        if let Some(mut pp) = ping_pong {
+            let alive_ping = Arc::clone(&alive_bg);
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_secs(25));
+                tick.tick().await;
+                while alive_ping.load(Ordering::Acquire) {
+                    tick.tick().await;
+                    if !alive_ping.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let ping_res =
+                        tokio::time::timeout(Duration::from_secs(10), pp.ping(h2::Ping::opaque()))
+                            .await;
+                    if !matches!(ping_res, Ok(Ok(_))) {
+                        alive_ping.store(false, Ordering::Release);
+                        break;
+                    }
+                }
+            });
+        }
         if let Err(err) = conn.await {
             tracing::debug!(target: "xo::proto", error = %err, "XHTTP h2 connection closed");
         }
@@ -433,33 +536,56 @@ impl H2RecvReader {
                 self.eof = true;
                 return Poll::Ready(Ok(()));
             };
-            match body.poll_data(cx) {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(None) => {
-                    self.eof = true;
-                    self.body = None;
-                    return Poll::Ready(Ok(()));
-                }
-                Poll::Ready(Some(Err(err))) => {
-                    self.eof = true;
-                    self.body = None;
-                    return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)));
-                }
-                Poll::Ready(Some(Ok(data))) => {
-                    if data.is_empty() {
-                        continue;
+            // Coalesce multiple immediately-ready H2 DATA frames into `buf` in a single
+            // `poll_read` call and batch `release_capacity` once per read to cut
+            // WINDOW_UPDATE frame overhead during sustained bulk downloads.
+            let mut copied = 0usize;
+            while buf.remaining() > 0 {
+                match body.poll_data(cx) {
+                    Poll::Pending => {
+                        if copied > 0 {
+                            let _ = body.flow_control().release_capacity(copied);
+                            return Poll::Ready(Ok(()));
+                        }
+                        return Poll::Pending;
                     }
-                    let take = data.len().min(buf.remaining());
-                    if let Some(head) = data.get(..take) {
-                        buf.put_slice(head);
+                    Poll::Ready(None) => {
+                        if copied > 0 {
+                            let _ = body.flow_control().release_capacity(copied);
+                        }
+                        self.eof = true;
+                        self.body = None;
+                        return Poll::Ready(Ok(()));
                     }
-                    let _ = body.flow_control().release_capacity(take);
-                    if take < data.len() {
-                        self.leftover = data.slice(take..);
+                    Poll::Ready(Some(Err(err))) => {
+                        self.eof = true;
+                        self.body = None;
+                        if copied > 0 {
+                            return Poll::Ready(Ok(()));
+                        }
+                        return Poll::Ready(Err(io::Error::new(io::ErrorKind::BrokenPipe, err)));
                     }
-                    return Poll::Ready(Ok(()));
+                    Poll::Ready(Some(Ok(data))) => {
+                        if data.is_empty() {
+                            continue;
+                        }
+                        let take = data.len().min(buf.remaining());
+                        if let Some(head) = data.get(..take) {
+                            buf.put_slice(head);
+                        }
+                        copied = copied.saturating_add(take);
+                        if take < data.len() {
+                            let _ = body.flow_control().release_capacity(copied);
+                            self.leftover = data.slice(take..);
+                            return Poll::Ready(Ok(()));
+                        }
+                    }
                 }
             }
+            if copied > 0 {
+                let _ = body.flow_control().release_capacity(copied);
+            }
+            return Poll::Ready(Ok(()));
         }
     }
 }
@@ -997,7 +1123,10 @@ fn build_xhttp_req(
         .any(|k| k.trim().eq_ignore_ascii_case("cache-control"));
 
     if !has_ua {
-        builder = builder.header("user-agent", "Mozilla/5.0");
+        builder = builder.header(
+            "user-agent",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+        );
     }
     if !has_referer {
         builder = builder.header("referer", referer);
@@ -1042,7 +1171,7 @@ fn spawn_packet_up_upload<R>(
         let max_in_flight = if cfg!(feature = "ios-low-mem") {
             1usize
         } else {
-            4usize
+            8usize
         };
         let mut inflight = tokio::task::JoinSet::new();
         let mut read_buf = bytes::BytesMut::with_capacity(PACKET_UP_CHUNK_BYTES);

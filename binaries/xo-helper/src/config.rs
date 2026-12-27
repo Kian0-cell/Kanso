@@ -30,6 +30,11 @@ pub struct XoHelperConfig {
     pub process_bypass: Vec<String>,
     /// Whether running in console debug mode (uses current process SID for pipe DACL).
     pub console_mode: bool,
+    /// Immediately start the Wintun L3 data plane on daemon boot (used when
+    /// Kanso launches elevated `xo-helper.exe` for one-click TUN mode).
+    pub tun_autostart: bool,
+    /// Initial routing mode when `tun_autostart` is enabled (`Rule` / `Global` / `Direct`).
+    pub initial_mode: xo_core::XoRunMode,
 }
 
 /// Resolve the default protected path to `wintun.dll` co-located beside `xo-helper.exe`.
@@ -52,6 +57,8 @@ impl Default for XoHelperConfig {
             allow_lan: true,
             process_bypass: Vec::new(),
             console_mode: false,
+            tun_autostart: false,
+            initial_mode: xo_core::XoRunMode::Global,
         }
     }
 }

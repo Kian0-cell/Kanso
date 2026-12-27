@@ -66,15 +66,15 @@ pub fn parse_hy2_auth_response(status: u16, udp_hdr: Option<&str>, cc_rx_hdr: Op
     })
 }
 
-/// Build a `quinn::ClientConfig` strictly bound to `aws-lc-rs` and optional Brutal CC.
+/// Build a `quinn::ClientConfig` strictly bound to `aws-lc-rs`, cached WebPKI
+/// roots, TLS 1.3 session resumption + 0-RTT, MTU discovery, and optional Brutal CC.
 pub fn build_hy2_quic_config(
     alpn: &[String],
     skip_cert_verify: bool,
     brutal_bps: Option<u64>,
 ) -> Result<ClientConfig, XoError> {
     let provider = ensure_crypto_provider()?;
-    let mut root_store = rustls::RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    let root_store = xo_tls::shared_root_store();
 
     let builder = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
@@ -90,6 +90,9 @@ pub fn build_hy2_quic_config(
             .with_root_certificates(root_store)
             .with_no_client_auth()
     };
+    let session_cap = if cfg!(feature = "ios-low-mem") { 16 } else { 128 };
+    tls_cfg.resumption = rustls::client::Resumption::in_memory_sessions(session_cap);
+    tls_cfg.enable_early_data = true;
     tls_cfg.alpn_protocols = if alpn.is_empty() {
         vec![b"h3".to_vec()]
     } else {
@@ -104,11 +107,13 @@ pub fn build_hy2_quic_config(
     transport.congestion_controller_factory(Arc::new(XoBrutalControllerFactory::new(brutal_bps)));
     #[cfg(not(feature = "ios-low-mem"))]
     {
-        transport.stream_receive_window(quinn::VarInt::from_u32(32 * 1024 * 1024));
-        transport.receive_window(quinn::VarInt::from_u32(64 * 1024 * 1024));
-        transport.send_window(64 * 1024 * 1024);
-        transport.datagram_receive_buffer_size(Some(4 * 1024 * 1024));
-        transport.datagram_send_buffer_size(4 * 1024 * 1024);
+        transport.stream_receive_window(quinn::VarInt::from_u32(64 * 1024 * 1024));
+        transport.receive_window(quinn::VarInt::from_u32(128 * 1024 * 1024));
+        transport.send_window(128 * 1024 * 1024);
+        transport.datagram_receive_buffer_size(Some(8 * 1024 * 1024));
+        transport.datagram_send_buffer_size(8 * 1024 * 1024);
+        transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(256));
+        transport.mtu_discovery_config(Some(quinn::MtuDiscoveryConfig::default()));
     }
     #[cfg(feature = "ios-low-mem")]
     {
@@ -117,6 +122,7 @@ pub fn build_hy2_quic_config(
         transport.send_window(4 * 1024 * 1024);
         transport.datagram_receive_buffer_size(Some(256 * 1024));
         transport.datagram_send_buffer_size(256 * 1024);
+        transport.max_concurrent_bidi_streams(quinn::VarInt::from_u32(32));
     }
     transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
     if let Ok(idle) = quinn::IdleTimeout::try_from(std::time::Duration::from_secs(60)) {

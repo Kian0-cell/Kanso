@@ -15,7 +15,7 @@ pub use client_hello::{
 };
 pub use connector::{
     XoClientHelloFragmentStream, XoStandardTlsStream, XoTlsConnectOptions, build_client_config,
-    connect_tls, connect_tls_fragmented,
+    connect_tls, connect_tls_fragmented, shared_root_store,
 };
 pub use ja4_check::{XoJa4FieldDiff, XoJa4Report, inspect_client_hello, loopback_self_check};
 pub use profile::{XoTlsProfile, is_grease};

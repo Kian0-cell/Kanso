@@ -95,21 +95,92 @@ pub fn build_outbound(node: &XoProxyNodeIR) -> Result<Arc<dyn XoOutbound>, XoErr
                     node.name, node.server
                 )));
             }
-            if !matches!(node.spec.transport, XoTransportSpec::Tcp) {
-                return Err(XoError::FeatureDeferred(format!(
-                    "Trojan transport '{}' deferred to Phase 2B",
-                    node.spec.transport.tag()
-                )));
-            }
+            let default_alpn: Option<Vec<String>> = match &node.spec.transport {
+                XoTransportSpec::Grpc { .. } => Some(vec!["h2".into()]),
+                XoTransportSpec::WebSocket { .. } | XoTransportSpec::HttpUpgrade { .. } => {
+                    Some(vec!["http/1.1".into()])
+                }
+                _ => None,
+            };
+            let effective_security = match (&node.spec.security, default_alpn) {
+                (
+                    XoSecuritySpec::Tls {
+                        sni,
+                        alpn,
+                        fingerprint,
+                        skip_cert_verify,
+                        ech_config,
+                        pin_sha256,
+                    },
+                    Some(def_alpn),
+                ) if alpn.is_empty() => XoSecuritySpec::Tls {
+                    sni: sni.clone(),
+                    alpn: def_alpn,
+                    fingerprint: fingerprint.clone(),
+                    skip_cert_verify: *skip_cert_verify,
+                    ech_config: ech_config.clone(),
+                    pin_sha256: pin_sha256.clone(),
+                },
+                (other, _) => other.clone(),
+            };
             let security: Arc<dyn crate::traits::XoSecurity> =
-                Arc::from(build_security(&node.spec.security)?);
-            Ok(Arc::new(XoTrojanOutbound::new(
-                node.name.clone(),
-                endpoint,
-                password,
-                tcp_transport,
-                security,
-            )))
+                Arc::from(build_security(&effective_security)?);
+            let carrier = match &node.spec.transport {
+                XoTransportSpec::Tcp => trojan::XoTrojanCarrier::Raw,
+                XoTransportSpec::WebSocket {
+                    path,
+                    headers,
+                    max_early_data,
+                    early_data_header_name,
+                } => {
+                    let ws_host = headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_else(|| node.server.clone());
+                    trojan::XoTrojanCarrier::WebSocket(crate::transport::ws::XoWsConfig {
+                        path: path.clone(),
+                        host: ws_host,
+                        headers: headers.clone(),
+                        max_early_data: *max_early_data,
+                        early_data_header_name: early_data_header_name.clone(),
+                    })
+                }
+                XoTransportSpec::HttpUpgrade {
+                    path,
+                    host,
+                    headers,
+                } => trojan::XoTrojanCarrier::HttpUpgrade {
+                    path: path.clone(),
+                    host: host.clone(),
+                    headers: headers.clone(),
+                },
+                XoTransportSpec::Grpc {
+                    service_name,
+                    authority,
+                    multi_mode,
+                } => trojan::XoTrojanCarrier::Grpc(crate::transport::grpc::XoGrpcConfig {
+                    service_name: service_name.clone(),
+                    authority: authority.clone(),
+                    multi_mode: *multi_mode,
+                }),
+                other => {
+                    return Err(XoError::InvalidConfig(format!(
+                        "unsupported Trojan transport '{}'",
+                        other.tag()
+                    )));
+                }
+            };
+            Ok(Arc::new(
+                XoTrojanOutbound::new(
+                    node.name.clone(),
+                    endpoint,
+                    password,
+                    tcp_transport,
+                    security,
+                )
+                .with_carrier(carrier),
+            ))
         }
         XoProtocolSpec::Vless {
             uuid,
@@ -328,17 +399,94 @@ pub fn build_outbound(node: &XoProxyNodeIR) -> Result<Arc<dyn XoOutbound>, XoErr
                     node.name, node.server
                 )));
             }
+            let default_alpn: Option<Vec<String>> = match &node.spec.transport {
+                XoTransportSpec::Grpc { .. } => Some(vec!["h2".into()]),
+                XoTransportSpec::WebSocket { .. } | XoTransportSpec::HttpUpgrade { .. } => {
+                    Some(vec!["http/1.1".into()])
+                }
+                _ => None,
+            };
+            let effective_security = match (&node.spec.security, default_alpn) {
+                (
+                    XoSecuritySpec::Tls {
+                        sni,
+                        alpn,
+                        fingerprint,
+                        skip_cert_verify,
+                        ech_config,
+                        pin_sha256,
+                    },
+                    Some(def_alpn),
+                ) if alpn.is_empty() => XoSecuritySpec::Tls {
+                    sni: sni.clone(),
+                    alpn: def_alpn,
+                    fingerprint: fingerprint.clone(),
+                    skip_cert_verify: *skip_cert_verify,
+                    ech_config: ech_config.clone(),
+                    pin_sha256: pin_sha256.clone(),
+                },
+                (other, _) => other.clone(),
+            };
             let security: Arc<dyn crate::traits::XoSecurity> =
-                Arc::from(build_security(&node.spec.security)?);
-            Ok(Arc::new(XoVmessOutbound::new(
-                node.name.clone(),
-                endpoint,
-                uuid,
-                *alter_id,
-                security_cipher,
-                tcp_transport,
-                security,
-            )?))
+                Arc::from(build_security(&effective_security)?);
+            let carrier = match &node.spec.transport {
+                XoTransportSpec::Tcp => vmess::XoVmessCarrier::Raw,
+                XoTransportSpec::WebSocket {
+                    path,
+                    headers,
+                    max_early_data,
+                    early_data_header_name,
+                } => {
+                    let ws_host = headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("host"))
+                        .map(|(_, v)| v.clone())
+                        .unwrap_or_else(|| node.server.clone());
+                    vmess::XoVmessCarrier::WebSocket(crate::transport::ws::XoWsConfig {
+                        path: path.clone(),
+                        host: ws_host,
+                        headers: headers.clone(),
+                        max_early_data: *max_early_data,
+                        early_data_header_name: early_data_header_name.clone(),
+                    })
+                }
+                XoTransportSpec::HttpUpgrade {
+                    path,
+                    host,
+                    headers,
+                } => vmess::XoVmessCarrier::HttpUpgrade {
+                    path: path.clone(),
+                    host: host.clone(),
+                    headers: headers.clone(),
+                },
+                XoTransportSpec::Grpc {
+                    service_name,
+                    authority,
+                    multi_mode,
+                } => vmess::XoVmessCarrier::Grpc(crate::transport::grpc::XoGrpcConfig {
+                    service_name: service_name.clone(),
+                    authority: authority.clone(),
+                    multi_mode: *multi_mode,
+                }),
+                other => {
+                    return Err(XoError::InvalidConfig(format!(
+                        "unsupported VMess transport '{}'",
+                        other.tag()
+                    )));
+                }
+            };
+            Ok(Arc::new(
+                XoVmessOutbound::new(
+                    node.name.clone(),
+                    endpoint,
+                    uuid,
+                    *alter_id,
+                    security_cipher,
+                    tcp_transport,
+                    security,
+                )?
+                .with_carrier(carrier),
+            ))
         }
         XoProtocolSpec::Tuic { uuid, password, .. } => Ok(Arc::new(XoTuicOutbound::new(
             node.name.clone(),
@@ -483,5 +631,58 @@ mod tests {
         .err()
         .unwrap();
         assert_eq!(err_plain.code(), "XO_INSECURE_PLAINTEXT");
+
+        // Trojan and VMess now support WebSocket, HTTPUpgrade, and gRPC carriers.
+        for transport in [
+            XoTransportSpec::WebSocket {
+                path: "/ws".into(),
+                headers: std::collections::BTreeMap::new(),
+                max_early_data: Some(2048),
+                early_data_header_name: Some("Sec-WebSocket-Protocol".into()),
+            },
+            XoTransportSpec::HttpUpgrade {
+                path: "/up".into(),
+                host: Some("cdn.example.com".into()),
+                headers: std::collections::BTreeMap::new(),
+            },
+            XoTransportSpec::Grpc {
+                service_name: "GunService".into(),
+                authority: Some("grpc.example.com".into()),
+                multi_mode: true,
+            },
+        ] {
+            let tls = XoSecuritySpec::Tls {
+                sni: Some("example.com".into()),
+                alpn: Vec::new(),
+                fingerprint: Some("chrome".into()),
+                skip_cert_verify: false,
+                ech_config: None,
+                pin_sha256: None,
+            };
+            let mut t_node = dummy_node(
+                "example.com",
+                XoProtocolSpec::Trojan {
+                    password: "pw".into(),
+                    udp: true,
+                },
+                tls.clone(),
+            );
+            t_node.spec.transport = transport.clone();
+            assert!(build_outbound(&t_node).is_ok());
+
+            let mut v_node = dummy_node(
+                "example.com",
+                XoProtocolSpec::Vmess {
+                    uuid: "11111111-1111-4111-8111-111111111111".into(),
+                    alter_id: 0,
+                    security_cipher: "auto".into(),
+                    packet_encoding: None,
+                    udp: true,
+                },
+                tls,
+            );
+            v_node.spec.transport = transport;
+            assert!(build_outbound(&v_node).is_ok());
+        }
     }
 }

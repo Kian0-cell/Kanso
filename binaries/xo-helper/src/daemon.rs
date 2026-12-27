@@ -27,7 +27,9 @@ use xo_router::XoCompiledRules;
 use crate::config::XoHelperConfig;
 use crate::nrpt::{detect_nrpt_gpo_shadowing, remove_nrpt_entries};
 use crate::process_lookup::XoProcessLookup;
-use crate::recovery::{XoRecoveryJournal, XoRegRestoreAction, flush_dns_resolver_cache};
+use crate::recovery::{
+    XoRecoveryJournal, XoRegRestoreAction, XoSavedRoute, flush_dns_resolver_cache,
+};
 use crate::retired_gc::{XoRetiredGcQueue, sweep_orphan_generations};
 use crate::smhnr::{
     DNSCACHE_PARAMS_KEY, PARALLEL_AAAA_VALUE_NAME, SMHNR_POLICY_KEY, SMHNR_VALUE_NAME,
@@ -43,6 +45,8 @@ struct ActiveTunnelHandle {
     wfp: Option<XoWfpKillSwitch>,
     #[cfg_attr(not(windows), allow(dead_code))]
     adapter_luid: Option<u64>,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    proxy_bypass_ipv4: Option<String>,
     connected_since_unix: u64,
     smhnr_modified: bool,
     parallel_aaaa_modified: bool,
@@ -76,6 +80,15 @@ fn apply_recovery_journal_rollback(
     let plan = journal.build_restore_plan(smhnr_modified, parallel_modified);
     if !plan.delete_nrpt_keys.is_empty() {
         remove_nrpt_entries(&plan.delete_nrpt_keys);
+    }
+    #[cfg(windows)]
+    {
+        crate::wintun_dev::cleanup_wintun_routes(None);
+        for r in &journal.added_routes {
+            if let Some(ip) = r.destination_prefix.strip_suffix("/32") {
+                crate::wintun_dev::cleanup_wintun_routes(Some(ip));
+            }
+        }
     }
     #[cfg(windows)]
     {
@@ -242,7 +255,10 @@ impl XoHelperDaemon {
         {
             use crate::nrpt::{install_nrpt_entries, plan_nrpt_entries};
             use crate::smhnr::{read_hklm_dword, write_hklm_dword};
-            use crate::wintun_dev::{XoWintunDevice, set_interface_dns_via_luid};
+            use crate::wintun_dev::{
+                XoWintunDevice, cleanup_wintun_routes, configure_wintun_ipv4_and_routes,
+                set_interface_dns_via_luid,
+            };
 
             let dll_path = self.config.wintun_dll_path.as_deref().ok_or_else(|| {
                 XoError::Wintun(
@@ -259,6 +275,12 @@ impl XoHelperDaemon {
 
             let device = XoWintunDevice::open_or_create(dll_path, "Kanso", ring_bytes, mtu)?;
             let luid = device.luid();
+            let if_index = device.if_index();
+            let proxy_bypass_ipv4 = configure_wintun_ipv4_and_routes(
+                if_index,
+                proxy_server_host.as_deref(),
+                mtu,
+            )?;
 
             // Persist dirty recovery journal BEFORE mutating any OS DNS / registry state.
             let os_build = query_os_build();
@@ -271,7 +293,14 @@ impl XoHelperDaemon {
                 orig_disable_smart_name_res: orig_smhnr,
                 orig_disable_parallel_a_aaaa: orig_parallel,
                 created_nrpt_rule_names: Vec::new(),
-                added_routes: Vec::new(),
+                added_routes: proxy_bypass_ipv4
+                    .as_ref()
+                    .map(|ip| XoSavedRoute {
+                        destination_prefix: format!("{ip}/32"),
+                        interface_luid: luid,
+                    })
+                    .into_iter()
+                    .collect(),
                 adapter_luid: Some(luid),
             };
             let _ = journal.save_atomic(&self.config.helper_data_dir);
@@ -313,6 +342,7 @@ impl XoHelperDaemon {
                         Some(ks)
                     }
                     Err(e) => {
+                        cleanup_wintun_routes(proxy_bypass_ipv4.as_deref());
                         apply_recovery_journal_rollback(
                             &self.config.helper_data_dir,
                             &journal,
@@ -337,6 +367,7 @@ impl XoHelperDaemon {
                 Err(e) => {
                     drop(wfp);
                     self.wfp_active.store(false, Ordering::Relaxed);
+                    cleanup_wintun_routes(proxy_bypass_ipv4.as_deref());
                     apply_recovery_journal_rollback(
                         &self.config.helper_data_dir,
                         &journal,
@@ -362,6 +393,7 @@ impl XoHelperDaemon {
                     Err(e) => {
                         drop(wfp);
                         self.wfp_active.store(false, Ordering::Relaxed);
+                        cleanup_wintun_routes(proxy_bypass_ipv4.as_deref());
                         apply_recovery_journal_rollback(
                             &self.config.helper_data_dir,
                             &journal,
@@ -385,11 +417,12 @@ impl XoHelperDaemon {
                 tun_task: Some(tun_task),
                 wfp,
                 adapter_luid: Some(luid),
+                proxy_bypass_ipv4,
                 connected_since_unix: now_unix,
                 smhnr_modified,
                 parallel_aaaa_modified,
             });
-            info!(target: "xo::helper", luid, mtu, "Wintun data plane started");
+            info!(target: "xo::helper", luid, if_index, mtu, "Wintun data plane started with IPv4 routes");
             Ok(())
         }
 
@@ -404,6 +437,7 @@ impl XoHelperDaemon {
                 tun_task: None,
                 wfp: None,
                 adapter_luid: None,
+                proxy_bypass_ipv4: None,
                 connected_since_unix: now_unix,
                 smhnr_modified: false,
                 parallel_aaaa_modified: false,
@@ -422,6 +456,8 @@ impl XoHelperDaemon {
             // Drop dynamic WFP session first so outbound host traffic is immediately unblocked.
             drop(h.wfp);
             self.wfp_active.store(false, Ordering::Relaxed);
+            #[cfg(windows)]
+            crate::wintun_dev::cleanup_wintun_routes(h.proxy_bypass_ipv4.as_deref());
             if let Some(task) = h.tun_task.take() {
                 let _ = tokio::time::timeout(Duration::from_secs(3), task).await;
             }
@@ -764,6 +800,39 @@ pub async fn run_daemon_loop(
     };
     let snap = build_bootstrap_snapshot_from_shared(rules, &config.shared_dir)?;
     let daemon = Arc::new(XoHelperDaemon::new(config.clone(), snap));
+
+    // When launched with `--tun-autostart`, start Wintun L3 data plane immediately.
+    if config.tun_autostart {
+        let tun_params = XoTunLaunchParams {
+            mtu: 1500,
+            wintun_ring_bytes: config.wintun_ring_bytes,
+            enable_ipv6: false,
+            enable_fake_ip: true,
+        };
+        daemon.start_tunnel(config.initial_mode, tun_params).await?;
+    }
+
+    // Watch graceful stop sentinel file in shared_dir so Kanso can stop TUN
+    // cleanly without hard-terminating the process (guaranteeing route/DNS rollback).
+    let stop_signal_path = config.shared_dir.join("xo-tun-stop.signal");
+    let _ = std::fs::remove_file(&stop_signal_path);
+    let sig_shut = shutdown.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(std::time::Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                () = sig_shut.cancelled() => break,
+                _ = tick.tick() => {
+                    if stop_signal_path.exists() {
+                        let _ = std::fs::remove_file(&stop_signal_path);
+                        info!(target: "xo::helper", "received xo-tun-stop.signal; shutting down gracefully");
+                        sig_shut.cancel();
+                        break;
+                    }
+                }
+            }
+        }
+    });
 
     let gc_daemon = Arc::clone(&daemon);
     let gc_shut = shutdown.clone();

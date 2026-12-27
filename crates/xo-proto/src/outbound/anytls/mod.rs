@@ -29,16 +29,42 @@ pub const ANYTLS_CMD_HEART_REQUEST: u8 = 8;
 pub const ANYTLS_CMD_HEART_RESPONSE: u8 = 9;
 pub const ANYTLS_CMD_SERVER_SETTINGS: u8 = 10;
 
+/// Wire readahead buffer size for AnyTLS frame demultiplexing.
+const ANYTLS_WIRE_RX_BUF: usize = if cfg!(feature = "ios-low-mem") {
+    8 * 1024
+} else {
+    64 * 1024
+};
+
+const ANYTLS_PSH_CHUNK_LEN: usize = 16_384;
+
+/// Maximum plaintext bytes batched per `poll_write` (4 × 16 KiB on desktop).
+const ANYTLS_WRITE_BATCH_CAP: usize = if cfg!(feature = "ios-low-mem") {
+    ANYTLS_PSH_CHUNK_LEN
+} else {
+    ANYTLS_PSH_CHUNK_LEN * 4
+};
+
 /// Encode a single AnyTLS frame: `[cmd: u8][sid: u32 BE][len: u16 BE][payload]`.
 pub fn encode_anytls_frame(cmd: u8, sid: u32, payload: &[u8]) -> Result<Vec<u8>, XoError> {
+    let mut out = Vec::with_capacity(payload.len().saturating_add(7));
+    encode_anytls_frame_into(cmd, sid, payload, &mut out)?;
+    Ok(out)
+}
+
+fn encode_anytls_frame_into(
+    cmd: u8,
+    sid: u32,
+    payload: &[u8],
+    out: &mut Vec<u8>,
+) -> Result<(), XoError> {
     let len = u16::try_from(payload.len())
         .map_err(|_| XoError::InvalidConfig("anytls frame payload exceeds u16".into()))?;
-    let mut out = Vec::with_capacity(payload.len().saturating_add(7));
     out.push(cmd);
     out.extend_from_slice(&sid.to_be_bytes());
     out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(payload);
-    Ok(out)
+    Ok(())
 }
 
 /// Build the mandatory unsplit initial write (index 0): `[32B SHA256(password)][u16 BE pad_len][pad]`.
@@ -130,17 +156,14 @@ impl XoOutbound for XoAnyTlsOutbound {
             let auth = encode_anytls_initial_auth(&self.password, &pad0);
             stream.write_all(&auth).await?;
 
-            // Send cmdSettings with empty client_metadata to avoid leaking client name.
-            let settings = encode_anytls_frame(ANYTLS_CMD_SETTINGS, 0, b"")?;
-            stream.write_all(&settings).await?;
-
-            let syn = encode_anytls_frame(ANYTLS_CMD_SYN, 1, b"")?;
-            stream.write_all(&syn).await?;
-
-            // First PSH carries the SOCKS5-encoded target address per AnyTLS protocol spec.
+            // Coalesce cmdSettings + cmdSyn + target address cmdPsh into a single
+            // contiguous write (eliminates 2 redundant TLS records/syscalls).
             let target_addr = encode_socks5_target_addr(&ctx.target)?;
-            let addr_psh = encode_anytls_frame(ANYTLS_CMD_PSH, 1, &target_addr)?;
-            stream.write_all(&addr_psh).await?;
+            let mut setup_frames = Vec::with_capacity(21 + target_addr.len());
+            encode_anytls_frame_into(ANYTLS_CMD_SETTINGS, 0, b"", &mut setup_frames)?;
+            encode_anytls_frame_into(ANYTLS_CMD_SYN, 1, b"", &mut setup_frames)?;
+            encode_anytls_frame_into(ANYTLS_CMD_PSH, 1, &target_addr, &mut setup_frames)?;
+            stream.write_all(&setup_frames).await?;
             stream.flush().await?;
             Ok(Box::new(XoAnyTlsStream::new(stream, 1)) as Box<dyn XoStream>)
         })
@@ -184,10 +207,15 @@ fn encode_socks5_target_addr(target: &XoTargetAddr) -> Result<Vec<u8>, XoError> 
     Ok(out)
 }
 
-/// Framed AnyTLS TCP stream multiplexing `PSH(2)` / `FIN(3)` over the underlying TLS stream.
+/// Framed AnyTLS TCP stream multiplexing `PSH(2)` / `FIN(3)` over the underlying TLS stream
+/// with 64 KiB wire readahead (`8 KiB` iOS), multi-frame read coalescing, and 4× batched writes.
 pub struct XoAnyTlsStream {
     inner: Box<dyn XoStream>,
     sid: u32,
+    // Wire readahead buffer
+    wire_rx_buf: Vec<u8>,
+    wire_rx_pos: usize,
+    wire_rx_len: usize,
     // Read state
     read_hdr: [u8; 7],
     read_hdr_pos: usize,
@@ -210,6 +238,9 @@ impl XoAnyTlsStream {
         Self {
             inner,
             sid,
+            wire_rx_buf: vec![0u8; ANYTLS_WIRE_RX_BUF],
+            wire_rx_pos: 0,
+            wire_rx_len: 0,
             read_hdr: [0u8; 7],
             read_hdr_pos: 0,
             read_frame_cmd: 0,
@@ -223,6 +254,46 @@ impl XoAnyTlsStream {
             fin_queued: false,
         }
     }
+
+    fn pull_wire_bytes(
+        &mut self,
+        cx: &mut Context<'_>,
+        dst: &mut [u8],
+    ) -> Poll<io::Result<usize>> {
+        if self.wire_rx_pos < self.wire_rx_len {
+            let avail = self.wire_rx_len - self.wire_rx_pos;
+            let take = avail.min(dst.len());
+            if let (Some(src), Some(out)) = (
+                self.wire_rx_buf.get(self.wire_rx_pos..self.wire_rx_pos + take),
+                dst.get_mut(..take),
+            ) {
+                out.copy_from_slice(src);
+            }
+            self.wire_rx_pos = self.wire_rx_pos.saturating_add(take);
+            return Poll::Ready(Ok(take));
+        }
+        self.wire_rx_pos = 0;
+        self.wire_rx_len = 0;
+        let mut rbuf = ReadBuf::new(&mut self.wire_rx_buf);
+        match Pin::new(&mut self.inner).poll_read(cx, &mut rbuf) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Err(e)) => Poll::Ready(Err(e)),
+            Poll::Ready(Ok(())) => {
+                let n = rbuf.filled().len();
+                if n == 0 {
+                    return Poll::Ready(Ok(0));
+                }
+                self.wire_rx_len = n;
+                let take = n.min(dst.len());
+                if let (Some(src), Some(out)) = (self.wire_rx_buf.get(..take), dst.get_mut(..take))
+                {
+                    out.copy_from_slice(src);
+                }
+                self.wire_rx_pos = take;
+                Poll::Ready(Ok(take))
+            }
+        }
+    }
 }
 
 impl AsyncRead for XoAnyTlsStream {
@@ -232,6 +303,8 @@ impl AsyncRead for XoAnyTlsStream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
+        let mut total_copied = 0usize;
+
         loop {
             if this.read_plain_off < this.read_plain.len() {
                 let rem = this.read_plain.get(this.read_plain_off..).unwrap_or(&[]);
@@ -239,30 +312,46 @@ impl AsyncRead for XoAnyTlsStream {
                 if let Some(slice) = rem.get(..take) {
                     buf.put_slice(slice);
                     this.read_plain_off = this.read_plain_off.saturating_add(take);
+                    total_copied = total_copied.saturating_add(take);
                 }
                 if this.read_plain_off >= this.read_plain.len() {
                     this.read_plain.clear();
                     this.read_plain_off = 0;
                 }
-                return Poll::Ready(Ok(()));
+                if buf.remaining() == 0 {
+                    return Poll::Ready(Ok(()));
+                }
             }
             if this.read_eof {
                 return Poll::Ready(Ok(()));
             }
 
-            // Read 7-byte header: [cmd: u8][sid: u32 BE][len: u16 BE]
+            // Read 7-byte header from wire readahead buffer: [cmd: u8][sid: u32 BE][len: u16 BE]
             if this.read_hdr_pos < 7 {
-                let mut rbuf = ReadBuf::new(&mut this.read_hdr[this.read_hdr_pos..]);
-                match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
-                    Poll::Pending => return Poll::Pending,
-                    Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
-                    Poll::Ready(Ok(())) => {
-                        let n = rbuf.filled().len();
-                        if n == 0 {
-                            this.read_eof = true;
-                            return Poll::Ready(Ok(()));
-                        }
-                        this.read_hdr_pos += n;
+                let mut hdr_copy = this.read_hdr;
+                let start = this.read_hdr_pos;
+                match this.pull_wire_bytes(cx, &mut hdr_copy[start..]) {
+                    Poll::Pending => {
+                        return if total_copied > 0 {
+                            Poll::Ready(Ok(()))
+                        } else {
+                            Poll::Pending
+                        };
+                    }
+                    Poll::Ready(Err(e)) => {
+                        return if total_copied > 0 {
+                            Poll::Ready(Ok(()))
+                        } else {
+                            Poll::Ready(Err(e))
+                        };
+                    }
+                    Poll::Ready(Ok(0)) => {
+                        this.read_eof = true;
+                        return Poll::Ready(Ok(()));
+                    }
+                    Poll::Ready(Ok(n)) => {
+                        this.read_hdr = hdr_copy;
+                        this.read_hdr_pos = this.read_hdr_pos.saturating_add(n);
                         if this.read_hdr_pos < 7 {
                             continue;
                         }
@@ -275,23 +364,33 @@ impl AsyncRead for XoAnyTlsStream {
                 }
             }
 
-            // Read frame body if any
+            // Read frame body from wire readahead buffer
             if this.read_frame_rem > 0 {
-                let start_len = this.read_frame_buf.len();
-                this.read_frame_buf.resize(start_len + this.read_frame_rem, 0);
-                let mut rbuf = ReadBuf::new(&mut this.read_frame_buf[start_len..]);
-                match Pin::new(&mut this.inner).poll_read(cx, &mut rbuf) {
+                let mut frame_buf = std::mem::take(&mut this.read_frame_buf);
+                let start_len = frame_buf.len();
+                frame_buf.resize(start_len + this.read_frame_rem, 0);
+                match this.pull_wire_bytes(cx, &mut frame_buf[start_len..]) {
                     Poll::Pending => {
-                        this.read_frame_buf.truncate(start_len);
-                        return Poll::Pending;
+                        frame_buf.truncate(start_len);
+                        this.read_frame_buf = frame_buf;
+                        return if total_copied > 0 {
+                            Poll::Ready(Ok(()))
+                        } else {
+                            Poll::Pending
+                        };
                     }
                     Poll::Ready(Err(e)) => {
-                        this.read_frame_buf.truncate(start_len);
-                        return Poll::Ready(Err(e));
+                        frame_buf.truncate(start_len);
+                        this.read_frame_buf = frame_buf;
+                        return if total_copied > 0 {
+                            Poll::Ready(Ok(()))
+                        } else {
+                            Poll::Ready(Err(e))
+                        };
                     }
-                    Poll::Ready(Ok(())) => {
-                        let n = rbuf.filled().len();
-                        this.read_frame_buf.truncate(start_len + n);
+                    Poll::Ready(Ok(n)) => {
+                        frame_buf.truncate(start_len + n);
+                        this.read_frame_buf = frame_buf;
                         if n == 0 {
                             this.read_eof = true;
                             return Poll::Ready(Ok(()));
@@ -308,9 +407,21 @@ impl AsyncRead for XoAnyTlsStream {
             this.read_hdr_pos = 0;
             match this.read_frame_cmd {
                 ANYTLS_CMD_PSH => {
-                    std::mem::swap(&mut this.read_plain, &mut this.read_frame_buf);
+                    let take = this.read_frame_buf.len().min(buf.remaining());
+                    if let Some(src) = this.read_frame_buf.get(..take) {
+                        buf.put_slice(src);
+                    }
+                    total_copied = total_copied.saturating_add(take);
+                    if take < this.read_frame_buf.len() {
+                        std::mem::swap(&mut this.read_plain, &mut this.read_frame_buf);
+                        this.read_frame_buf.clear();
+                        this.read_plain_off = take;
+                        return Poll::Ready(Ok(()));
+                    }
                     this.read_frame_buf.clear();
-                    this.read_plain_off = 0;
+                    if buf.remaining() == 0 {
+                        return Poll::Ready(Ok(()));
+                    }
                 }
                 ANYTLS_CMD_FIN => {
                     this.read_eof = true;
@@ -358,14 +469,19 @@ impl AsyncWrite for XoAnyTlsStream {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let chunk_len = buf.len().min(16_384);
-        let chunk = buf.get(..chunk_len).unwrap_or(&[]);
-        let frame = encode_anytls_frame(ANYTLS_CMD_PSH, this.sid, chunk)
-            .map_err(|e| io::Error::other(e.to_string()))?;
-        this.write_buf = frame;
-        this.write_off = 0;
 
-        // Best-effort immediate push of the newly framed chunk.
+        // Batch up to 4 × 16 KiB PSH frames into one contiguous write buffer.
+        let batch_len = buf.len().min(ANYTLS_WRITE_BATCH_CAP);
+        let mut offset = 0usize;
+        while offset < batch_len {
+            let chunk_len = (batch_len - offset).min(ANYTLS_PSH_CHUNK_LEN);
+            let slice = buf.get(offset..offset + chunk_len).unwrap_or(&[]);
+            encode_anytls_frame_into(ANYTLS_CMD_PSH, this.sid, slice, &mut this.write_buf)
+                .map_err(|e| io::Error::other(e.to_string()))?;
+            offset = offset.saturating_add(chunk_len);
+        }
+
+        // Best-effort immediate push of the newly framed batch.
         while this.write_off < this.write_buf.len() {
             let rem = this.write_buf.get(this.write_off..).unwrap_or(&[]);
             match Pin::new(&mut this.inner).poll_write(cx, rem) {
@@ -381,7 +497,7 @@ impl AsyncWrite for XoAnyTlsStream {
             this.write_buf.clear();
             this.write_off = 0;
         }
-        Poll::Ready(Ok(chunk_len))
+        Poll::Ready(Ok(batch_len))
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

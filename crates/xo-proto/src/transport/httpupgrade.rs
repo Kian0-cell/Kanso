@@ -16,10 +16,22 @@ const MAX_UPGRADE_HEADER_BYTES: usize = 32 * 1024;
 
 /// Perform an HTTPUpgrade client handshake over an already-connected stream.
 pub async fn upgrade_http_upgrade(
+    stream: Box<dyn XoStream>,
+    host: &str,
+    path: &str,
+    headers: &BTreeMap<String, String>,
+) -> Result<Box<dyn XoStream>, XoError> {
+    upgrade_http_upgrade_with_early_data(stream, host, path, headers, None).await
+}
+
+/// Perform an HTTPUpgrade client handshake with optional 0-RTT early data
+/// appended immediately after the `\r\n\r\n` upgrade request header.
+pub async fn upgrade_http_upgrade_with_early_data(
     mut stream: Box<dyn XoStream>,
     host: &str,
     path: &str,
     headers: &BTreeMap<String, String>,
+    early_data: Option<&[u8]>,
 ) -> Result<Box<dyn XoStream>, XoError> {
     let norm_path = if path.starts_with('/') {
         path.to_owned()
@@ -29,19 +41,33 @@ pub async fn upgrade_http_upgrade(
     let mut req = format!(
         "GET {norm_path} HTTP/1.1\r\nHost: {host}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n"
     );
+    let mut has_ua = false;
     for (k, v) in headers {
         let lower = k.to_ascii_lowercase();
+        if lower == "user-agent" {
+            has_ua = true;
+        }
         if !matches!(lower.as_str(), "host" | "connection" | "upgrade") {
             req.push_str(&format!("{k}: {v}\r\n"));
         }
     }
+    if !has_ua {
+        req.push_str("User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36\r\n");
+    }
     req.push_str("\r\n");
 
-    stream.write_all(req.as_bytes()).await?;
+    if let Some(ed) = early_data.filter(|d| !d.is_empty()) {
+        let mut combined = Vec::with_capacity(req.len().saturating_add(ed.len()));
+        combined.extend_from_slice(req.as_bytes());
+        combined.extend_from_slice(ed);
+        stream.write_all(&combined).await?;
+    } else {
+        stream.write_all(req.as_bytes()).await?;
+    }
     stream.flush().await?;
 
-    let mut buf = Vec::with_capacity(512);
-    let mut tmp = [0u8; 1024];
+    let mut buf = Vec::with_capacity(2048);
+    let mut tmp = [0u8; 8192];
     let header_end = loop {
         if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
             break pos;

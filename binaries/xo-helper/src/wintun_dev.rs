@@ -91,6 +91,167 @@ pub fn set_interface_dns_via_luid(luid_value: u64, dns_servers_csv: &str) -> Res
     Ok(())
 }
 
+/// Assign static IPv4 (`198.18.0.1/16`), MTU, physical bypass host-route for the
+/// proxy server (preventing routing loops), and split-default routes
+/// (`0.0.0.0/1` + `128.0.0.0/1`) onto the active Wintun interface.
+///
+/// Returns the resolved IPv4 proxy bypass host route (if installed) so
+/// `cleanup_wintun_routes` can remove it cleanly on shutdown.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn configure_wintun_ipv4_and_routes(
+    if_index: u32,
+    proxy_server_host: Option<&str>,
+    mtu: usize,
+) -> Result<Option<String>, XoError> {
+    use std::net::{Ipv4Addr, ToSocketAddrs};
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::NetworkManagement::IpHelper::{GetBestRoute, MIB_IPFORWARDROW};
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    if if_index == 0 {
+        return Err(XoError::Wintun(
+            "Wintun interface index is 0; cannot assign IPv4 routes".into(),
+        ));
+    }
+
+    // 1. Discover current physical default gateway BEFORE adding split-default routes.
+    let mut best_row: MIB_IPFORWARDROW = unsafe { std::mem::zeroed() };
+    // Destination 1.1.1.1 in network byte order (big endian u32 in Win32 IPAddr).
+    let probe_dst = u32::from_ne_bytes([1, 1, 1, 1]);
+    let phys_route = unsafe { GetBestRoute(probe_dst, 0, &mut best_row) == 0 }.then(|| {
+        let gw_ip = Ipv4Addr::from(best_row.dwForwardNextHop.to_ne_bytes());
+        let phys_if = best_row.dwForwardIfIndex;
+        (gw_ip, phys_if)
+    });
+
+    // 2. Assign 198.18.0.1/16 + MTU to the Wintun adapter.
+    let if_str = if_index.to_string();
+    let addr_out = std::process::Command::new("netsh")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "interface",
+            "ipv4",
+            "set",
+            "address",
+            &format!("name={if_str}"),
+            "static",
+            "198.18.0.1",
+            "255.255.0.0",
+        ])
+        .output()?;
+    if !addr_out.status.success() {
+        let stderr = String::from_utf8_lossy(&addr_out.stderr);
+        return Err(XoError::Wintun(format!(
+            "netsh set Wintun IPv4 failed: {}",
+            stderr.trim()
+        )));
+    }
+
+    let _ = std::process::Command::new("netsh")
+        .creation_flags(CREATE_NO_WINDOW)
+        .args([
+            "interface",
+            "ipv4",
+            "set",
+            "subinterface",
+            &if_str,
+            &format!("mtu={mtu}"),
+            "store=active",
+        ])
+        .output();
+
+    // 3. Pin proxy server IPv4 directly to physical gateway so proxy packets never loop into TUN.
+    let mut installed_bypass: Option<String> = None;
+    if let (Some(host), Some((gw_ip, phys_if))) = (proxy_server_host, phys_route)
+        && phys_if != if_index
+    {
+        let resolved_v4: Option<Ipv4Addr> = host
+            .trim()
+            .parse::<Ipv4Addr>()
+            .ok()
+            .or_else(|| {
+                (host.trim(), 443)
+                    .to_socket_addrs()
+                    .ok()?
+                    .find_map(|sa| match sa.ip() {
+                        std::net::IpAddr::V4(v4) => Some(v4),
+                        std::net::IpAddr::V6(_) => None,
+                    })
+            });
+        if let Some(srv_v4) = resolved_v4
+            && !srv_v4.is_loopback()
+            && !srv_v4.is_private()
+        {
+            let srv_str = srv_v4.to_string();
+            let gw_str = gw_ip.to_string();
+            let phys_if_str = phys_if.to_string();
+            let _ = std::process::Command::new("route")
+                .creation_flags(CREATE_NO_WINDOW)
+                .args([
+                    "add",
+                    &srv_str,
+                    "mask",
+                    "255.255.255.255",
+                    &gw_str,
+                    "metric",
+                    "1",
+                    "if",
+                    &phys_if_str,
+                ])
+                .output();
+            installed_bypass = Some(srv_str);
+        }
+    }
+
+    // 4. Install safe split-default routes (0.0.0.0/1 + 128.0.0.0/1) via Wintun so
+    //    Windows' original 0.0.0.0/0 physical route stays intact as automatic fallback.
+    for prefix in ["0.0.0.0", "128.0.0.0"] {
+        let out = std::process::Command::new("route")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args([
+                "add",
+                prefix,
+                "mask",
+                "128.0.0.0",
+                "198.18.0.1",
+                "metric",
+                "5",
+                "if",
+                &if_str,
+            ])
+            .output()?;
+        if !out.status.success() {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            cleanup_wintun_routes(installed_bypass.as_deref());
+            return Err(XoError::Wintun(format!(
+                "route add {prefix}/1 failed: {}",
+                stderr.trim()
+            )));
+        }
+    }
+    Ok(installed_bypass)
+}
+
+/// Remove split-default Wintun routes and any proxy bypass host route cleanly.
+#[cfg(windows)]
+pub fn cleanup_wintun_routes(proxy_bypass_ipv4: Option<&str>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    for prefix in ["0.0.0.0", "128.0.0.0"] {
+        let _ = std::process::Command::new("route")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["delete", prefix, "mask", "128.0.0.0", "198.18.0.1"])
+            .output();
+    }
+    if let Some(ip) = proxy_bypass_ipv4 {
+        let _ = std::process::Command::new("route")
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["delete", ip, "mask", "255.255.255.255"])
+            .output();
+    }
+}
+
 /// Real Wintun session wrapped as `xo_tun::XoPacketDevice`.
 #[cfg(windows)]
 pub struct XoWintunDevice {

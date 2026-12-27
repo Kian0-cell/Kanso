@@ -33,6 +33,12 @@ struct Cli {
     shared_dir: Option<PathBuf>,
     #[arg(long)]
     helper_dir: Option<PathBuf>,
+    #[arg(long)]
+    wintun_dll: Option<PathBuf>,
+    #[arg(long)]
+    tun_autostart: bool,
+    #[arg(long, default_value = "global")]
+    mode: String,
 }
 
 fn main() -> ExitCode {
@@ -50,8 +56,15 @@ fn main() -> ExitCode {
     } else if cli.service {
         service::run_service_dispatcher()
     } else if cli.console {
+        let initial_mode = match cli.mode.trim().to_ascii_lowercase().as_str() {
+            "direct" => xo_core::XoRunMode::Direct,
+            "rule" => xo_core::XoRunMode::Rule,
+            _ => xo_core::XoRunMode::Global,
+        };
         let mut cfg = XoHelperConfig {
             console_mode: true,
+            tun_autostart: cli.tun_autostart,
+            initial_mode,
             ..XoHelperConfig::default()
         };
         if let Some(p) = cli.pipe {
@@ -62,6 +75,9 @@ fn main() -> ExitCode {
         }
         if let Some(d) = cli.helper_dir {
             cfg.helper_data_dir = d;
+        }
+        if let Some(dll) = cli.wintun_dll {
+            cfg.wintun_dll_path = Some(dll);
         }
         let shutdown = CancellationToken::new();
         let shut_sig = shutdown.clone();

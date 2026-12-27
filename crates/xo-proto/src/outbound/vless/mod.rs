@@ -17,7 +17,7 @@ use xo_core::XoError;
 
 use crate::addr::{XoEndpoint, XoTargetAddr};
 use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoSecurity, XoStream, XoTransport, XoUdpRelay};
-use crate::transport::grpc::{XoGrpcConfig, dial_grpc_stream};
+use crate::transport::grpc::{XoGrpcConfig, XoGrpcH2Pool, dial_grpc_pooled};
 use crate::transport::httpupgrade::upgrade_http_upgrade;
 use crate::transport::ws::{XoWsConfig, upgrade_websocket};
 use crate::transport::xhttp::{XoH2MuxPool, XoXHttpConfig, dial_xhttp_pooled};
@@ -161,6 +161,7 @@ pub struct XoVlessOutbound {
     security: Arc<dyn XoSecurity>,
     carrier: XoVlessCarrier,
     xhttp_pool: Arc<XoH2MuxPool>,
+    grpc_pool: Arc<XoGrpcH2Pool>,
     encryption: Option<encryption::XoVlessEncryptionClient>,
 }
 
@@ -199,6 +200,7 @@ impl XoVlessOutbound {
             security,
             carrier: XoVlessCarrier::Raw,
             xhttp_pool: Arc::new(XoH2MuxPool::new()),
+            grpc_pool: Arc::new(XoGrpcH2Pool::new()),
             encryption,
         })
     }
@@ -260,7 +262,15 @@ impl XoVlessOutbound {
                 upgrade_http_upgrade(secured.stream, effective_host, path, headers).await
             }
             XoVlessCarrier::Grpc(grpc_cfg) => {
-                dial_grpc_stream(&self.endpoint, &self.transport, &self.security, grpc_cfg, ctx).await
+                dial_grpc_pooled(
+                    &self.endpoint,
+                    &self.transport,
+                    &self.security,
+                    grpc_cfg,
+                    &self.grpc_pool,
+                    ctx,
+                )
+                .await
             }
         }
     }

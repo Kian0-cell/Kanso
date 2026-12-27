@@ -20,7 +20,7 @@ use shadowsocks_crypto::v2::tcp::TcpCipher as V2TcpCipher;
 use shadowsocks_crypto::v2::udp::UdpCipher as V2UdpCipher;
 use shadowsocks_crypto::{CipherCategory, CipherKind};
 use subtle::ConstantTimeEq;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::UdpSocket;
 use xo_core::XoError;
 
@@ -29,6 +29,20 @@ use crate::traits::{XoBoxFuture, XoDialContext, XoOutbound, XoStream, XoTranspor
 
 /// Maximum Shadowsocks AEAD payload chunk size (`0x3FFF` = 16,383 bytes).
 pub const MAX_SS_CHUNK_LEN: usize = 0x3fff;
+
+/// Wire readahead buffer size for Shadowsocks TCP decryption.
+const SS_WIRE_RX_BUF: usize = if cfg!(feature = "ios-low-mem") {
+    8 * 1024
+} else {
+    64 * 1024
+};
+
+/// Maximum plaintext bytes batched per `poll_write` (4 × 16 KiB on desktop).
+const SS_WRITE_BATCH_CAP: usize = if cfg!(feature = "ios-low-mem") {
+    MAX_SS_CHUNK_LEN
+} else {
+    MAX_SS_CHUNK_LEN * 4
+};
 
 /// Maximum permitted SIP022 timestamp clock skew in seconds.
 pub const SS2022_MAX_TIME_SKEW_SECS: i64 = 30;
@@ -170,69 +184,31 @@ impl SsCipher {
     }
 }
 
-/// Encrypt a single framed AEAD chunk (`[2B BE len + tag][payload + tag]`)
-/// using a single allocation with in-place encryption (zero extra copies).
-fn seal_chunk(cipher: &mut SsCipher, payload: &[u8]) -> Result<Vec<u8>, XoError> {
+/// Append a single framed AEAD chunk (`[2B BE len + tag][payload + tag]`)
+/// into `out` using in-place encryption (zero per-chunk heap allocation).
+fn seal_chunk_into(cipher: &mut SsCipher, payload: &[u8], out: &mut Vec<u8>) -> Result<(), XoError> {
     if payload.len() > MAX_SS_CHUNK_LEN {
         return Err(XoError::TransportError("SS chunk exceeds 0x3FFF".into()));
     }
     let tag = cipher.tag_len();
     let hdr_len = 2 + tag;
     let body_len = payload.len() + tag;
-    let mut out = vec![0u8; hdr_len + body_len];
-    if let Some(len_bytes) = out.get_mut(..2) {
+    let base = out.len();
+    out.resize(base + hdr_len + body_len, 0);
+    if let Some(len_bytes) = out.get_mut(base..base + 2) {
         len_bytes.copy_from_slice(&(payload.len() as u16).to_be_bytes());
     }
-    if let Some(hdr_slice) = out.get_mut(..hdr_len) {
+    if let Some(hdr_slice) = out.get_mut(base..base + hdr_len) {
         cipher.encrypt_in_place(hdr_slice);
     }
-    let body_end = hdr_len + payload.len();
-    if let Some(dst) = out.get_mut(hdr_len..body_end) {
+    let body_start = base + hdr_len;
+    if let Some(dst) = out.get_mut(body_start..body_start + payload.len()) {
         dst.copy_from_slice(payload);
     }
-    if let Some(body_slice) = out.get_mut(hdr_len..hdr_len + body_len) {
+    if let Some(body_slice) = out.get_mut(body_start..body_start + body_len) {
         cipher.encrypt_in_place(body_slice);
     }
-    Ok(out)
-}
-
-async fn read_ss_chunk<S: AsyncRead + Unpin>(
-    stream: &mut S,
-    cipher: &mut SsCipher,
-) -> io::Result<Vec<u8>> {
-    let tag = cipher.tag_len();
-    let hdr_len = 2 + tag;
-    let mut len_stack = [0u8; 34]; // max 2B len + 32B tag (zero heap alloc)
-    let len_buf = len_stack.get_mut(..hdr_len).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "SS tag length exceeds stack cap")
-    })?;
-    stream.read_exact(len_buf).await?;
-    if !cipher.decrypt_in_place(len_buf) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "SS AEAD chunk length decryption failed",
-        ));
-    }
-    let plen = u16::from_be_bytes([
-        len_buf.first().copied().unwrap_or(0),
-        len_buf.get(1).copied().unwrap_or(0),
-    ]) as usize;
-    if plen > MAX_SS_CHUNK_LEN {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "SS chunk length exceeds 0x3FFF",
-        ));
-    }
-    let mut data_buf = vec![0u8; plen + tag];
-    stream.read_exact(&mut data_buf).await?;
-    if !cipher.decrypt_in_place(&mut data_buf) {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "SS AEAD chunk payload decryption failed",
-        ));
-    }
-    data_buf.truncate(plen);
-    Ok(data_buf)
+    Ok(())
 }
 
 impl XoOutbound for XoShadowsocksOutbound {
@@ -257,9 +233,11 @@ impl XoOutbound for XoShadowsocksOutbound {
             match self.kind.category() {
                 CipherCategory::Aead => {
                     let mut enc = SsCipher::V1(V1Cipher::new(self.kind, &self.key, &req_salt));
-                    stream.write_all(&req_salt).await?;
-                    let chunk = seal_chunk(&mut enc, &target_wire)?;
-                    stream.write_all(&chunk).await?;
+                    // Coalesce req_salt + encrypted target address chunk in ONE contiguous write.
+                    let mut preamble = Vec::with_capacity(salt_len + target_wire.len() + 64);
+                    preamble.extend_from_slice(&req_salt);
+                    seal_chunk_into(&mut enc, &target_wire, &mut preamble)?;
+                    stream.write_all(&preamble).await?;
                     stream.flush().await?;
 
                     // Lazy read-cipher initialization upon first server salt arrival.
@@ -276,28 +254,37 @@ impl XoOutbound for XoShadowsocksOutbound {
                     let tag = enc.tag_len();
                     // SIP022 TCP fixed-length request header: [type=0x00 (1)][timestamp (8)][var_len (2)]
                     let var_len = target_wire.len() + 2; // addr + padding_len(2)
-                    let mut fixed_hdr = vec![0u8; 11 + tag];
-                    if let Some(t) = fixed_hdr.first_mut() {
+                    let mut preamble =
+                        Vec::with_capacity(salt_len + 11 + tag + var_len + tag);
+                    preamble.extend_from_slice(&req_salt);
+
+                    let fixed_start = preamble.len();
+                    preamble.resize(fixed_start + 11 + tag, 0);
+                    if let Some(t) = preamble.get_mut(fixed_start) {
                         *t = 0x00; // Client stream type
                     }
-                    if let Some(ts) = fixed_hdr.get_mut(1..9) {
+                    if let Some(ts) = preamble.get_mut(fixed_start + 1..fixed_start + 9) {
                         ts.copy_from_slice(&current_unix_secs().to_be_bytes());
                     }
-                    if let Some(vl) = fixed_hdr.get_mut(9..11) {
+                    if let Some(vl) = preamble.get_mut(fixed_start + 9..fixed_start + 11) {
                         vl.copy_from_slice(&(var_len as u16).to_be_bytes());
                     }
-                    enc.encrypt_in_place(&mut fixed_hdr);
+                    if let Some(fixed_hdr) = preamble.get_mut(fixed_start..fixed_start + 11 + tag) {
+                        enc.encrypt_in_place(fixed_hdr);
+                    }
 
-                    let mut var_hdr = vec![0u8; var_len + tag];
-                    if let Some(dst) = var_hdr.get_mut(..target_wire.len()) {
+                    let var_start = preamble.len();
+                    preamble.resize(var_start + var_len + tag, 0);
+                    if let Some(dst) = preamble.get_mut(var_start..var_start + target_wire.len()) {
                         dst.copy_from_slice(&target_wire);
                     }
                     // padding_len = 0 (2 zero bytes already set)
-                    enc.encrypt_in_place(&mut var_hdr);
+                    if let Some(var_hdr) = preamble.get_mut(var_start..var_start + var_len + tag) {
+                        enc.encrypt_in_place(var_hdr);
+                    }
 
-                    stream.write_all(&req_salt).await?;
-                    stream.write_all(&fixed_hdr).await?;
-                    stream.write_all(&var_hdr).await?;
+                    // Single contiguous write for req_salt + fixed_hdr + var_hdr.
+                    stream.write_all(&preamble).await?;
                     stream.flush().await?;
 
                     Ok(Box::new(XoSsTcpStream::new(
@@ -323,16 +310,12 @@ impl XoOutbound for XoShadowsocksOutbound {
         let key = self.key.clone();
         let _ = &ctx.target;
         Box::pin(async move {
-            let mut addrs = tokio::net::lookup_host((host.as_str(), port)).await?;
+            let addrs = crate::transport::cached_resolve_endpoint(host.as_str(), port).await?;
             let server_addr: SocketAddr = addrs
+                .into_iter()
                 .next()
                 .ok_or_else(|| XoError::DnsNoRecord(host.clone()))?;
-            let bind_local: SocketAddr = if server_addr.is_ipv6() {
-                SocketAddr::from(([0u16; 8], 0))
-            } else {
-                SocketAddr::from(([0u8; 4], 0))
-            };
-            let sock = UdpSocket::bind(bind_local).await?;
+            let sock = crate::transport::bind_udp_matching(server_addr).await?;
             sock.connect(server_addr).await?;
             let mut sid_bytes = [0u8; 8];
             fill_random(&mut sid_bytes)?;
@@ -348,32 +331,43 @@ impl XoOutbound for XoShadowsocksOutbound {
     }
 }
 
-type SsReadResult = (
-    tokio::io::ReadHalf<Box<dyn XoStream>>,
-    io::Result<(SsCipher, Vec<u8>)>,
-);
-
-enum SsReadState {
-    Idle {
-        dec: Option<SsCipher>,
-    },
-    Reading(XoBoxFuture<'static, SsReadResult>),
+enum SsRxPhase {
+    /// Waiting for server salt (`salt_len` bytes).
+    RespSalt { buf: Vec<u8>, pos: usize },
+    /// SIP022 SS-2022 response header (`1 + 8 + salt_len + 2 + tag` bytes).
+    Resp2022Hdr { buf: Vec<u8>, pos: usize },
+    /// SIP022 SS-2022 initial payload chunk (`init_len + tag` bytes).
+    Resp2022Init { buf: Vec<u8>, pos: usize, init_len: usize },
+    /// Encrypted chunk length header (`2 + tag` bytes).
+    ChunkLen { buf: [u8; 34], pos: usize, total: usize },
+    /// Encrypted chunk payload (`plen + tag` bytes).
+    ChunkBody { pos: usize, plen: usize, total: usize },
+    /// Stream reached clean EOF.
+    Eof,
 }
 
-/// Async encrypted stream wrapper handling Shadowsocks chunk framing cleanly.
+/// Zero-allocation, wire-buffered encrypted Shadowsocks TCP stream.
 ///
-/// Uses an explicit poll-safe state machine so partial reads never lose bytes
-/// across `Poll::Pending` wakeups.
+/// Replaces per-chunk boxed futures and `tokio::io::split` locks with a direct
+/// `poll_read` state machine backed by a 64 KiB desktop (`8 KiB` iOS) wire
+/// readahead buffer and 4× batched multi-chunk writes.
 pub struct XoSsTcpStream {
-    reader: Option<tokio::io::ReadHalf<Box<dyn XoStream>>>,
-    writer: tokio::io::WriteHalf<Box<dyn XoStream>>,
+    inner: Box<dyn XoStream>,
     kind: CipherKind,
     key: Vec<u8>,
     enc: SsCipher,
+    dec: Option<SsCipher>,
     expected_req_salt: Option<Vec<u8>>,
-    read_state: SsReadState,
+    // Wire readahead buffer
+    wire_rx_buf: Vec<u8>,
+    wire_rx_pos: usize,
+    wire_rx_len: usize,
+    // Decryption state + reusable buffers
+    rx_phase: SsRxPhase,
+    chunk_scratch: Vec<u8>,
     read_buf: Vec<u8>,
     read_pos: usize,
+    // Batched write buffer
     pending_write: Vec<u8>,
     write_pos: usize,
 }
@@ -386,103 +380,69 @@ impl XoSsTcpStream {
         enc: SsCipher,
         expected_req_salt: Option<Vec<u8>>,
     ) -> Self {
-        let (rd, wr) = tokio::io::split(inner);
+        let salt_len = kind.salt_len();
         Self {
-            reader: Some(rd),
-            writer: wr,
+            inner,
             kind,
             key,
             enc,
+            dec: None,
             expected_req_salt,
-            read_state: SsReadState::Idle { dec: None },
+            wire_rx_buf: vec![0u8; SS_WIRE_RX_BUF],
+            wire_rx_pos: 0,
+            wire_rx_len: 0,
+            rx_phase: SsRxPhase::RespSalt {
+                buf: vec![0u8; salt_len],
+                pos: 0,
+            },
+            chunk_scratch: Vec::new(),
             read_buf: Vec::new(),
             read_pos: 0,
             pending_write: Vec::new(),
             write_pos: 0,
         }
     }
-}
 
-async fn read_next_ss_plaintext(
-    mut rd: tokio::io::ReadHalf<Box<dyn XoStream>>,
-    kind: CipherKind,
-    key: Vec<u8>,
-    dec_opt: Option<SsCipher>,
-    expected_req_salt: Option<Vec<u8>>,
-) -> (tokio::io::ReadHalf<Box<dyn XoStream>>, io::Result<(SsCipher, Vec<u8>)>) {
-    let res = async {
-        if let Some(mut dec) = dec_opt {
-            let chunk = read_ss_chunk(&mut rd, &mut dec).await?;
-            return Ok((dec, chunk));
-        }
-        let salt_len = kind.salt_len();
-        let mut resp_salt = vec![0u8; salt_len];
-        rd.read_exact(&mut resp_salt).await?;
-        let mut dec = match kind.category() {
-            CipherCategory::Aead => SsCipher::V1(V1Cipher::new(kind, &key, &resp_salt)),
-            CipherCategory::Aead2022 => {
-                let mut c = SsCipher::V2(V2TcpCipher::new(kind, &key, &resp_salt));
-                let tag = c.tag_len();
-                let hdr_plain_len = 1 + 8 + salt_len + 2;
-                let mut hdr = vec![0u8; hdr_plain_len + tag];
-                rd.read_exact(&mut hdr).await?;
-                if !c.decrypt_in_place(&mut hdr) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "SS-2022 response header decryption failed",
-                    ));
+    /// Fill `dst[pos..total]` from the wire readahead buffer, reading from `inner`
+    /// in large chunks only when the readahead buffer is empty.
+    fn fill_from_wire(
+        &mut self,
+        cx: &mut Context<'_>,
+        dst: &mut [u8],
+        pos: &mut usize,
+    ) -> Poll<io::Result<bool>> {
+        while *pos < dst.len() {
+            if self.wire_rx_pos < self.wire_rx_len {
+                let avail = self.wire_rx_len - self.wire_rx_pos;
+                let need = dst.len() - *pos;
+                let take = avail.min(need);
+                if let (Some(src), Some(out)) = (
+                    self.wire_rx_buf.get(self.wire_rx_pos..self.wire_rx_pos + take),
+                    dst.get_mut(*pos..*pos + take),
+                ) {
+                    out.copy_from_slice(src);
                 }
-                if hdr.first().copied() != Some(0x01) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "SS-2022 response header invalid type",
-                    ));
-                }
-                let ts_bytes: [u8; 8] = hdr
-                    .get(1..9)
-                    .and_then(|s| s.try_into().ok())
-                    .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "bad ts"))?;
-                let ts = u64::from_be_bytes(ts_bytes);
-                validate_ss2022_timestamp(ts, current_unix_secs())
-                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-
-                if let Some(exp_salt) = &expected_req_salt {
-                    let echoed = hdr.get(9..9 + salt_len).unwrap_or(&[]);
-                    verify_ss2022_response_salt(exp_salt, echoed)
-                        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-                }
-
-                let init_len_slice = hdr.get(9 + salt_len..11 + salt_len).unwrap_or(&[0, 0]);
-                let init_len = u16::from_be_bytes([
-                    init_len_slice.first().copied().unwrap_or(0),
-                    init_len_slice.get(1).copied().unwrap_or(0),
-                ]) as usize;
-                if init_len > 0 {
-                    let mut first_payload = vec![0u8; init_len + tag];
-                    rd.read_exact(&mut first_payload).await?;
-                    if !c.decrypt_in_place(&mut first_payload) {
-                        return Err(io::Error::new(
-                            io::ErrorKind::InvalidData,
-                            "SS-2022 initial payload decrypt failed",
-                        ));
+                self.wire_rx_pos = self.wire_rx_pos.saturating_add(take);
+                *pos = pos.saturating_add(take);
+                continue;
+            }
+            self.wire_rx_pos = 0;
+            self.wire_rx_len = 0;
+            let mut rbuf = ReadBuf::new(&mut self.wire_rx_buf);
+            match Pin::new(&mut self.inner).poll_read(cx, &mut rbuf) {
+                Poll::Pending => return Poll::Pending,
+                Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                Poll::Ready(Ok(())) => {
+                    let n = rbuf.filled().len();
+                    if n == 0 {
+                        return Poll::Ready(Ok(false));
                     }
-                    first_payload.truncate(init_len);
-                    return Ok((c, first_payload));
+                    self.wire_rx_len = n;
                 }
-                c
             }
-            _ => {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "unsupported SS category",
-                ));
-            }
-        };
-        let chunk = read_ss_chunk(&mut rd, &mut dec).await?;
-        Ok((dec, chunk))
+        }
+        Poll::Ready(Ok(true))
     }
-    .await;
-    (rd, res)
 }
 
 impl AsyncRead for XoSsTcpStream {
@@ -492,52 +452,338 @@ impl AsyncRead for XoSsTcpStream {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
-        if this.read_pos < this.read_buf.len() {
-            let rem = this.read_buf.get(this.read_pos..).unwrap_or(&[]);
-            let n = rem.len().min(buf.remaining());
-            if let Some(src) = rem.get(..n) {
-                buf.put_slice(src);
-            }
-            this.read_pos += n;
-            return Poll::Ready(Ok(()));
-        }
+        let mut total_copied = 0usize;
 
         loop {
-            match &mut this.read_state {
-                SsReadState::Idle { dec } => {
-                    let Some(rd) = this.reader.take() else {
-                        return Poll::Ready(Ok(()));
-                    };
-                    let dec_taken = dec.take();
-                    let kind = this.kind;
-                    let key = this.key.clone();
-                    let exp = this.expected_req_salt.clone();
-                    this.read_state = SsReadState::Reading(Box::pin(read_next_ss_plaintext(
-                        rd, kind, key, dec_taken, exp,
-                    )));
+            if this.read_pos < this.read_buf.len() {
+                let rem = this.read_buf.get(this.read_pos..).unwrap_or(&[]);
+                let n = rem.len().min(buf.remaining());
+                if let Some(src) = rem.get(..n) {
+                    buf.put_slice(src);
                 }
-                SsReadState::Reading(fut) => match fut.as_mut().poll(cx) {
-                    Poll::Pending => return Poll::Pending,
-                    Poll::Ready((rd_back, Err(e))) => {
-                        this.reader = Some(rd_back);
-                        this.read_state = SsReadState::Idle { dec: None };
-                        if e.kind() == io::ErrorKind::UnexpectedEof {
+                this.read_pos = this.read_pos.saturating_add(n);
+                total_copied = total_copied.saturating_add(n);
+                if this.read_pos >= this.read_buf.len() {
+                    this.read_buf.clear();
+                    this.read_pos = 0;
+                }
+                if buf.remaining() == 0 {
+                    return Poll::Ready(Ok(()));
+                }
+            }
+
+            // Take ownership of phase temporarily to borrow `this.fill_from_wire` cleanly.
+            let phase = std::mem::replace(&mut this.rx_phase, SsRxPhase::Eof);
+            match phase {
+                SsRxPhase::Eof => {
+                    this.rx_phase = SsRxPhase::Eof;
+                    return Poll::Ready(Ok(()));
+                }
+                SsRxPhase::RespSalt { buf: mut buf_s, mut pos } => {
+                    let filled = this.fill_from_wire(cx, &mut buf_s, &mut pos);
+                    match filled {
+                        Poll::Pending => {
+                            this.rx_phase = SsRxPhase::RespSalt { buf: buf_s, pos };
+                            return if total_copied > 0 {
+                                Poll::Ready(Ok(()))
+                            } else {
+                                Poll::Pending
+                            };
+                        }
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(false)) => {
+                            this.rx_phase = SsRxPhase::Eof;
                             return Poll::Ready(Ok(()));
                         }
-                        return Poll::Ready(Err(e));
+                        Poll::Ready(Ok(true)) => match this.kind.category() {
+                            CipherCategory::Aead => {
+                                let dec = SsCipher::V1(V1Cipher::new(this.kind, &this.key, &buf_s));
+                                let hdr_total = 2 + dec.tag_len();
+                                this.dec = Some(dec);
+                                this.rx_phase = SsRxPhase::ChunkLen {
+                                    buf: [0u8; 34],
+                                    pos: 0,
+                                    total: hdr_total,
+                                };
+                            }
+                            CipherCategory::Aead2022 => {
+                                let dec = SsCipher::V2(V2TcpCipher::new(this.kind, &this.key, &buf_s));
+                                let tag = dec.tag_len();
+                                let salt_len = this.kind.salt_len();
+                                let hdr_total = 1 + 8 + salt_len + 2 + tag;
+                                this.dec = Some(dec);
+                                this.rx_phase = SsRxPhase::Resp2022Hdr {
+                                    buf: vec![0u8; hdr_total],
+                                    pos: 0,
+                                };
+                            }
+                            _ => {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "unsupported SS category",
+                                )));
+                            }
+                        },
                     }
-                    Poll::Ready((rd_back, Ok((dec, data)))) => {
-                        this.reader = Some(rd_back);
-                        this.read_state = SsReadState::Idle { dec: Some(dec) };
-                        let n = data.len().min(buf.remaining());
-                        if let Some(src) = data.get(..n) {
-                            buf.put_slice(src);
+                }
+                SsRxPhase::Resp2022Hdr { buf: mut buf_h, mut pos } => {
+                    let filled = this.fill_from_wire(cx, &mut buf_h, &mut pos);
+                    match filled {
+                        Poll::Pending => {
+                            this.rx_phase = SsRxPhase::Resp2022Hdr { buf: buf_h, pos };
+                            return if total_copied > 0 {
+                                Poll::Ready(Ok(()))
+                            } else {
+                                Poll::Pending
+                            };
                         }
-                        this.read_buf = data;
-                        this.read_pos = n;
-                        return Poll::Ready(Ok(()));
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(false)) => {
+                            this.rx_phase = SsRxPhase::Eof;
+                            return Poll::Ready(Ok(()));
+                        }
+                        Poll::Ready(Ok(true)) => {
+                            let Some(dec) = this.dec.as_mut() else {
+                                return Poll::Ready(Err(io::Error::other("missing SS-2022 dec")));
+                            };
+                            if !dec.decrypt_in_place(&mut buf_h) {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS-2022 response header decryption failed",
+                                )));
+                            }
+                            if buf_h.first().copied() != Some(0x01) {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS-2022 response header invalid type",
+                                )));
+                            }
+                            let ts_bytes: [u8; 8] = buf_h
+                                .get(1..9)
+                                .and_then(|s| s.try_into().ok())
+                                .ok_or_else(|| {
+                                    io::Error::new(io::ErrorKind::InvalidData, "bad ts")
+                                })?;
+                            let ts = u64::from_be_bytes(ts_bytes);
+                            if let Err(e) = validate_ss2022_timestamp(ts, current_unix_secs()) {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    e.to_string(),
+                                )));
+                            }
+                            let salt_len = this.kind.salt_len();
+                            if let Some(exp_salt) = &this.expected_req_salt {
+                                let echoed = buf_h.get(9..9 + salt_len).unwrap_or(&[]);
+                                if let Err(e) = verify_ss2022_response_salt(exp_salt, echoed) {
+                                    return Poll::Ready(Err(io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        e.to_string(),
+                                    )));
+                                }
+                            }
+                            let init_len_slice =
+                                buf_h.get(9 + salt_len..11 + salt_len).unwrap_or(&[0, 0]);
+                            let init_len = u16::from_be_bytes([
+                                init_len_slice.first().copied().unwrap_or(0),
+                                init_len_slice.get(1).copied().unwrap_or(0),
+                            ]) as usize;
+                            let tag = dec.tag_len();
+                            if init_len > 0 {
+                                this.rx_phase = SsRxPhase::Resp2022Init {
+                                    buf: vec![0u8; init_len + tag],
+                                    pos: 0,
+                                    init_len,
+                                };
+                            } else {
+                                this.rx_phase = SsRxPhase::ChunkLen {
+                                    buf: [0u8; 34],
+                                    pos: 0,
+                                    total: 2 + tag,
+                                };
+                            }
+                        }
                     }
-                },
+                }
+                SsRxPhase::Resp2022Init {
+                    buf: mut buf_i,
+                    mut pos,
+                    init_len,
+                } => {
+                    let filled = this.fill_from_wire(cx, &mut buf_i, &mut pos);
+                    match filled {
+                        Poll::Pending => {
+                            this.rx_phase = SsRxPhase::Resp2022Init {
+                                buf: buf_i,
+                                pos,
+                                init_len,
+                            };
+                            return if total_copied > 0 {
+                                Poll::Ready(Ok(()))
+                            } else {
+                                Poll::Pending
+                            };
+                        }
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(false)) => {
+                            this.rx_phase = SsRxPhase::Eof;
+                            return Poll::Ready(Ok(()));
+                        }
+                        Poll::Ready(Ok(true)) => {
+                            let Some(dec) = this.dec.as_mut() else {
+                                return Poll::Ready(Err(io::Error::other("missing SS-2022 dec")));
+                            };
+                            if !dec.decrypt_in_place(&mut buf_i) {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS-2022 initial payload decrypt failed",
+                                )));
+                            }
+                            let tag = dec.tag_len();
+                            buf_i.truncate(init_len);
+                            let take = buf_i.len().min(buf.remaining());
+                            if let Some(src) = buf_i.get(..take) {
+                                buf.put_slice(src);
+                            }
+                            total_copied = total_copied.saturating_add(take);
+                            if take < buf_i.len() {
+                                this.read_buf = buf_i;
+                                this.read_pos = take;
+                            }
+                            this.rx_phase = SsRxPhase::ChunkLen {
+                                buf: [0u8; 34],
+                                pos: 0,
+                                total: 2 + tag,
+                            };
+                            if buf.remaining() == 0 {
+                                return Poll::Ready(Ok(()));
+                            }
+                        }
+                    }
+                }
+                SsRxPhase::ChunkLen {
+                    buf: mut buf_l,
+                    mut pos,
+                    total,
+                } => {
+                    let target_slice = buf_l.get_mut(..total).ok_or_else(|| {
+                        io::Error::new(io::ErrorKind::InvalidInput, "SS tag len exceeds cap")
+                    })?;
+                    let filled = this.fill_from_wire(cx, target_slice, &mut pos);
+                    match filled {
+                        Poll::Pending => {
+                            this.rx_phase = SsRxPhase::ChunkLen {
+                                buf: buf_l,
+                                pos,
+                                total,
+                            };
+                            return if total_copied > 0 {
+                                Poll::Ready(Ok(()))
+                            } else {
+                                Poll::Pending
+                            };
+                        }
+                        Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
+                        Poll::Ready(Ok(false)) => {
+                            this.rx_phase = SsRxPhase::Eof;
+                            return Poll::Ready(Ok(()));
+                        }
+                        Poll::Ready(Ok(true)) => {
+                            let Some(dec) = this.dec.as_mut() else {
+                                return Poll::Ready(Err(io::Error::other("missing SS dec")));
+                            };
+                            let Some(len_slice) = buf_l.get_mut(..total) else {
+                                return Poll::Ready(Err(io::Error::other("bad SS len slice")));
+                            };
+                            if !dec.decrypt_in_place(len_slice) {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS AEAD chunk length decryption failed",
+                                )));
+                            }
+                            let plen = u16::from_be_bytes([buf_l[0], buf_l[1]]) as usize;
+                            if plen > MAX_SS_CHUNK_LEN {
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS chunk length exceeds 0x3FFF",
+                                )));
+                            }
+                            let body_total = plen + dec.tag_len();
+                            this.chunk_scratch.resize(body_total, 0);
+                            this.rx_phase = SsRxPhase::ChunkBody {
+                                pos: 0,
+                                plen,
+                                total: body_total,
+                            };
+                        }
+                    }
+                }
+                SsRxPhase::ChunkBody {
+                    mut pos,
+                    plen,
+                    total,
+                } => {
+                    let mut scratch = std::mem::take(&mut this.chunk_scratch);
+                    if scratch.len() < total {
+                        scratch.resize(total, 0);
+                    }
+                    let filled = this.fill_from_wire(cx, &mut scratch[..total], &mut pos);
+                    match filled {
+                        Poll::Pending => {
+                            this.chunk_scratch = scratch;
+                            this.rx_phase = SsRxPhase::ChunkBody { pos, plen, total };
+                            return if total_copied > 0 {
+                                Poll::Ready(Ok(()))
+                            } else {
+                                Poll::Pending
+                            };
+                        }
+                        Poll::Ready(Err(e)) => {
+                            this.chunk_scratch = scratch;
+                            return Poll::Ready(Err(e));
+                        }
+                        Poll::Ready(Ok(false)) => {
+                            this.chunk_scratch = scratch;
+                            this.rx_phase = SsRxPhase::Eof;
+                            return Poll::Ready(Ok(()));
+                        }
+                        Poll::Ready(Ok(true)) => {
+                            let Some(dec) = this.dec.as_mut() else {
+                                this.chunk_scratch = scratch;
+                                return Poll::Ready(Err(io::Error::other("missing SS dec")));
+                            };
+                            if !dec.decrypt_in_place(&mut scratch[..total]) {
+                                this.chunk_scratch = scratch;
+                                return Poll::Ready(Err(io::Error::new(
+                                    io::ErrorKind::InvalidData,
+                                    "SS AEAD chunk payload decryption failed",
+                                )));
+                            }
+                            let hdr_total = 2 + dec.tag_len();
+                            let plain = scratch.get(..plen).unwrap_or(&[]);
+                            let take = plain.len().min(buf.remaining());
+                            if let Some(src) = plain.get(..take) {
+                                buf.put_slice(src);
+                            }
+                            total_copied = total_copied.saturating_add(take);
+                            if take < plain.len()
+                                && let Some(rem) = plain.get(take..)
+                            {
+                                this.read_buf.clear();
+                                this.read_buf.extend_from_slice(rem);
+                                this.read_pos = 0;
+                            }
+                            this.chunk_scratch = scratch;
+                            this.rx_phase = SsRxPhase::ChunkLen {
+                                buf: [0u8; 34],
+                                pos: 0,
+                                total: hdr_total,
+                            };
+                            if buf.remaining() == 0 {
+                                return Poll::Ready(Ok(()));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -552,7 +798,7 @@ impl AsyncWrite for XoSsTcpStream {
         let this = self.get_mut();
         while this.write_pos < this.pending_write.len() {
             let rem = this.pending_write.get(this.write_pos..).unwrap_or(&[]);
-            match Pin::new(&mut this.writer).poll_write(cx, rem) {
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Ready(Ok(0)) => {
@@ -564,17 +810,25 @@ impl AsyncWrite for XoSsTcpStream {
         this.pending_write.clear();
         this.write_pos = 0;
 
-        let take = buf.len().min(MAX_SS_CHUNK_LEN);
-        let chunk_slice = buf.get(..take).unwrap_or(&[]);
-        let sealed = seal_chunk(&mut this.enc, chunk_slice)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        this.pending_write = sealed;
-        this.write_pos = 0;
+        if buf.is_empty() {
+            return Poll::Ready(Ok(0));
+        }
+
+        // Batch up to 4 × 16 KiB chunks into one contiguous write buffer (desktop).
+        let batch_len = buf.len().min(SS_WRITE_BATCH_CAP);
+        let mut offset = 0usize;
+        while offset < batch_len {
+            let chunk_len = (batch_len - offset).min(MAX_SS_CHUNK_LEN);
+            let slice = buf.get(offset..offset + chunk_len).unwrap_or(&[]);
+            seal_chunk_into(&mut this.enc, slice, &mut this.pending_write)
+                .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+            offset = offset.saturating_add(chunk_len);
+        }
 
         while this.write_pos < this.pending_write.len() {
             let rem = this.pending_write.get(this.write_pos..).unwrap_or(&[]);
-            match Pin::new(&mut this.writer).poll_write(cx, rem) {
-                Poll::Pending => return Poll::Ready(Ok(take)),
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
+                Poll::Pending => return Poll::Ready(Ok(batch_len)),
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Ready(Ok(0)) => {
                     return Poll::Ready(Err(io::Error::from(io::ErrorKind::WriteZero)));
@@ -584,14 +838,14 @@ impl AsyncWrite for XoSsTcpStream {
         }
         this.pending_write.clear();
         this.write_pos = 0;
-        Poll::Ready(Ok(take))
+        Poll::Ready(Ok(batch_len))
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         while this.write_pos < this.pending_write.len() {
             let rem = this.pending_write.get(this.write_pos..).unwrap_or(&[]);
-            match Pin::new(&mut this.writer).poll_write(cx, rem) {
+            match Pin::new(&mut this.inner).poll_write(cx, rem) {
                 Poll::Pending => return Poll::Pending,
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Ready(Ok(0)) => {
@@ -602,11 +856,11 @@ impl AsyncWrite for XoSsTcpStream {
         }
         this.pending_write.clear();
         this.write_pos = 0;
-        Pin::new(&mut this.writer).poll_flush(cx)
+        Pin::new(&mut this.inner).poll_flush(cx)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().writer).poll_shutdown(cx)
+        Pin::new(&mut self.get_mut().inner).poll_shutdown(cx)
     }
 }
 
@@ -878,7 +1132,8 @@ mod tests {
             &k_v2,
             &salt,
         ));
-        let sealed = seal_chunk(&mut enc, b"hello ss2022").unwrap();
+        let mut sealed = Vec::new();
+        seal_chunk_into(&mut enc, b"hello ss2022", &mut sealed).unwrap();
         let tag = dec.tag_len();
         let mut len_part = sealed[..2 + tag].to_vec();
         assert!(dec.decrypt_in_place(&mut len_part));
@@ -887,5 +1142,64 @@ mod tests {
         let mut body_part = sealed[2 + tag..].to_vec();
         assert!(dec.decrypt_in_place(&mut body_part));
         assert_eq!(&body_part[..plen], b"hello ss2022");
+    }
+
+    #[tokio::test]
+    async fn ss_tcp_stream_wire_readahead_and_batched_write_roundtrip() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let key = derive_master_key(CipherKind::AES_256_GCM, "test-pass").unwrap();
+        let req_salt = [0x11u8; 32];
+        let resp_salt = [0x22u8; 32];
+        let enc_client = SsCipher::V1(V1Cipher::new(CipherKind::AES_256_GCM, &key, &req_salt));
+        let mut dec_server = SsCipher::V1(V1Cipher::new(CipherKind::AES_256_GCM, &key, &req_salt));
+        let mut enc_server = SsCipher::V1(V1Cipher::new(CipherKind::AES_256_GCM, &key, &resp_salt));
+
+        let (client_io, mut server_io) = tokio::io::duplex(256 * 1024);
+        let mut client = XoSsTcpStream::new(
+            Box::new(client_io),
+            CipherKind::AES_256_GCM,
+            key,
+            enc_client,
+            None,
+        );
+
+        // Send 40 KiB (> 2 SS chunks) in a single write to test 4x batched chunking + readahead.
+        let payload: Vec<u8> = (0..40_000usize).map(|i| (i % 251) as u8).collect();
+        let payload_expected = payload.clone();
+
+        let server_task = tokio::spawn(async move {
+            // Read and decrypt all chunks sent by client until 40_000 bytes received
+            let mut got = Vec::with_capacity(40_000);
+            let tag = dec_server.tag_len();
+            while got.len() < 40_000 {
+                let mut lbuf = vec![0u8; 2 + tag];
+                server_io.read_exact(&mut lbuf).await.unwrap();
+                assert!(dec_server.decrypt_in_place(&mut lbuf));
+                let plen = u16::from_be_bytes([lbuf[0], lbuf[1]]) as usize;
+                let mut body = vec![0u8; plen + tag];
+                server_io.read_exact(&mut body).await.unwrap();
+                assert!(dec_server.decrypt_in_place(&mut body));
+                got.extend_from_slice(&body[..plen]);
+            }
+            assert_eq!(got, payload_expected);
+
+            // Echo back with resp_salt + multiple chunks in one burst
+            let mut wire = Vec::new();
+            wire.extend_from_slice(&resp_salt);
+            for chunk in got.chunks(MAX_SS_CHUNK_LEN) {
+                seal_chunk_into(&mut enc_server, chunk, &mut wire).unwrap();
+            }
+            server_io.write_all(&wire).await.unwrap();
+            server_io.flush().await.unwrap();
+        });
+
+        client.write_all(&payload).await.unwrap();
+        client.flush().await.unwrap();
+
+        let mut echoed = vec![0u8; payload.len()];
+        client.read_exact(&mut echoed).await.unwrap();
+        assert_eq!(echoed, payload);
+        server_task.await.unwrap();
     }
 }

@@ -68,21 +68,22 @@ where
     R: AsyncRead + AsyncWrite + Unpin,
 {
     const HALF_CLOSE_GRACE: Duration = Duration::from_secs(30);
-    // Start each direction with a fast initial buffer (64 KiB on desktop,
+    // Start each direction with a fast initial buffer (128 KiB on desktop,
     // bounded by ENGINE_RELAY_BUF_BYTES under ios-low-mem), then promote to
-    // full `ENGINE_RELAY_BUF_BYTES` (512 KiB desktop) once bulk transfer begins.
+    // full `ENGINE_RELAY_BUF_BYTES` (1 MiB desktop) once bulk transfer begins.
     const INITIAL_BUF_BYTES: usize = if cfg!(feature = "ios-low-mem") {
         if ENGINE_RELAY_BUF_BYTES < 16 * 1024 {
             ENGINE_RELAY_BUF_BYTES
         } else {
             16 * 1024
         }
-    } else if ENGINE_RELAY_BUF_BYTES < 64 * 1024 {
+    } else if ENGINE_RELAY_BUF_BYTES < 128 * 1024 {
         ENGINE_RELAY_BUF_BYTES
     } else {
-        64 * 1024
+        128 * 1024
     };
     const PROMOTE_AFTER_BYTES: u64 = 64 * 1024;
+    const BULK_FLUSH_WATERMARK: usize = 256 * 1024;
 
     let start = Instant::now();
     let (mut c_rd, mut c_wr) = tokio::io::split(client);
@@ -103,6 +104,7 @@ where
         let mut buf = vec![0u8; INITIAL_BUF_BYTES];
         let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
+        let mut unflushed = 0usize;
         let timer = tokio::time::sleep(idle_timeout);
         tokio::pin!(timer);
         loop {
@@ -142,11 +144,19 @@ where
                         }
                         Ok(n) => {
                             if let Some(slice) = buf.get(..n) {
-                                if r_wr.write_all(slice).await.is_err()
-                                    || r_wr.flush().await.is_err()
-                                {
+                                if r_wr.write_all(slice).await.is_err() {
                                     up_cancel.cancel();
                                     return (total, XoEndReason::Reset);
+                                }
+                                unflushed = unflushed.saturating_add(n);
+                                // Flush immediately for interactive / partial reads (TLS ClientHello,
+                                // gRPC/HTTP2 frames) and every 256 KiB during sustained bulk uploads.
+                                if n < buf.len() || unflushed >= BULK_FLUSH_WATERMARK {
+                                    if r_wr.flush().await.is_err() {
+                                        up_cancel.cancel();
+                                        return (total, XoEndReason::Reset);
+                                    }
+                                    unflushed = 0;
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);
@@ -177,6 +187,7 @@ where
         let mut buf = vec![0u8; INITIAL_BUF_BYTES];
         let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
+        let mut unflushed = 0usize;
         let mut ttfb_us = 0u64;
         let timer = tokio::time::sleep(idle_timeout);
         tokio::pin!(timer);
@@ -221,11 +232,17 @@ where
                                 ttfb_us = start.elapsed().as_micros() as u64;
                             }
                             if let Some(slice) = buf.get(..n) {
-                                if c_wr.write_all(slice).await.is_err()
-                                    || c_wr.flush().await.is_err()
-                                {
+                                if c_wr.write_all(slice).await.is_err() {
                                     down_cancel.cancel();
                                     return (total, ttfb_us, XoEndReason::Reset);
+                                }
+                                unflushed = unflushed.saturating_add(n);
+                                if n < buf.len() || unflushed >= BULK_FLUSH_WATERMARK {
+                                    if c_wr.flush().await.is_err() {
+                                        down_cancel.cancel();
+                                        return (total, ttfb_us, XoEndReason::Reset);
+                                    }
+                                    unflushed = 0;
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);

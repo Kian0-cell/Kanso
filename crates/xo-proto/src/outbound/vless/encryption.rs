@@ -619,6 +619,9 @@ pub struct XoVlessEncStream {
     direct_read_bypass: Arc<AtomicBool>,
 
     // Read state machine
+    wire_rx_buf: Vec<u8>,
+    wire_rx_pos: usize,
+    wire_rx_len: usize,
     raw_in_buf: Vec<u8>,
     raw_in_pos: usize,
     raw_in_target: usize,
@@ -686,6 +689,16 @@ impl XoVlessEncStream {
             use_aes,
             zero_rtt_meta,
             direct_read_bypass,
+            wire_rx_buf: vec![
+                0u8;
+                if cfg!(feature = "ios-low-mem") {
+                    8 * 1024
+                } else {
+                    64 * 1024
+                }
+            ],
+            wire_rx_pos: 0,
+            wire_rx_len: 0,
             raw_in_buf: vec![0u8; initial_target],
             raw_in_pos: 0,
             raw_in_target: initial_target,
@@ -724,13 +737,32 @@ impl XoVlessEncStream {
 
     fn poll_fill_raw(&mut self, cx: &mut Context<'_>, allow_clean_eof: bool) -> Poll<io::Result<bool>> {
         while self.raw_in_pos < self.raw_in_target {
-            let Some(dst) = self.raw_in_buf.get_mut(self.raw_in_pos..self.raw_in_target) else {
-                return Poll::Ready(Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "VLESS read buffer bounds mismatch",
-                )));
-            };
-            let mut read_buf = ReadBuf::new(dst);
+            // 1. Drain from the 64 KiB readahead buffer first (zero extra syscalls/H2 polls
+            //    when reading 5-byte headers + 8 KiB payloads back-to-back!).
+            if self.wire_rx_pos < self.wire_rx_len {
+                let avail = self.wire_rx_len - self.wire_rx_pos;
+                let need = self.raw_in_target - self.raw_in_pos;
+                let take = avail.min(need);
+                if let (Some(src), Some(dst)) = (
+                    self.wire_rx_buf.get(self.wire_rx_pos..self.wire_rx_pos + take),
+                    self.raw_in_buf.get_mut(self.raw_in_pos..self.raw_in_pos + take),
+                ) {
+                    dst.copy_from_slice(src);
+                    if let Some(ref mut xor) = self.xor {
+                        xor.xor_in(dst);
+                    }
+                }
+                self.wire_rx_pos += take;
+                self.raw_in_pos += take;
+                if self.wire_rx_pos >= self.wire_rx_len {
+                    self.wire_rx_pos = 0;
+                    self.wire_rx_len = 0;
+                }
+                continue;
+            }
+
+            // 2. Refill the wire readahead buffer in one large read.
+            let mut read_buf = ReadBuf::new(&mut self.wire_rx_buf);
             match Pin::new(&mut self.inner).poll_read(cx, &mut read_buf) {
                 Poll::Ready(Ok(())) => {
                     let n = read_buf.filled().len();
@@ -743,12 +775,8 @@ impl XoVlessEncStream {
                             "VLESS encryption peer EOF",
                         )));
                     }
-                    if let Some(ref mut xor) = self.xor
-                        && let Some(got) = self.raw_in_buf.get_mut(self.raw_in_pos..self.raw_in_pos + n)
-                    {
-                        xor.xor_in(got);
-                    }
-                    self.raw_in_pos = self.raw_in_pos.saturating_add(n);
+                    self.wire_rx_pos = 0;
+                    self.wire_rx_len = n;
                 }
                 Poll::Ready(Err(e)) => return Poll::Ready(Err(e)),
                 Poll::Pending => return Poll::Pending,
@@ -828,6 +856,29 @@ impl AsyncRead for XoVlessEncStream {
                         this.raw_in_pos -= take;
                     } else {
                         this.raw_in_pos = 0;
+                    }
+                    return Poll::Ready(Ok(()));
+                }
+                if this.wire_rx_pos < this.wire_rx_len {
+                    let avail = this.wire_rx_len - this.wire_rx_pos;
+                    let take = avail.min(buf.remaining());
+                    let before = buf.filled().len();
+                    if let Some(slice) =
+                        this.wire_rx_buf.get(this.wire_rx_pos..this.wire_rx_pos + take)
+                    {
+                        buf.put_slice(slice);
+                    }
+                    let after = buf.filled().len();
+                    if after > before
+                        && let Some(ref mut xor) = this.xor
+                        && let Some(got) = buf.filled_mut().get_mut(before..after)
+                    {
+                        xor.xor_in(got);
+                    }
+                    this.wire_rx_pos += take;
+                    if this.wire_rx_pos >= this.wire_rx_len {
+                        this.wire_rx_pos = 0;
+                        this.wire_rx_len = 0;
                     }
                     return Poll::Ready(Ok(()));
                 }
@@ -988,36 +1039,48 @@ impl AsyncWrite for XoVlessEncStream {
             Poll::Pending => return Poll::Pending,
         }
 
-        let take = buf.len().min(MAX_RECORD_PAYLOAD);
-        let Some(plain) = buf.get(..take) else {
-            return Poll::Ready(Ok(0));
+        // Batch up to 64 KiB (8 × 8 KiB AEAD records on desktop; 16 KiB on iOS) into one
+        // contiguous `write_buf` to cut H2 DATA frames & syscalls by up to 8× on uploads.
+        const MAX_BATCH_PLAIN: usize = if cfg!(feature = "ios-low-mem") {
+            16 * 1024
+        } else {
+            64 * 1024
         };
-
-        let mut hdr = [0u8; 5];
-        encode_header(&mut hdr, take + AEAD_TAG_LEN);
-        let need_rekey = this.out_aead.nonce == MAX_NONCE;
-
-        // Reuse `this.write_buf` in-place to eliminate 2 heap allocations + 1 copy per record.
+        let total_take = buf.len().min(MAX_BATCH_PLAIN);
         let pre_len = this.pre_write.as_ref().map_or(0, Vec::len);
-        let total_cap = pre_len + 5 + take + AEAD_TAG_LEN;
+        let record_count = total_take.div_ceil(MAX_RECORD_PAYLOAD);
+        let total_cap = pre_len + total_take + record_count * (5 + AEAD_TAG_LEN);
         this.write_buf.clear();
         this.write_buf.reserve(total_cap);
         if let Some(pre) = this.pre_write.take() {
             this.write_buf.extend_from_slice(&pre);
         }
-        let rec_start = this.write_buf.len();
-        this.write_buf.extend_from_slice(&hdr);
-        let plain_start = this.write_buf.len();
-        this.write_buf.extend_from_slice(plain);
-        let tag = this
-            .out_aead
-            .seal_in_place_slice(&mut this.write_buf, plain_start, &hdr)
-            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
-        this.write_buf.extend_from_slice(tag.as_ref());
 
-        if need_rekey && let Some(rec_slice) = this.write_buf.get(rec_start..) {
-            this.out_aead = VlessAead::new(rec_slice, &this.united_key, this.use_aes)
+        let mut offset = 0usize;
+        while offset < total_take {
+            let chunk_len = (total_take - offset).min(MAX_RECORD_PAYLOAD);
+            let Some(plain) = buf.get(offset..offset + chunk_len) else {
+                break;
+            };
+            let mut hdr = [0u8; 5];
+            encode_header(&mut hdr, chunk_len + AEAD_TAG_LEN);
+            let need_rekey = this.out_aead.nonce == MAX_NONCE;
+
+            let rec_start = this.write_buf.len();
+            this.write_buf.extend_from_slice(&hdr);
+            let plain_start = this.write_buf.len();
+            this.write_buf.extend_from_slice(plain);
+            let tag = this
+                .out_aead
+                .seal_in_place_slice(&mut this.write_buf, plain_start, &hdr)
                 .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+            this.write_buf.extend_from_slice(tag.as_ref());
+
+            if need_rekey && let Some(rec_slice) = this.write_buf.get(rec_start..) {
+                this.out_aead = VlessAead::new(rec_slice, &this.united_key, this.use_aes)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+            }
+            offset += chunk_len;
         }
 
         if let Some(ref mut xor) = this.xor {
@@ -1027,7 +1090,7 @@ impl AsyncWrite for XoVlessEncStream {
 
         this.write_pos = 0;
         let _ = this.drain_write_buf(cx)?;
-        Poll::Ready(Ok(take))
+        Poll::Ready(Ok(offset))
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {

@@ -50,14 +50,21 @@ pub fn enable_hkcu_system_proxy(
 
     // 1. Official WinINET per-connection option update (writes DefaultConnectionSettings
     //    AND clears stale AutoDetect / PAC flags so Electron/Go/Chromium/WinHTTP obey immediately).
-    let _ = apply_wininet_per_conn_proxy(Some(server), Some(bypass_list), None);
+    let per_conn_ok = apply_wininet_per_conn_proxy(Some(server), Some(bypass_list), None);
+    if !per_conn_ok {
+        tracing::warn!(target: "xo::ctl", "WinINET per-connection option update returned false; falling back to HKCU registry");
+    }
 
-    // 2. Ensure raw HKCU keys match and remove stale AutoConfigURL.
+    // 2. Ensure raw HKCU keys match, disable WPAD AutoDetect, and remove stale AutoConfigURL.
     write_hkcu_dword(subkey, "ProxyEnable", 1)?;
+    write_hkcu_dword(subkey, "AutoDetect", 0)?;
     write_hkcu_sz(subkey, "ProxyServer", server)?;
     write_hkcu_sz(subkey, "ProxyOverride", bypass_list)?;
     delete_hkcu_value(subkey, "AutoConfigURL");
     notify_wininet_changed();
+
+    // 3. Best-effort WinHTTP sync (succeeds when elevated; ignored cleanly when standard user).
+    sync_winhttp_proxy(Some(server), Some(bypass_list));
     Ok(())
 }
 
@@ -103,6 +110,7 @@ pub fn restore_hkcu_system_proxy(paths: &XoDataPaths) -> Result<(), XoError> {
     }
 
     notify_wininet_changed();
+    sync_winhttp_proxy(None, None);
     let _ = std::fs::remove_file(&backup_path);
     Ok(())
 }
@@ -116,7 +124,7 @@ fn apply_wininet_per_conn_proxy(
 ) -> bool {
     use windows_sys::Win32::Networking::WinInet::{
         INTERNET_OPTION_PER_CONNECTION_OPTION, INTERNET_PER_CONN_AUTOCONFIG_URL,
-        INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_FLAGS_UI, INTERNET_PER_CONN_OPTION_LISTW,
+        INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_OPTION_LISTW,
         INTERNET_PER_CONN_OPTIONW, INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_PROXY_BYPASS,
         INTERNET_PER_CONN_PROXY_SERVER, InternetSetOptionW, PROXY_TYPE_AUTO_PROXY_URL,
         PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
@@ -134,11 +142,10 @@ fn apply_wininet_per_conn_proxy(
     let mut byp_w: Vec<u16> = bypass.unwrap_or("").encode_utf16().chain(Some(0)).collect();
     let mut pac_w: Vec<u16> = pac_url.unwrap_or("").encode_utf16().chain(Some(0)).collect();
 
+    // Note: Do NOT include both INTERNET_PER_CONN_FLAGS_UI and INTERNET_PER_CONN_FLAGS
+    // in the same option list — Windows 11 rejects duplicate flag options with
+    // ERROR_INVALID_PARAMETER, which silently skips DefaultConnectionSettings updates.
     let mut opts = [
-        INTERNET_PER_CONN_OPTIONW {
-            dwOption: INTERNET_PER_CONN_FLAGS_UI,
-            Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: flags },
-        },
         INTERNET_PER_CONN_OPTIONW {
             dwOption: INTERNET_PER_CONN_FLAGS,
             Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: flags },
@@ -180,6 +187,28 @@ fn apply_wininet_per_conn_proxy(
             list.dwSize,
         ) != 0
     }
+}
+
+/// Best-effort WinHTTP system proxy sync (applies when running elevated so
+/// Windows services, Go/WinHTTP clients, and background tools respect Global mode).
+#[cfg(windows)]
+fn sync_winhttp_proxy(server: Option<&str>, bypass: Option<&str>) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let mut cmd = std::process::Command::new("netsh");
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    if let Some(srv) = server.filter(|s| !s.trim().is_empty()) {
+        cmd.args([
+            "winhttp",
+            "set",
+            "proxy",
+            &format!("proxy-server={srv}"),
+            &format!("bypass-list={}", bypass.unwrap_or("localhost;127.*;<local>")),
+        ]);
+    } else {
+        cmd.args(["winhttp", "reset", "proxy"]);
+    }
+    let _ = cmd.output();
 }
 
 #[cfg(windows)]
