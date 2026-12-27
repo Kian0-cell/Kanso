@@ -19,6 +19,7 @@ class KansoExtensionsPage extends ConsumerStatefulWidget {
 
 class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
   _ExtensionsTab _tab = _ExtensionsTab.overrides;
+  int _prevTabIdx = 1;
 
   @override
   Widget build(BuildContext context) {
@@ -54,7 +55,10 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
                         value: _ExtensionsTab.diagnostics, label: '诊断实验室'),
                   ],
                   selected: _tab,
-                  onChanged: (v) => setState(() => _tab = v),
+                  onChanged: (v) => setState(() {
+                    _prevTabIdx = _tab.index;
+                    _tab = v;
+                  }),
                   motionTier: state.settings.motionTier,
                   height: 34,
                 ),
@@ -63,21 +67,15 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
           ),
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: KansoMotion.effectiveDuration(
-              context,
-              KansoMotion.durationTab,
-              tier: state.settings.motionTier,
-            ),
-            switchInCurve: KansoMotion.curveEaseOut,
-            child: KeyedSubtree(
-              key: ValueKey<_ExtensionsTab>(_tab),
-              child: switch (_tab) {
-                _ExtensionsTab.mitm => _buildMitm(context, state),
-                _ExtensionsTab.overrides => _buildOverrides(context, state),
-                _ExtensionsTab.diagnostics => _buildDiagnostics(context, state),
-              },
-            ),
+          child: KansoTabTransition(
+            childKey: ValueKey<_ExtensionsTab>(_tab),
+            direction: _tab.index >= _prevTabIdx ? 1 : -1,
+            motionTier: state.settings.motionTier,
+            child: switch (_tab) {
+              _ExtensionsTab.mitm => _buildMitm(context, state),
+              _ExtensionsTab.overrides => _buildOverrides(context, state),
+              _ExtensionsTab.diagnostics => _buildDiagnostics(context, state),
+            },
           ),
         ),
       ],

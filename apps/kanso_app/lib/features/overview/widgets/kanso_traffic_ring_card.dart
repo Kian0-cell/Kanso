@@ -272,11 +272,12 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: <Widget>[
               TweenAnimationBuilder<double>(
+                key: ValueKey<String>('${_range.name}_${mode.name}'),
                 tween: Tween<double>(begin: disableAnim ? 1.0 : 0.0, end: 1.0),
                 duration: disableAnim
                     ? Duration.zero
-                    : const Duration(milliseconds: 560),
-                curve: KansoMotion.curveEaseOut,
+                    : const Duration(milliseconds: 580),
+                curve: const Cubic(0.16, 1.0, 0.3, 1.0),
                 builder: (context, progress, _) {
                   return SizedBox(
                     width: 108,
@@ -295,26 +296,34 @@ class _KansoTrafficRingCardState extends State<KansoTrafficRingCard> {
                             innerRimColor: t.borderHairline,
                           ),
                         ),
-                        Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Text(
-                              centerVal,
-                              maxLines: 1,
-                              style: KansoTypography.codeMono(t.textPrimary)
-                                  .copyWith(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                                height: 1.05,
+                        AnimatedSwitcher(
+                          duration: disableAnim
+                              ? Duration.zero
+                              : const Duration(milliseconds: 220),
+                          switchInCurve: KansoMotion.curveEaseOut,
+                          child: Column(
+                            key: ValueKey<String>('$centerVal$centerUnit'),
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                centerVal,
+                                maxLines: 1,
+                                style: KansoTypography.codeMono(t.textPrimary)
+                                    .copyWith(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.05,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '$centerUnit · 总流量',
-                              style: KansoTypography.badgeMicro(t.textTertiary)
-                                  .copyWith(fontSize: 9.5),
-                            ),
-                          ],
+                              const SizedBox(height: 2),
+                              Text(
+                                '$centerUnit · 总流量',
+                                style:
+                                    KansoTypography.badgeMicro(t.textTertiary)
+                                        .copyWith(fontSize: 9.5),
+                              ),
+                            ],
+                          ),
                         ),
                       ],
                     ),
@@ -512,36 +521,54 @@ class _EvilMixDonutPainter extends CustomPainter {
 
     if (totalBytes <= 0) return;
 
-    final nonZeroCount = segments.where((s) => s.bytes > 0).length;
-    const full = math.pi * 2;
-    final gap = nonZeroCount > 1 ? 0.22 : 0.0;
-    var cursor = -math.pi / 2;
+    final activeIndices = <int>[
+      for (var i = 0; i < segments.length; i++)
+        if (segments[i].bytes > 0) i,
+    ];
+    if (activeIndices.isEmpty) return;
 
-    for (var i = 0; i < segments.length; i++) {
+    const full = math.pi * 2;
+    final nonZeroCount = activeIndices.length;
+
+    // Exact cap-aware gap math: each StrokeCap.round protrudes by (stroke / 2) / outerRadius
+    // past the arc endpoint. Reserving `2 * capAngle + visualGap` guarantees crisp empty
+    // separation between every pair of segments (even 1% vs 99%) with zero overlap.
+    final capAngle = (stroke / 2) / math.max(1.0, outerRadius);
+    final gap = nonZeroCount > 1 ? (capAngle * 2.0 + 0.06) : 0.0;
+    final totalGap = gap * nonZeroCount;
+    final usableArc = (full - totalGap).clamp(0.1, full);
+
+    // Ensure every non-zero segment gets at least a clean minimum visible arc,
+    // distributing the remaining usable arc strictly proportionally by bytes.
+    final minArc = nonZeroCount > 1 ? math.min(0.05, usableArc / (nonZeroCount * 2)) : 0.0;
+    final extraArc = (usableArc - minArc * nonZeroCount).clamp(0.0, usableArc);
+
+    var cursor = -math.pi / 2 + gap / 2;
+
+    for (final i in activeIndices) {
       final seg = segments[i];
-      if (seg.bytes <= 0) continue;
       final frac = (seg.bytes / totalBytes).clamp(0.0, 1.0);
-      final rawSweep = full * frac * progress;
-      final sweep = (rawSweep - gap).clamp(0.06, full);
+      final targetSweep = minArc + extraArc * frac;
+      final sweep = (targetSweep * progress).clamp(0.008, full);
       final isHovered = hoveredIndex == i;
       final dimmed = hoveredIndex != null && !isHovered;
       final alpha = dimmed ? 0.34 : 1.0;
 
-      // GPU Gaussian neon glow behind arc
+      // Subtle glow behind arc
       if (isHovered || !dimmed) {
         canvas.drawArc(
           rect,
-          cursor + gap / 2,
+          cursor,
           sweep,
           false,
           Paint()
             ..style = PaintingStyle.stroke
-            ..strokeWidth = isHovered ? stroke + 3 : stroke + 1.5
+            ..strokeWidth = isHovered ? stroke + 2.5 : stroke + 1.0
             ..strokeCap = StrokeCap.round
-            ..color = seg.color.withValues(alpha: isHovered ? 0.55 : 0.26)
+            ..color = seg.color.withValues(alpha: isHovered ? 0.48 : 0.22)
             ..maskFilter = MaskFilter.blur(
               BlurStyle.normal,
-              isHovered ? 7.0 : 4.5,
+              isHovered ? 6.0 : 3.5,
             ),
         );
       }
@@ -549,7 +576,7 @@ class _EvilMixDonutPainter extends CustomPainter {
       // Main thick rounded-cap segment arc
       canvas.drawArc(
         rect,
-        cursor + gap / 2,
+        cursor,
         sweep,
         false,
         Paint()
@@ -559,7 +586,7 @@ class _EvilMixDonutPainter extends CustomPainter {
           ..color = seg.color.withValues(alpha: alpha),
       );
 
-      cursor += rawSweep;
+      cursor += targetSweep + gap;
     }
   }
 

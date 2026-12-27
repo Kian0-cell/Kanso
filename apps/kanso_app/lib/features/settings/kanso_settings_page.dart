@@ -18,6 +18,7 @@ class KansoSettingsPage extends ConsumerStatefulWidget {
 
 class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
   int _selectedGroup = 0;
+  int _prevGroup = 0;
 
   static const List<({String title, String subtitle, IconData icon})>
       _groupDefs = <({String title, String subtitle, IconData icon})>[
@@ -173,7 +174,10 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                     horizontal: 12,
                     vertical: 8,
                   ),
-                  onTap: () => setState(() => _selectedGroup = i),
+                  onTap: () => setState(() {
+                    _prevGroup = _selectedGroup;
+                    _selectedGroup = i;
+                  }),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
@@ -201,15 +205,25 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: ListView(
-              key: ValueKey<int>(_selectedGroup),
-              padding: const EdgeInsets.fromLTRB(
-                KansoSpacing.s16,
-                KansoSpacing.s8,
-                KansoSpacing.s16,
-                104,
+            child: KansoTabTransition(
+              childKey: ValueKey<int>(_selectedGroup),
+              direction: _selectedGroup >= _prevGroup ? 1 : -1,
+              motionTier: state.settings.motionTier,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                  KansoSpacing.s16,
+                  KansoSpacing.s8,
+                  KansoSpacing.s16,
+                  104,
+                ),
+                children: <Widget>[
+                  KansoEntranceTransition(
+                    index: 0,
+                    motionTier: state.settings.motionTier,
+                    child: sections[_selectedGroup],
+                  ),
+                ],
               ),
-              children: <Widget>[sections[_selectedGroup]],
             ),
           ),
         ],
@@ -274,7 +288,10 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
                   title: _groupDefs[i].title,
                   subtitle: _groupDefs[i].subtitle,
                   selected: _selectedGroup == i,
-                  onTap: () => setState(() => _selectedGroup = i),
+                  onTap: () => setState(() {
+                    _prevGroup = _selectedGroup;
+                    _selectedGroup = i;
+                  }),
                 ),
             ],
           ),
@@ -288,15 +305,11 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
             alignment: Alignment.topLeft,
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: AnimatedSwitcher(
-                duration: KansoMotion.effectiveDuration(
-                  context,
-                  KansoMotion.durationTab,
-                  tier: state.settings.motionTier,
-                ),
-                switchInCurve: KansoMotion.curveEaseOut,
+              child: KansoTabTransition(
+                childKey: ValueKey<int>(_selectedGroup),
+                direction: _selectedGroup >= _prevGroup ? 1 : -1,
+                motionTier: state.settings.motionTier,
                 child: ListView(
-                  key: ValueKey<int>(_selectedGroup),
                   padding: const EdgeInsets.fromLTRB(
                     KansoSpacing.s24,
                     KansoSpacing.s20,
@@ -1500,7 +1513,31 @@ class _SettingsNavTileState extends State<_SettingsNavTile> {
               ),
               child: Row(
                 children: <Widget>[
-                  Container(
+                  AnimatedContainer(
+                    duration: disableAnim
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    curve: Curves.easeOutBack,
+                    width: 3.0,
+                    height: (widget.selected || _hovered) ? 18.0 : 0.0,
+                    margin: const EdgeInsets.only(right: 8),
+                    decoration: BoxDecoration(
+                      color: t.accent,
+                      borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      boxShadow: (widget.selected || _hovered)
+                          ? <BoxShadow>[
+                              BoxShadow(
+                                color: t.accent.withValues(alpha: 0.55),
+                                blurRadius: 6,
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                  AnimatedContainer(
+                    duration: disableAnim
+                        ? Duration.zero
+                        : KansoMotion.durationFast,
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(

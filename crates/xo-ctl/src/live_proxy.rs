@@ -378,7 +378,7 @@ pub fn start_live_proxy_ex(
             },
             global_bypass_private: true,
             max_active_conns: xo_core::ENGINE_MAX_ACTIVE_CONNS,
-            idle_timeout: std::time::Duration::from_secs(90),
+            idle_timeout: std::time::Duration::from_secs(300),
         },
         snap,
     ));

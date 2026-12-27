@@ -60,6 +60,7 @@ class KansoPlatformBridge {
   /// Starts the iOS `NEPacketTunnelProvider` VPN tunnel (requesting permission if needed).
   static Future<({bool ok, String? error})> startIosVpnTunnel({
     required String sharedDir,
+    String nodeJson = '',
     String manifestPath = '',
     int runMode = 0,
     int mtu = 1400,
@@ -72,6 +73,7 @@ class KansoPlatformBridge {
         'startVpnTunnel',
         <String, dynamic>{
           'sharedDir': sharedDir,
+          'nodeJson': nodeJson,
           'manifestPath': manifestPath,
           'runMode': runMode,
           'mtu': mtu,

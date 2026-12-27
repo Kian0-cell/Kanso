@@ -21,7 +21,7 @@ use xo_ipc::{
     XoIpcReloadClosePolicy, XoStatBatch, validate_sun_path, write_atomic_file,
     write_crash_marker,
 };
-use xo_proto::outbound::{XoDirectOutbound, XoRejectOutbound};
+use xo_proto::outbound::{XoDirectOutbound, XoRejectOutbound, build_outbound};
 use xo_router::XoCompiledRules;
 use xo_tun::{
     XoPacketPool, XoSmoltcpStack, XoTunConfig, XoTunRouterBridge, XoTunRunner,
@@ -111,7 +111,7 @@ impl XoFfiRuntime {
             }
             return Err(XoFfiStatus::ErrSocketPathTooLong);
         }
-        if !cfg.shared_dir.exists() {
+        if !cfg.shared_dir.exists() && std::fs::create_dir_all(&cfg.shared_dir).is_err() {
             if let Ok(mut st) = self.state.lock() {
                 *st = LifecycleState::Stopped;
             }
@@ -121,17 +121,36 @@ impl XoFfiRuntime {
         set_crash_marker_dir(Some(cfg.shared_dir.clone()));
 
         // Resolve initial xo-runtime-{gen}.bin from manifest directory.
-        let initial_bin = resolve_initial_runtime_bin(&cfg.shared_dir, &cfg.manifest_path);
-        let rules = match initial_bin.and_then(|p| XoCompiledRules::from_path(&p)) {
-            Ok(r) => Arc::new(r),
-            Err(_) => {
-                if let Ok(mut st) = self.state.lock() {
-                    *st = LifecycleState::Stopped;
+        // If no compiled binary exists yet (e.g., fresh iOS PacketTunnelProvider boot),
+        // fall back cleanly to an empty rule table and route via the active proxy node.
+        let (rules, has_compiled_rules) = match resolve_initial_runtime_bin(&cfg.shared_dir, &cfg.manifest_path) {
+            Ok(p) => match XoCompiledRules::from_path(&p) {
+                Ok(r) => (Arc::new(r), true),
+                Err(_) => {
+                    if let Ok(mut st) = self.state.lock() {
+                        *st = LifecycleState::Stopped;
+                    }
+                    return Err(XoFfiStatus::ErrRuntimeCorrupt);
                 }
-                return Err(XoFfiStatus::ErrRuntimeCorrupt);
-            }
+            },
+            Err(_) => (Arc::new(XoCompiledRules::empty_default(1)), false),
         };
         let initial_gen = rules.compile_gen();
+
+        // Build real proxy outbound from `shared_dir/xo-active-node.json` written by
+        // the host app / PacketTunnelProvider (falls back to DIRECT only if absent).
+        let node_json_path = cfg.shared_dir.join("xo-active-node.json");
+        let proxy_outbound: Arc<dyn xo_proto::XoOutbound> = std::fs::read_to_string(&node_json_path)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<xo_core::XoProxyNodeIR>(&raw).ok())
+            .and_then(|node| build_outbound(&node).ok())
+            .unwrap_or_else(|| Arc::new(XoDirectOutbound::new("PROXY")));
+
+        let effective_run_mode = if !has_compiled_rules && cfg.run_mode == XoRunMode::Rule {
+            XoRunMode::Global
+        } else {
+            cfg.run_mode
+        };
 
         let dns = match XoDnsResolver::new(XoDnsConfig::default()) {
             Ok(d) => Arc::new(d),
@@ -161,11 +180,11 @@ impl XoFfiRuntime {
 
         let snap = Arc::new(XoRuntimeSnapshot::new(
             initial_gen,
-            cfg.run_mode,
+            effective_run_mode,
             rules,
             Arc::clone(&dns),
             Arc::new(XoDirectOutbound::new("DIRECT")),
-            Arc::new(XoDirectOutbound::new("PROXY")),
+            proxy_outbound,
             Arc::new(XoRejectOutbound::new(XoBuiltinAction::Reject)),
         ));
         let snapshot = Arc::new(ArcSwap::from(snap));

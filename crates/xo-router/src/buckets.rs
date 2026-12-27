@@ -296,6 +296,12 @@ pub struct FlatAst {
 }
 
 impl FlatAst {
+    /// Construct an empty `FlatAst` pool.
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self { nodes: Vec::new() }
+    }
+
     /// Decode `FlatAstPool` bytes safely (20 bytes per node).
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, XoError> {
         if !bytes.len().is_multiple_of(20) {

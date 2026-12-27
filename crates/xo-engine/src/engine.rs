@@ -286,19 +286,46 @@ impl XoEngine {
                         tokio::spawn(async move {
                             let _permit = permit;
                             let _guard = ActiveConnGuard::new(active);
-                            handle_http_conn(
-                                stream,
-                                peer,
-                                snap,
-                                xray,
-                                dns_ring,
-                                active_table,
-                                stats,
-                                live_up,
-                                live_down,
-                                cfg,
-                            )
-                            .await;
+                            // True Mixed HTTP + SOCKS5 inbound on port 7890:
+                            // peek first byte — 0x05 routes to SOCKS5, otherwise HTTP/CONNECT.
+                            let mut first = [0u8; 1];
+                            let is_socks5 = matches!(
+                                tokio::time::timeout(
+                                    Duration::from_secs(10),
+                                    stream.peek(&mut first),
+                                )
+                                .await,
+                                Ok(Ok(1)) if first[0] == 0x05
+                            );
+                            if is_socks5 {
+                                handle_socks5_conn(
+                                    stream,
+                                    peer,
+                                    snap,
+                                    xray,
+                                    dns_ring,
+                                    active_table,
+                                    stats,
+                                    live_up,
+                                    live_down,
+                                    cfg,
+                                )
+                                .await;
+                            } else {
+                                handle_http_conn(
+                                    stream,
+                                    peer,
+                                    snap,
+                                    xray,
+                                    dns_ring,
+                                    active_table,
+                                    stats,
+                                    live_up,
+                                    live_down,
+                                    cfg,
+                                )
+                                .await;
+                            }
                         });
                     }
                 }
@@ -770,8 +797,31 @@ async fn handle_socks5_udp_associate(
         cancel: snap.generation_cancel.clone(),
         timing: XoStageTiming::default(),
     };
-    let Ok(relay) = snap.direct.dial_udp(&mut dctx).await else {
-        return;
+    let (relay, outbound_label, action_label) = if snap.run_mode == XoRunMode::Direct {
+        let Ok(r) = snap.direct.dial_udp(&mut dctx).await else {
+            return;
+        };
+        (r, snap.direct.label().to_owned(), "DIRECT".to_owned())
+    } else {
+        match snap.default_proxy.dial_udp(&mut dctx).await {
+            Ok(r) => (r, snap.default_proxy.label().to_owned(), "PROXY".to_owned()),
+            Err(e) => {
+                // In strict Global mode, never silently leak UDP to DIRECT!
+                if snap.run_mode == XoRunMode::Global {
+                    warn!(
+                        target: "xo::engine",
+                        outbound = snap.default_proxy.label(),
+                        error = %e,
+                        "SOCKS5 UDP blocked in Global mode (proxy UDP unavailable; refusing DIRECT leak)"
+                    );
+                    return;
+                }
+                let Ok(r) = snap.direct.dial_udp(&mut dctx).await else {
+                    return;
+                };
+                (r, snap.direct.label().to_owned(), "DIRECT".to_owned())
+            }
+        }
     };
 
     let mut client_udp_addr: Option<SocketAddr> = None;
@@ -792,7 +842,7 @@ async fn handle_socks5_udp_associate(
                     && let Ok(Some(pkt)) = decode_socks5_udp_packet(slice)
                     && relay.send_to(&pkt.payload, &pkt.addr).await.is_ok()
                 {
-                    stats.record("udp", &pkt.addr.host_string(), "DIRECT", "DIRECT", "DIRECT", pkt.payload.len() as u64, 0, false);
+                    stats.record("udp", &pkt.addr.host_string(), &outbound_label, &action_label, &action_label, pkt.payload.len() as u64, 0, false);
                     live_up.fetch_add(pkt.payload.len() as u64, Ordering::Relaxed);
                 }
             }
@@ -803,7 +853,7 @@ async fn handle_socks5_udp_associate(
                     && let Ok(encoded) = encode_socks5_udp_packet(&remote_src, payload)
                 {
                     let _ = local_udp.send_to(&encoded, cli).await;
-                    stats.record("udp", &remote_src.host_string(), "DIRECT", "DIRECT", "DIRECT", 0, n as u64, false);
+                    stats.record("udp", &remote_src.host_string(), &outbound_label, &action_label, &action_label, 0, n as u64, false);
                     live_down.fetch_add(n as u64, Ordering::Relaxed);
                 }
             }

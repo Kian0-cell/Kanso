@@ -261,23 +261,32 @@ import UserNotifications
             proto.providerBundleIdentifier = self.tunnelBundleId()
             proto.serverAddress = "Kanso"
             var providerCfg = proto.providerConfiguration ?? [:]
-            if let sharedDir = args["sharedDir"] as? String, !sharedDir.isEmpty {
-                providerCfg["shared_dir"] = sharedDir
+            let appGroupDir = FileManager.default
+                .containerURL(forSecurityApplicationGroupIdentifier: "group.com.kanso.app")?
+                .path
+            let effectiveSharedDir = appGroupDir
+                ?? ((args["sharedDir"] as? String)?.isEmpty == false ? (args["sharedDir"] as! String) : NSTemporaryDirectory())
+            try? FileManager.default.createDirectory(atPath: effectiveSharedDir, withIntermediateDirectories: true)
+            providerCfg["shared_dir"] = effectiveSharedDir
+            if let nodeJson = args["nodeJson"] as? String, !nodeJson.isEmpty {
+                providerCfg["node_json"] = nodeJson
+                let nodePath = (effectiveSharedDir as NSString).appendingPathComponent("xo-active-node.json")
+                try? nodeJson.write(toFile: nodePath, atomically: true, encoding: .utf8)
             }
             if let manifestPath = args["manifestPath"] as? String {
                 providerCfg["manifest_path"] = manifestPath
             }
             if let runMode = args["runMode"] as? Int {
-                providerCfg["run_mode"] = UInt8(clamping: runMode)
+                providerCfg["run_mode"] = NSNumber(value: UInt8(clamping: runMode))
             }
             if let mtu = args["mtu"] as? Int {
-                providerCfg["mtu"] = mtu
+                providerCfg["mtu"] = NSNumber(value: mtu)
             }
             if let enableIpv6 = args["enableIpv6"] as? Bool {
-                providerCfg["enable_ipv6"] = enableIpv6
+                providerCfg["enable_ipv6"] = NSNumber(value: enableIpv6)
             }
             if let includeAll = args["includeAllNetworks"] as? Bool {
-                providerCfg["include_all_networks"] = includeAll
+                providerCfg["include_all_networks"] = NSNumber(value: includeAll)
                 proto.includeAllNetworks = includeAll
             }
             proto.providerConfiguration = providerCfg
@@ -306,18 +315,96 @@ import UserNotifications
                             ))
                             return
                         }
-                        do {
-                            try manager.connection.startVPNTunnel()
-                            result(true)
-                        } catch {
-                            result(FlutterError(
-                                code: "VPN_START_FAILED",
-                                message: error.localizedDescription,
-                                details: nil
-                            ))
+                        if manager.connection.status == .connected || manager.connection.status == .connecting {
+                            manager.connection.stopVPNTunnel()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                                self.startAndAwaitVpnConnection(manager: manager, result: result)
+                            }
+                        } else {
+                            self.startAndAwaitVpnConnection(manager: manager, result: result)
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Starts the tunnel and waits up to 6s on `NEVPNStatusDidChange` to verify
+    /// that `KansoTunnel.appex` genuinely reached `.connected` (status bar VPN icon ON).
+    private func startAndAwaitVpnConnection(
+        manager: NETunnelProviderManager,
+        result: @escaping FlutterResult
+    ) {
+        var settled = false
+        var sawConnecting = false
+        var observer: NSObjectProtocol?
+
+        func finish(_ value: Any) {
+            guard !settled else { return }
+            settled = true
+            if let obs = observer {
+                NotificationCenter.default.removeObserver(obs)
+                observer = nil
+            }
+            result(value)
+        }
+
+        observer = NotificationCenter.default.addObserver(
+            forName: .NEVPNStatusDidChange,
+            object: manager.connection,
+            queue: .main
+        ) { _ in
+            switch manager.connection.status {
+            case .connecting, .reasserting:
+                sawConnecting = true
+            case .connected:
+                finish(true)
+            case .disconnected, .invalid:
+                guard sawConnecting else { return }
+                if #available(iOS 16.0, *) {
+                    manager.connection.fetchLastDisconnectError { err in
+                        DispatchQueue.main.async {
+                            let detail = err?.localizedDescription ?? "KansoTunnel 扩展启动失败或已断开（请确认使用巨魔或带 NetworkExtension 权限的签名安装）"
+                            finish(FlutterError(code: "VPN_DISCONNECTED", message: detail, details: nil))
+                        }
+                    }
+                } else {
+                    finish(FlutterError(
+                        code: "VPN_DISCONNECTED",
+                        message: "KansoTunnel 扩展未能保持连接",
+                        details: nil
+                    ))
+                }
+            default:
+                break
+            }
+        }
+
+        do {
+            try manager.connection.startVPNTunnel()
+        } catch {
+            finish(FlutterError(
+                code: "VPN_START_FAILED",
+                message: error.localizedDescription,
+                details: nil
+            ))
+            return
+        }
+
+        if manager.connection.status == .connected {
+            finish(true)
+            return
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6.0) {
+            if manager.connection.status == .connected {
+                finish(true)
+            } else {
+                finish(FlutterError(
+                    code: "VPN_START_TIMEOUT",
+                    message: "等待 iOS 系统拉起 KansoTunnel 超时（当前状态：\(manager.connection.status.rawValue)）",
+                    details: nil
+                ))
             }
         }
     }

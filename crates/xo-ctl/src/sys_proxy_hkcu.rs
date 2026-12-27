@@ -15,9 +15,16 @@ pub struct XoSysProxyBackup {
     pub proxy_enable: Option<u32>,
     pub proxy_server: Option<String>,
     pub proxy_override: Option<String>,
+    #[serde(default)]
+    pub auto_config_url: Option<String>,
 }
 
 /// Enable WinINET system proxy in `HKCU` (backing up prior settings first).
+///
+/// Updates BOTH WinINET `INTERNET_OPTION_PER_CONNECTION_OPTION` (synchronizing
+/// `Connections\DefaultConnectionSettings` for Chromium/Electron/Go/WinHTTP apps)
+/// and `HKCU\...\Internet Settings`, clears stale `AutoConfigURL` PAC scripts,
+/// and broadcasts `SETTINGS_CHANGED` + `REFRESH`.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub fn enable_hkcu_system_proxy(
@@ -33,6 +40,7 @@ pub fn enable_hkcu_system_proxy(
             proxy_enable: read_hkcu_dword(subkey, "ProxyEnable"),
             proxy_server: read_hkcu_sz(subkey, "ProxyServer"),
             proxy_override: read_hkcu_sz(subkey, "ProxyOverride"),
+            auto_config_url: read_hkcu_sz(subkey, "AutoConfigURL"),
         };
         std::fs::create_dir_all(paths.private_db_dir())?;
         let json = serde_json::to_vec_pretty(&backup)
@@ -40,9 +48,15 @@ pub fn enable_hkcu_system_proxy(
         std::fs::write(&backup_path, json)?;
     }
 
+    // 1. Official WinINET per-connection option update (writes DefaultConnectionSettings
+    //    AND clears stale AutoDetect / PAC flags so Electron/Go/Chromium/WinHTTP obey immediately).
+    let _ = apply_wininet_per_conn_proxy(Some(server), Some(bypass_list), None);
+
+    // 2. Ensure raw HKCU keys match and remove stale AutoConfigURL.
     write_hkcu_dword(subkey, "ProxyEnable", 1)?;
     write_hkcu_sz(subkey, "ProxyServer", server)?;
     write_hkcu_sz(subkey, "ProxyOverride", bypass_list)?;
+    delete_hkcu_value(subkey, "AutoConfigURL");
     notify_wininet_changed();
     Ok(())
 }
@@ -60,6 +74,17 @@ pub fn restore_hkcu_system_proxy(paths: &XoDataPaths) -> Result<(), XoError> {
         .map_err(|e| XoError::SystemPolicy(format!("parse proxy backup: {e}")))?;
     let subkey = r"Software\Microsoft\Windows\CurrentVersion\Internet Settings";
 
+    let restore_srv = if backup.proxy_enable == Some(1) {
+        backup.proxy_server.as_deref()
+    } else {
+        None
+    };
+    let _ = apply_wininet_per_conn_proxy(
+        restore_srv,
+        backup.proxy_override.as_deref(),
+        backup.auto_config_url.as_deref(),
+    );
+
     match backup.proxy_enable {
         Some(v) => write_hkcu_dword(subkey, "ProxyEnable", v)?,
         None => delete_hkcu_value(subkey, "ProxyEnable"),
@@ -72,10 +97,85 @@ pub fn restore_hkcu_system_proxy(paths: &XoDataPaths) -> Result<(), XoError> {
         Some(s) => write_hkcu_sz(subkey, "ProxyOverride", s)?,
         None => delete_hkcu_value(subkey, "ProxyOverride"),
     }
+    match backup.auto_config_url.as_deref() {
+        Some(s) => write_hkcu_sz(subkey, "AutoConfigURL", s)?,
+        None => delete_hkcu_value(subkey, "AutoConfigURL"),
+    }
 
     notify_wininet_changed();
     let _ = std::fs::remove_file(&backup_path);
     Ok(())
+}
+
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn apply_wininet_per_conn_proxy(
+    server: Option<&str>,
+    bypass: Option<&str>,
+    pac_url: Option<&str>,
+) -> bool {
+    use windows_sys::Win32::Networking::WinInet::{
+        INTERNET_OPTION_PER_CONNECTION_OPTION, INTERNET_PER_CONN_AUTOCONFIG_URL,
+        INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_OPTION_LISTW, INTERNET_PER_CONN_OPTIONW,
+        INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_PROXY_BYPASS,
+        INTERNET_PER_CONN_PROXY_SERVER, InternetSetOptionW, PROXY_TYPE_AUTO_PROXY_URL,
+        PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
+    };
+
+    let mut flags = PROXY_TYPE_DIRECT;
+    if server.is_some_and(|s| !s.trim().is_empty()) {
+        flags |= PROXY_TYPE_PROXY;
+    }
+    if pac_url.is_some_and(|s| !s.trim().is_empty()) {
+        flags |= PROXY_TYPE_AUTO_PROXY_URL;
+    }
+
+    let mut srv_w: Vec<u16> = server.unwrap_or("").encode_utf16().chain(Some(0)).collect();
+    let mut byp_w: Vec<u16> = bypass.unwrap_or("").encode_utf16().chain(Some(0)).collect();
+    let mut pac_w: Vec<u16> = pac_url.unwrap_or("").encode_utf16().chain(Some(0)).collect();
+
+    let mut opts = [
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_FLAGS,
+            Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: flags },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_PROXY_SERVER,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: srv_w.as_mut_ptr(),
+            },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_PROXY_BYPASS,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: byp_w.as_mut_ptr(),
+            },
+        },
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_AUTOCONFIG_URL,
+            Value: INTERNET_PER_CONN_OPTIONW_0 {
+                pszValue: pac_w.as_mut_ptr(),
+            },
+        },
+    ];
+
+    let mut list = INTERNET_PER_CONN_OPTION_LISTW {
+        dwSize: std::mem::size_of::<INTERNET_PER_CONN_OPTION_LISTW>() as u32,
+        pszConnection: std::ptr::null_mut(),
+        dwOptionCount: opts.len() as u32,
+        dwOptionError: 0,
+        pOptions: opts.as_mut_ptr(),
+    };
+
+    // SAFETY: `list` and all UTF-16 string buffers outlive the synchronous WinINET call.
+    unsafe {
+        InternetSetOptionW(
+            std::ptr::null_mut(),
+            INTERNET_OPTION_PER_CONNECTION_OPTION,
+            (&mut list as *mut INTERNET_PER_CONN_OPTION_LISTW).cast(),
+            list.dwSize,
+        ) != 0
+    }
 }
 
 #[cfg(windows)]

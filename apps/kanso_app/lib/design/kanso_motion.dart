@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/widgets.dart';
 
 /// User-selectable motion tier (ARCHITECTURE.md §10.3 & §10.5).
@@ -73,9 +71,10 @@ class KansoMotion {
   }
 }
 
-/// Smooth staggered entrance animation (`fade + subtle translateY`) for Bento
-/// cards and lists. Automatically collapses to instant render when reduced/no
-/// motion is active.
+/// Choreographed staggered entrance animation (`originkit.dev` + `transitions.dev`):
+/// pixel-consistent `16px` upward glide + `0.972 -> 1.0` depth-scale + fade
+/// driven by a single one-shot [AnimationController] with per-index interval delay.
+/// Automatically collapses to instant render when reduced/no motion is active.
 class KansoEntranceTransition extends StatefulWidget {
   const KansoEntranceTransition({
     super.key,
@@ -93,58 +92,73 @@ class KansoEntranceTransition extends StatefulWidget {
       _KansoEntranceTransitionState();
 }
 
-class _KansoEntranceTransitionState extends State<KansoEntranceTransition> {
-  bool _shown = false;
-  Timer? _delayTimer;
+class _KansoEntranceTransitionState extends State<KansoEntranceTransition>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _anim;
+  bool _started = false;
 
   @override
   void initState() {
     super.initState();
-    final delayMs = (widget.index.clamp(0, 8) * 36);
-    if (widget.motionTier == KansoMotionTier.none || delayMs == 0) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) setState(() => _shown = true);
-      });
+    final delayMs = widget.index.clamp(0, 8) * 48;
+    const baseDurMs = 380;
+    final totalMs = delayMs + baseDurMs;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: totalMs),
+    );
+    final startFrac = (delayMs / totalMs).clamp(0.0, 0.72);
+    _anim = CurvedAnimation(
+      parent: _ctrl,
+      curve: Interval(
+        startFrac,
+        1.0,
+        curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final disableAnim = widget.motionTier == KansoMotionTier.none ||
+        MediaQuery.disableAnimationsOf(context);
+    if (disableAnim) {
+      _ctrl.value = 1.0;
     } else {
-      _delayTimer = Timer(Duration(milliseconds: delayMs), () {
-        if (mounted) setState(() => _shown = true);
-      });
+      _ctrl.forward();
     }
   }
 
   @override
   void dispose() {
-    _delayTimer?.cancel();
+    _ctrl.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final disableAnim = widget.motionTier == KansoMotionTier.none ||
-        MediaQuery.disableAnimationsOf(context);
-    if (disableAnim) {
-      return widget.child;
-    }
-    final dur = KansoMotion.effectiveDuration(
-      context,
-      KansoMotion.durationWinDetail,
-      tier: widget.motionTier,
-    );
-    return AnimatedOpacity(
-      opacity: _shown ? 1.0 : 0.0,
-      duration: dur,
-      curve: KansoMotion.curveEaseOut,
-      child: AnimatedSlide(
-        offset: _shown ? Offset.zero : const Offset(0, 0.04),
-        duration: dur,
-        curve: KansoMotion.curveEaseOut,
-        child: AnimatedScale(
-          scale: _shown ? 1.0 : 0.985,
-          duration: dur,
-          curve: Curves.easeOutCubic,
-          child: widget.child,
-        ),
-      ),
+    return AnimatedBuilder(
+      animation: _anim,
+      child: widget.child,
+      builder: (context, child) {
+        final v = _anim.value;
+        if (v >= 0.999) return child!;
+        return Opacity(
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, 16.0 * (1.0 - v)),
+            child: Transform.scale(
+              scale: 0.972 + 0.028 * v,
+              alignment: Alignment.topCenter,
+              child: child,
+            ),
+          ),
+        );
+      },
     );
   }
 }

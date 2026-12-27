@@ -306,15 +306,55 @@ class _StatusOrbPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round
           ..style = PaintingStyle.stroke,
       );
+
+      // OrbUI orbiting telemetry satellite particles on the energy filaments
+      final satA = center +
+          Offset(
+            arcRadius * math.cos(angle + math.pi * 0.65),
+            arcRadius * math.sin(angle + math.pi * 0.65),
+          );
+      canvas.drawCircle(
+        satA,
+        2.1,
+        Paint()..color = primary.withValues(alpha: 0.95),
+      );
+      canvas.drawCircle(
+        satA,
+        5.0,
+        Paint()
+          ..color = primary.withValues(alpha: 0.35)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 3.0),
+      );
+
+      final satB = center +
+          Offset(
+            arcRadius * math.cos(-angle + math.pi * 1.25),
+            arcRadius * math.sin(-angle + math.pi * 1.25),
+          );
+      canvas.drawCircle(
+        satB,
+        1.6,
+        Paint()..color = secondary.withValues(alpha: 0.90),
+      );
     }
 
-    // Crisp glass rim
+    // Crisp Fresnel glass rim with upper-left specular highlight
     canvas.drawCircle(
       center,
       coreR,
       Paint()
-        ..color = (isLive ? primary : rimColor).withValues(alpha: 0.55)
-        ..strokeWidth = 1.1
+        ..shader = SweepGradient(
+          startAngle: 0,
+          endAngle: math.pi * 2,
+          transform: GradientRotation(angle * 0.4 - math.pi * 0.75),
+          colors: <Color>[
+            KansoColors.darkTextPrimary.withValues(alpha: isLive ? 0.55 : 0.24),
+            (isLive ? primary : rimColor).withValues(alpha: 0.62),
+            (isLive ? secondary : rimColor).withValues(alpha: 0.35),
+            KansoColors.darkTextPrimary.withValues(alpha: isLive ? 0.55 : 0.24),
+          ],
+        ).createShader(Rect.fromCircle(center: center, radius: coreR))
+        ..strokeWidth = 1.25
         ..style = PaintingStyle.stroke,
     );
   }
@@ -517,18 +557,24 @@ class _MeshAuraPainter extends CustomPainter {
         ).createShader(Rect.fromCircle(center: c3, radius: r3)),
     );
 
-    // Flowing sine aurora ribbon across background
+    // Dual counter-harmonic aurora ribbons (shaders.paper.design wave interference)
     final wavePath = Path();
+    final wavePath2 = Path();
     final midY = size.height * 0.52;
-    for (var x = 0.0; x <= size.width; x += 14) {
+    for (var x = 0.0; x <= size.width; x += 12) {
       final normX = x / math.max(1.0, size.width);
-      final y = midY +
+      final y1 = midY +
           math.sin(normX * math.pi * 2.2 + angle) * (size.height * 0.14) +
           math.cos(normX * math.pi * 1.3 - angle * 0.7) * (size.height * 0.07);
+      final y2 = midY +
+          math.cos(normX * math.pi * 1.8 - angle * 0.9) * (size.height * 0.11) +
+          math.sin(normX * math.pi * 2.6 + angle * 0.5) * (size.height * 0.05);
       if (x == 0) {
-        wavePath.moveTo(x, y);
+        wavePath.moveTo(x, y1);
+        wavePath2.moveTo(x, y2);
       } else {
-        wavePath.lineTo(x, y);
+        wavePath.lineTo(x, y1);
+        wavePath2.lineTo(x, y2);
       }
     }
     canvas.drawPath(
@@ -537,22 +583,44 @@ class _MeshAuraPainter extends CustomPainter {
         ..shader = LinearGradient(
           colors: <Color>[
             primary.withValues(alpha: 0.0),
-            primary.withValues(alpha: active ? 0.24 : 0.12),
-            secondary.withValues(alpha: active ? 0.22 : 0.10),
+            primary.withValues(alpha: active ? 0.28 : 0.13),
+            secondary.withValues(alpha: active ? 0.24 : 0.11),
             secondary.withValues(alpha: 0.0),
           ],
         ).createShader(Offset.zero & size)
         ..strokeWidth = 2.0
         ..style = PaintingStyle.stroke,
     );
+    canvas.drawPath(
+      wavePath2,
+      Paint()
+        ..shader = LinearGradient(
+          colors: <Color>[
+            tertiary.withValues(alpha: 0.0),
+            tertiary.withValues(alpha: active ? 0.18 : 0.08),
+            primary.withValues(alpha: active ? 0.16 : 0.07),
+            primary.withValues(alpha: 0.0),
+          ],
+        ).createShader(Offset.zero & size)
+        ..strokeWidth = 1.3
+        ..style = PaintingStyle.stroke,
+    );
 
-    // Precision micro-dot grid in upper-right quadrant
-    final dotPaint = Paint()
-      ..color = dotColor.withValues(alpha: isDark ? 0.34 : 0.24);
-    const step = 16.0;
-    for (var x = size.width * 0.52; x < size.width - 6; x += step) {
-      for (var y = 10.0; y < size.height * 0.72; y += step) {
-        canvas.drawCircle(Offset(x, y), 1.0, dotPaint);
+    // Organic radial-fade micro-dot matrix in upper-right quadrant
+    const step = 15.0;
+    final focus = Offset(size.width * 0.88, size.height * 0.18);
+    final maxDist = size.width * 0.44;
+    for (var x = size.width * 0.46; x < size.width - 6; x += step) {
+      for (var y = 10.0; y < size.height * 0.80; y += step) {
+        final d = (Offset(x, y) - focus).distance;
+        final falloff = (1.0 - (d / math.max(1.0, maxDist))).clamp(0.0, 1.0);
+        if (falloff <= 0.04) continue;
+        final alpha = falloff * falloff * (isDark ? 0.42 : 0.30);
+        canvas.drawCircle(
+          Offset(x, y),
+          1.05,
+          Paint()..color = dotColor.withValues(alpha: alpha),
+        );
       }
     }
   }
@@ -757,16 +825,16 @@ class KansoPageTransition extends StatelessWidget {
         final isIncoming = widget.key == childKey;
         final slideTween = isIncoming
             ? Tween<Offset>(
-                begin: Offset(0, 0.042 * dir),
+                begin: Offset(0, 0.048 * dir),
                 end: Offset.zero,
               )
             : Tween<Offset>(
-                begin: Offset(0, -0.028 * dir),
+                begin: Offset(0, -0.026 * dir),
                 end: Offset.zero,
               );
         final scaleTween = isIncoming
-            ? Tween<double>(begin: 0.972, end: 1.0)
-            : Tween<double>(begin: 0.980, end: 1.0);
+            ? Tween<double>(begin: 0.968, end: 1.0)
+            : Tween<double>(begin: 0.978, end: 1.0);
         return FadeTransition(
           opacity: animation,
           child: SlideTransition(
@@ -779,6 +847,293 @@ class KansoPageTransition extends StatelessWidget {
         );
       },
       child: KeyedSubtree(key: childKey, child: child),
+    );
+  }
+}
+
+/// Directional horizontal shared-axis tab transition (`transitions.dev` inspired)
+/// for sub-tabs, filter panels, settings categories, and master-detail swaps.
+class KansoTabTransition extends StatelessWidget {
+  const KansoTabTransition({
+    super.key,
+    required this.childKey,
+    required this.child,
+    this.direction = 1,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final Key childKey;
+  final Widget child;
+  final int direction;
+  final KansoMotionTier motionTier;
+
+  @override
+  Widget build(BuildContext context) {
+    final dur = KansoMotion.effectiveDuration(
+      context,
+      const Duration(milliseconds: 280),
+      tier: motionTier,
+    );
+    if (dur == Duration.zero) {
+      return KeyedSubtree(key: childKey, child: child);
+    }
+    final dir = direction >= 0 ? 1.0 : -1.0;
+    return AnimatedSwitcher(
+      duration: dur,
+      reverseDuration:
+          Duration(milliseconds: (dur.inMilliseconds * 0.65).round()),
+      switchInCurve: const Cubic(0.16, 1.0, 0.3, 1.0),
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (currentChild, previousChildren) {
+        return Stack(
+          alignment: Alignment.topCenter,
+          children: <Widget>[
+            ...previousChildren,
+            ?currentChild,
+          ],
+        );
+      },
+      transitionBuilder: (widget, animation) {
+        final isIncoming = widget.key == childKey;
+        final slideTween = isIncoming
+            ? Tween<Offset>(
+                begin: Offset(0.036 * dir, 0),
+                end: Offset.zero,
+              )
+            : Tween<Offset>(
+                begin: Offset(-0.022 * dir, 0),
+                end: Offset.zero,
+              );
+        final scaleTween = isIncoming
+            ? Tween<double>(begin: 0.985, end: 1.0)
+            : Tween<double>(begin: 0.990, end: 1.0);
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: slideTween.animate(animation),
+            child: ScaleTransition(
+              scale: scaleTween.animate(animation),
+              child: widget,
+            ),
+          ),
+        );
+      },
+      child: KeyedSubtree(key: childKey, child: child),
+    );
+  }
+}
+
+/// One-shot choreographed staggered block entrance (`originkit.dev` + `transitions.dev`).
+///
+/// Gives every page a tactile cascading entrance when navigated into view:
+/// subtle upward glide (`offsetY`), gentle scale settle (`0.978 -> 1.0`), and
+/// crisp opacity reveal with per-index delay. Strictly one-shot so it settles
+/// cleanly and never blocks reduced-motion accessibility or widget tests.
+class KansoStaggeredEntrance extends StatefulWidget {
+  const KansoStaggeredEntrance({
+    super.key,
+    required this.child,
+    this.index = 0,
+    this.delayStepMs = 42,
+    this.durationMs = 380,
+    this.offsetY = 14.0,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final Widget child;
+  final int index;
+  final int delayStepMs;
+  final int durationMs;
+  final double offsetY;
+  final KansoMotionTier motionTier;
+
+  @override
+  State<KansoStaggeredEntrance> createState() => _KansoStaggeredEntranceState();
+}
+
+class _KansoStaggeredEntranceState extends State<KansoStaggeredEntrance>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _curved;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final clampedIdx = widget.index.clamp(0, 8);
+    final delayMs = clampedIdx * widget.delayStepMs;
+    final totalMs = delayMs + widget.durationMs;
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: Duration(milliseconds: totalMs),
+    );
+    final startFrac = totalMs > 0 ? (delayMs / totalMs).clamp(0.0, 0.72) : 0.0;
+    _curved = CurvedAnimation(
+      parent: _ctrl,
+      curve: Interval(
+        startFrac,
+        1.0,
+        curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+      ),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    final disabled = widget.motionTier == KansoMotionTier.none ||
+        MediaQuery.disableAnimationsOf(context);
+    if (disabled) {
+      _ctrl.value = 1.0;
+    } else {
+      _ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _curved,
+      child: widget.child,
+      builder: (context, child) {
+        final v = _curved.value;
+        if (v >= 0.999) return child!;
+        return Opacity(
+          opacity: v.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, widget.offsetY * (1.0 - v)),
+            child: Transform.scale(
+              scale: 0.978 + 0.022 * v,
+              alignment: Alignment.topCenter,
+              child: child,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Interactive hover/selection row (`hover.dev` + `bencho.dev` inspired) with
+/// an expanding left kinetic accent bar, subtle surface elevation, and tactile
+/// press spring — zero cloudy cursor spotlight.
+class KansoInteractiveRow extends StatefulWidget {
+  const KansoInteractiveRow({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.selected = false,
+    this.accentColor,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+    this.borderRadius = KansoRadii.control,
+  });
+
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool selected;
+  final Color? accentColor;
+  final EdgeInsetsGeometry padding;
+  final double borderRadius;
+
+  @override
+  State<KansoInteractiveRow> createState() => _KansoInteractiveRowState();
+}
+
+class _KansoInteractiveRowState extends State<KansoInteractiveRow> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    final disableAnim = MediaQuery.disableAnimationsOf(context);
+    final accent = widget.accentColor ?? t.accent;
+    final showBar = widget.selected || (_hovered && widget.onTap != null);
+
+    final bg = widget.selected
+        ? accent.withValues(alpha: t.isDark ? 0.14 : 0.09)
+        : (_hovered && widget.onTap != null
+            ? t.surfaceElevated
+            : KansoColors.transparent);
+
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : SystemMouseCursors.basic,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() {
+        _hovered = false;
+        _pressed = false;
+      }),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: widget.onTap != null ? (_) => setState(() => _pressed = true) : null,
+        onTapCancel: widget.onTap != null ? () => setState(() => _pressed = false) : null,
+        onTapUp: widget.onTap != null
+            ? (_) {
+                setState(() => _pressed = false);
+                widget.onTap?.call();
+              }
+            : null,
+        child: AnimatedScale(
+          scale: (_pressed && !disableAnim) ? 0.985 : 1.0,
+          duration: disableAnim ? Duration.zero : KansoMotion.durationPress,
+          curve: KansoMotion.curveEaseOut,
+          child: AnimatedContainer(
+            duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
+            curve: KansoMotion.curveEaseOut,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(widget.borderRadius),
+              border: Border.all(
+                color: widget.selected
+                    ? accent.withValues(alpha: 0.42)
+                    : (_hovered && widget.onTap != null
+                        ? t.borderHairline
+                        : KansoColors.transparent),
+                width: KansoRadii.hairlineWidth(context),
+              ),
+            ),
+            child: Stack(
+              alignment: Alignment.centerLeft,
+              children: <Widget>[
+                Padding(padding: widget.padding, child: widget.child),
+                Positioned(
+                  left: 2,
+                  child: AnimatedContainer(
+                    duration: disableAnim
+                        ? Duration.zero
+                        : const Duration(milliseconds: 220),
+                    curve: Curves.easeOutBack,
+                    width: 3.0,
+                    height: showBar ? 18.0 : 0.0,
+                    decoration: BoxDecoration(
+                      color: accent,
+                      borderRadius: BorderRadius.circular(KansoRadii.pill),
+                      boxShadow: showBar
+                          ? <BoxShadow>[
+                              BoxShadow(
+                                color: accent.withValues(alpha: 0.55),
+                                blurRadius: 6,
+                              ),
+                            ]
+                          : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

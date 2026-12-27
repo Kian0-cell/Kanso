@@ -92,6 +92,25 @@ impl XoCompiledRules {
         Self::from_backing(BackingStore::Owned(bytes))
     }
 
+    /// Construct an empty, valid immutable rule table for cold-start tunnel boot
+    /// when no compiled `xo-runtime-*.bin` file has been written yet.
+    #[must_use]
+    pub fn empty_default(compile_gen: u64) -> Self {
+        Self {
+            compile_gen: compile_gen.max(1),
+            flags: XoRuntimeFlags(XoRuntimeFlags::NONE),
+            backing: BackingStore::Owned(Vec::new()),
+            pattern_pool_range: (0, 0),
+            targets: Vec::new(),
+            top_level_seg_count: 0,
+            segments: Vec::new(),
+            flat_ast: FlatAst::empty(),
+            sub_rules: Vec::new(),
+            fake_ip_filter: Vec::new(),
+            geo: GeoBucket::empty(),
+        }
+    }
+
     fn from_backing(backing: BackingStore) -> Result<Self, XoError> {
         let bytes = backing.as_slice();
         let header = parse_and_validate_header(bytes)?;

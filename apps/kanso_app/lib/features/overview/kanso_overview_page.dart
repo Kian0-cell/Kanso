@@ -496,21 +496,41 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
             ),
           ),
         ] else ...<Widget>[
-          heroCard,
-          const SizedBox(height: KansoSpacing.s12),
-          Row(
-            children: <Widget>[
-              Expanded(child: uploadCard),
-              const SizedBox(width: KansoSpacing.s12),
-              Expanded(child: downloadCard),
-            ],
+          KansoEntranceTransition(
+            index: 0,
+            motionTier: state.settings.motionTier,
+            child: heroCard,
           ),
           const SizedBox(height: KansoSpacing.s12),
-          outboundStrip,
+          KansoEntranceTransition(
+            index: 1,
+            motionTier: state.settings.motionTier,
+            child: Row(
+              children: <Widget>[
+                Expanded(child: uploadCard),
+                const SizedBox(width: KansoSpacing.s12),
+                Expanded(child: downloadCard),
+              ],
+            ),
+          ),
           const SizedBox(height: KansoSpacing.s12),
-          sysProxyCard,
+          KansoEntranceTransition(
+            index: 2,
+            motionTier: state.settings.motionTier,
+            child: outboundStrip,
+          ),
           const SizedBox(height: KansoSpacing.s12),
-          tunCard,
+          KansoEntranceTransition(
+            index: 3,
+            motionTier: state.settings.motionTier,
+            child: sysProxyCard,
+          ),
+          const SizedBox(height: KansoSpacing.s12),
+          KansoEntranceTransition(
+            index: 4,
+            motionTier: state.settings.motionTier,
+            child: tunCard,
+          ),
           const SizedBox(height: KansoSpacing.s12),
           lanCard,
           const SizedBox(height: KansoSpacing.s12),
@@ -1832,47 +1852,46 @@ class _LiveConnectionTableCard extends StatelessWidget {
                     ],
                   ),
           ),
-          if (isEmpty)
-            AnimatedSwitcher(
-              duration: KansoMotion.effectiveDuration(
-                context,
-                KansoMotion.durationFast,
-              ),
-              child: Padding(
-                key: ValueKey<_LiveTableTab>(tab),
-                padding: const EdgeInsets.symmetric(vertical: 42),
-                child: Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: t.surfaceSubtle,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          tab == _LiveTableTab.dns
-                              ? Icons.dns_outlined
-                              : Icons.swap_vert_rounded,
-                          size: 18,
-                          color: t.textTertiary,
-                        ),
+          KansoTabTransition(
+            childKey: ValueKey<_LiveTableTab>(tab),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 42),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: t.surfaceSubtle,
+                              shape: BoxShape.circle,
+                            ),
+                            child: Icon(
+                              tab == _LiveTableTab.dns
+                                  ? Icons.dns_outlined
+                                  : Icons.swap_vert_rounded,
+                              size: 18,
+                              color: t.textTertiary,
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          Text(
+                            tab == _LiveTableTab.active
+                                ? (activeConns > 0 ? '连接正在握手中…' : '当前无活跃连接')
+                                : '暂无记录',
+                            style: KansoTypography.bodySecondary(t.textTertiary),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 10),
-                      Text(
-                        tab == _LiveTableTab.active
-                            ? (activeConns > 0 ? '连接正在握手中…' : '当前无活跃连接')
-                            : '暂无记录',
-                        style: KansoTypography.bodySecondary(t.textTertiary),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            )
-          else if (tab == _LiveTableTab.active)
+                    ),
+                  )
+                else if (tab == _LiveTableTab.active)
             for (var i = 0; i < activeRows.length; i++) ...<Widget>[
               Padding(
                 padding:
@@ -2075,6 +2094,9 @@ class _LiveConnectionTableCard extends StatelessWidget {
               if (i < recentRows.length - 1)
                 Divider(height: 1, color: t.borderHairline),
             ],
+              ],
+            ),
+          ),
         ],
       ),
     );

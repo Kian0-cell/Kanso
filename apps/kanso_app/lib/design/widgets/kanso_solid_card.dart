@@ -137,35 +137,71 @@ class _KansoSolidCardState extends State<KansoSolidCard>
       shadows: shadows,
     );
 
-    final cardContent = (widget.enableBorderBeam && _beamCtrl != null && !disableAnim)
+    final showTopAccent =
+        widget.selected || (_hovered && widget.onTap != null);
+
+    final innerContent = Padding(padding: widget.padding, child: widget.child);
+    final cardContent = (widget.enableBorderBeam && _beamCtrl != null && !disableAnim) ||
+            widget.onTap != null ||
+            widget.selected
         ? ClipRRect(
             borderRadius: BorderRadius.circular(widget.borderRadius),
             child: Stack(
               fit: StackFit.passthrough,
               children: <Widget>[
-                Positioned.fill(
+                if (widget.enableBorderBeam && _beamCtrl != null && !disableAnim)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _beamCtrl!,
+                        builder: (context, _) {
+                          return CustomPaint(
+                            painter: _BorderBeamPainter(
+                              phase: _beamCtrl!.value,
+                              color: accentTint,
+                              secondary: t.accent,
+                              borderRadius: widget.borderRadius,
+                              isDark: t.isDark,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ),
+                innerContent,
+                // Hover.dev / BoardUI crisp top luminous accent hairline (zero cloudy blob)
+                Positioned(
+                  top: 0,
+                  left: 16,
+                  right: 16,
                   child: IgnorePointer(
-                    child: AnimatedBuilder(
-                      animation: _beamCtrl!,
-                      builder: (context, _) {
-                        return CustomPaint(
-                          painter: _BorderBeamPainter(
-                            phase: _beamCtrl!.value,
-                            color: accentTint,
-                            secondary: t.accent,
-                            borderRadius: widget.borderRadius,
-                            isDark: t.isDark,
+                    child: AnimatedOpacity(
+                      opacity: showTopAccent ? 1.0 : 0.0,
+                      duration: disableAnim
+                          ? Duration.zero
+                          : const Duration(milliseconds: 180),
+                      curve: KansoMotion.curveEaseOut,
+                      child: Container(
+                        height: 1.5,
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: <Color>[
+                              accentTint.withValues(alpha: 0.0),
+                              accentTint.withValues(
+                                alpha: widget.selected ? 0.95 : 0.72,
+                              ),
+                              accentTint.withValues(alpha: 0.0),
+                            ],
                           ),
-                        );
-                      },
+                        ),
+                      ),
                     ),
                   ),
                 ),
-                Padding(padding: widget.padding, child: widget.child),
               ],
             ),
           )
-        : Padding(padding: widget.padding, child: widget.child);
+        : innerContent;
 
     if (widget.onTap == null) {
       return Container(
@@ -188,22 +224,23 @@ class _KansoSolidCardState extends State<KansoSolidCard>
           setState(() => _pressed = false);
           widget.onTap?.call();
         },
-        child: AnimatedScale(
-          scale: disableAnim
-              ? 1.0
-              : (_pressed ? 0.976 : (_hovered ? 1.008 : 1.0)),
+        child: AnimatedContainer(
           duration: disableAnim
               ? Duration.zero
               : (_pressed
                   ? KansoMotion.durationPress
-                  : const Duration(milliseconds: 200)),
-          curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutBack,
-          child: AnimatedContainer(
-            duration: disableAnim ? Duration.zero : KansoMotion.durationFast,
-            curve: KansoMotion.curveEaseOut,
-            decoration: decoration,
-            child: cardContent,
-          ),
+                  : const Duration(milliseconds: 210)),
+          curve: _pressed ? KansoMotion.curveEaseOut : Curves.easeOutCubic,
+          transformAlignment: Alignment.center,
+          transform: disableAnim
+              ? Matrix4.identity()
+              : (_pressed
+                  ? (Matrix4.identity()..scaleByDouble(0.978, 0.978, 1.0, 1.0))
+                  : (_hovered
+                      ? Matrix4.translationValues(0.0, -1.5, 0.0)
+                      : Matrix4.identity())),
+          decoration: decoration,
+          child: cardContent,
         ),
       ),
     );

@@ -412,29 +412,15 @@ class _DesktopSidebar extends StatelessWidget {
                           ),
                         ),
                       ),
-                      child: Image.asset(
-                        'assets/icons/kanso_logo_dark.png',
-                        width: 22,
-                        height: 22,
-                        filterQuality: FilterQuality.high,
-                        errorBuilder: (_, _, _) => Icon(
-                          Icons.menu_rounded,
-                          size: 18,
-                          color: t.textSecondary,
-                        ),
+                      child: Icon(
+                        Icons.menu_rounded,
+                        size: 18,
+                        color: t.textSecondary,
                       ),
                     ),
                   ),
                 )
               else ...<Widget>[
-                const SizedBox(width: 8),
-                Image.asset(
-                  'assets/icons/kanso_logo_dark.png',
-                  width: 22,
-                  height: 22,
-                  filterQuality: FilterQuality.high,
-                  errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                ),
                 const SizedBox(width: 8),
                 Text(
                   'Kanso',
@@ -478,37 +464,24 @@ class _DesktopSidebar extends StatelessWidget {
                               horizontal: collapsed ? 4 : 2,
                             ),
                             decoration: ShapeDecoration(
-                              color: t.accentSoft,
+                              color: t.surfaceElevated,
                               shape: KansoShapes.squircle(
-                                12,
+                                11,
                                 side: BorderSide(
-                                  color: t.accent.withValues(alpha: 0.35),
+                                  color: t.borderHairline,
                                   width: KansoRadii.hairlineWidth(context),
                                 ),
                               ),
-                              shadows: <BoxShadow>[
-                                BoxShadow(
-                                  color: t.accent.withValues(alpha: 0.16),
-                                  blurRadius: 12,
-                                  offset: const Offset(0, 2),
-                                ),
-                              ],
                             ),
                           ),
                         ),
                         Container(
-                          width: 3.5,
-                          height: 20,
+                          width: 3.0,
+                          height: 18,
                           decoration: BoxDecoration(
                             color: t.accent,
                             borderRadius:
                                 BorderRadius.circular(KansoRadii.pill),
-                            boxShadow: <BoxShadow>[
-                              BoxShadow(
-                                color: t.accent.withValues(alpha: 0.65),
-                                blurRadius: 8,
-                              ),
-                            ],
                           ),
                         ),
                       ],
@@ -526,6 +499,7 @@ class _DesktopSidebar extends StatelessWidget {
                       label: destinations[i].label,
                       selected: i == selectedIndex,
                       collapsed: collapsed,
+                      usesExternalIndicator: true,
                       onTap: () => onSelect(i),
                     ),
                 ],
@@ -631,6 +605,7 @@ class _SidebarItem extends StatefulWidget {
     required this.selected,
     required this.collapsed,
     required this.onTap,
+    this.usesExternalIndicator = false,
   });
 
   final IconData icon;
@@ -638,6 +613,7 @@ class _SidebarItem extends StatefulWidget {
   final bool selected;
   final bool collapsed;
   final VoidCallback onTap;
+  final bool usesExternalIndicator;
 
   @override
   State<_SidebarItem> createState() => _SidebarItemState();
@@ -685,24 +661,25 @@ class _SidebarItemState extends State<_SidebarItem> {
                       child: Stack(
                         alignment: Alignment.center,
                         children: <Widget>[
-                          Positioned(
-                            left: 0,
-                            child: AnimatedContainer(
-                              duration: disableAnim
-                                  ? Duration.zero
-                                  : KansoMotion.durationFast,
-                              curve: Curves.easeOutBack,
-                              width: 3,
-                              height: widget.selected ? 18 : 0,
-                              decoration: BoxDecoration(
-                                color: widget.selected
-                                    ? t.accent
-                                    : KansoColors.transparent,
-                                borderRadius:
-                                    BorderRadius.circular(KansoRadii.pill),
+                          if (!widget.usesExternalIndicator)
+                            Positioned(
+                              left: 0,
+                              child: AnimatedContainer(
+                                duration: disableAnim
+                                    ? Duration.zero
+                                    : KansoMotion.durationFast,
+                                curve: Curves.easeOutBack,
+                                width: 3,
+                                height: widget.selected ? 18 : 0,
+                                decoration: BoxDecoration(
+                                  color: widget.selected
+                                      ? t.accent
+                                      : KansoColors.transparent,
+                                  borderRadius:
+                                      BorderRadius.circular(KansoRadii.pill),
+                                ),
                               ),
                             ),
-                          ),
                           AnimatedContainer(
                             duration: disableAnim
                                 ? Duration.zero
@@ -710,12 +687,22 @@ class _SidebarItemState extends State<_SidebarItem> {
                             width: 40,
                             height: 40,
                             decoration: ShapeDecoration(
-                              color: widget.selected
-                                  ? t.accentSoft
-                                  : (_hovered
-                                      ? t.surfaceElevated
+                              color: (!widget.usesExternalIndicator &&
+                                      widget.selected)
+                                  ? t.surfaceElevated
+                                  : (_hovered && !widget.selected
+                                      ? t.surface
                                       : KansoColors.transparent),
-                              shape: KansoShapes.squircle(12),
+                              shape: KansoShapes.squircle(
+                                11,
+                                side: (!widget.usesExternalIndicator &&
+                                        widget.selected)
+                                    ? BorderSide(
+                                        color: t.borderHairline,
+                                        width: KansoRadii.hairlineWidth(context),
+                                      )
+                                    : BorderSide.none,
+                              ),
                             ),
                             child: Icon(
                               widget.icon,
@@ -735,24 +722,27 @@ class _SidebarItemState extends State<_SidebarItem> {
                     duration:
                         disableAnim ? Duration.zero : KansoMotion.durationFast,
                     curve: KansoMotion.curveEaseOut,
-                    height: 40,
+                    height: 44,
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     alignment: Alignment.centerLeft,
                     decoration: BoxDecoration(
-                      color: widget.selected
-                          ? t.surfaceSubtle
-                          : (_hovered ? t.surface : KansoColors.transparent),
+                      color: (!widget.usesExternalIndicator && widget.selected)
+                          ? t.surfaceElevated
+                          : (_hovered && !widget.selected
+                              ? t.surface
+                              : KansoColors.transparent),
                       borderRadius: BorderRadius.circular(KansoRadii.control),
                     ),
                     child: Row(
                       children: <Widget>[
-                        AnimatedContainer(
-                          duration: disableAnim
-                              ? Duration.zero
-                              : KansoMotion.durationFast,
-                          curve: Curves.easeOutBack,
-                          width: 3,
-                          height: widget.selected ? 16 : 0,
+                        if (!widget.usesExternalIndicator)
+                          AnimatedContainer(
+                            duration: disableAnim
+                                ? Duration.zero
+                                : KansoMotion.durationFast,
+                            curve: Curves.easeOutBack,
+                            width: 3,
+                            height: widget.selected ? 16 : 0,
                           margin: const EdgeInsets.only(right: 9),
                           decoration: BoxDecoration(
                             color: widget.selected

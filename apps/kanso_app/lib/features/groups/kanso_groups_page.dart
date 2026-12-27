@@ -592,23 +592,49 @@ class _KansoGroupsPageState extends ConsumerState<KansoGroupsPage> {
         isWide ? KansoSpacing.s24 : 104,
       ),
       children: <Widget>[
-        header,
+        KansoEntranceTransition(
+          index: 0,
+          motionTier: state.settings.motionTier,
+          child: header,
+        ),
         const SizedBox(height: KansoSpacing.s16),
-        summaryStrip,
+        KansoEntranceTransition(
+          index: 1,
+          motionTier: state.settings.motionTier,
+          child: summaryStrip,
+        ),
         const SizedBox(height: KansoSpacing.s16),
         if (isWide)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              SizedBox(width: 272, child: groupListWidget),
-              const SizedBox(width: 14),
-              Expanded(child: memberDetailPane),
-            ],
+          KansoEntranceTransition(
+            index: 2,
+            motionTier: state.settings.motionTier,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                SizedBox(width: 272, child: groupListWidget),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: KansoTabTransition(
+                    childKey: ValueKey<String>(activeGroup.name),
+                    motionTier: state.settings.motionTier,
+                    child: memberDetailPane,
+                  ),
+                ),
+              ],
+            ),
           )
         else ...<Widget>[
-          groupListWidget,
+          KansoEntranceTransition(
+            index: 2,
+            motionTier: state.settings.motionTier,
+            child: groupListWidget,
+          ),
           const SizedBox(height: 14),
-          memberDetailPane,
+          KansoTabTransition(
+            childKey: ValueKey<String>(activeGroup.name),
+            motionTier: state.settings.motionTier,
+            child: memberDetailPane,
+          ),
         ],
       ],
     );

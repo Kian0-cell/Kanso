@@ -16,15 +16,32 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
     ) {
         let cfgDict = (protocolConfiguration as? NETunnelProviderProtocol)?.providerConfiguration ?? [:]
         let configuredDir = (cfgDict["shared_dir"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let fallbackDir = FileManager.default
+        let appGroupDir = FileManager.default
             .containerURL(forSecurityApplicationGroupIdentifier: "group.com.kanso.app")?
-            .path ?? NSTemporaryDirectory()
-        let sharedDir = (configuredDir != nil && !configuredDir!.isEmpty) ? configuredDir! : fallbackDir
+            .path
+        // Always prefer an extension-writable directory: App Group container first,
+        // then configuredDir if writable, else extension's own NSTemporaryDirectory.
+        let candidateDir = appGroupDir ?? ((configuredDir != nil && !configuredDir!.isEmpty) ? configuredDir! : NSTemporaryDirectory())
+        var sharedDir = candidateDir
+        do {
+            try FileManager.default.createDirectory(atPath: sharedDir, withIntermediateDirectories: true)
+        } catch {
+            sharedDir = NSTemporaryDirectory()
+            try? FileManager.default.createDirectory(atPath: sharedDir, withIntermediateDirectories: true)
+        }
+
+        // Persist the active proxy node JSON passed via providerConfiguration so
+        // `xo_ffi_start` constructs the real encrypted outbound (works even without App Group).
+        if let nodeJson = cfgDict["node_json"] as? String, !nodeJson.isEmpty {
+            let nodePath = (sharedDir as NSString).appendingPathComponent("xo-active-node.json")
+            try? nodeJson.write(toFile: nodePath, atomically: true, encoding: .utf8)
+        }
+
         let manifestPath = (cfgDict["manifest_path"] as? String) ?? ""
-        let runMode = (cfgDict["run_mode"] as? UInt8) ?? 0
-        let mtu = (cfgDict["mtu"] as? Int) ?? 1400
-        let enableIPv6 = (cfgDict["enable_ipv6"] as? Bool) ?? true
-        let includeAllNetworks = (cfgDict["include_all_networks"] as? Bool) ?? false
+        let runMode = (cfgDict["run_mode"] as? NSNumber)?.uint8Value ?? 1
+        let mtu = (cfgDict["mtu"] as? NSNumber)?.intValue ?? 1400
+        let enableIPv6 = (cfgDict["enable_ipv6"] as? NSNumber)?.boolValue ?? true
+        let includeAllNetworks = (cfgDict["include_all_networks"] as? NSNumber)?.boolValue ?? false
 
         // 1) Set up packet bridge & XoCoreClient (zero SQLite, zero YAML parsing here!).
         let bridgeSlot = OSAllocatedUnfairLock<PacketBridge?>(initialState: nil)

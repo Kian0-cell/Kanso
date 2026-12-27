@@ -462,6 +462,18 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     _persist();
     if (state.connectionState == KansoConnectionVisualState.connected) {
       await triggerHotReload();
+      final bridge = ref.read(kansoBridgeProvider);
+      if (!kIsWeb &&
+          Platform.isWindows &&
+          bridge.isReady &&
+          state.systemProxyEnabled) {
+        try {
+          await bridge.applySystemProxy(
+            enable: true,
+            server: '127.0.0.1:${state.settings.localMixedPort}',
+          );
+        } catch (_) {}
+      }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         final port = mode == KansoRunMode.direct ? 0 : state.settings.localMixedPort;
         unawaited(refreshIpInfo(proxyPortOverride: port));
@@ -553,25 +565,36 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           KansoRunMode.global => 1,
           KansoRunMode.direct => 2,
         };
+        final sanitizedJson = node.sanitizedNodeJson(
+          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+        );
         final vpnRes = await KansoPlatformBridge.startIosVpnTunnel(
           sharedDir: state.storageInfo?.sharedExchangeDir ?? '',
+          nodeJson: sanitizedJson,
           runMode: modeIdx,
           enableIpv6:
               state.settings.ipv6Policy != KansoIpv6Policy.ipv4OnlyBlockV6,
           includeAllNetworks: state.settings.iosStrictAllNetworks,
         );
-        if (!vpnRes.ok && vpnRes.error != null) {
+        if (!vpnRes.ok) {
+          try {
+            await bridge.stopProxy();
+          } catch (_) {}
           state = state.copyWith(
-            lastBannerMessage: 'iOS VPN 隧道启动提示：${vpnRes.error}',
+            connectionState: KansoConnectionVisualState.error,
+            systemProxyEnabled: false,
+            clearConnectedSince: true,
+            lastBannerMessage:
+                'iOS VPN 隧道未启动：${vpnRes.error ?? 'KansoTunnel 未能建立系统 VPN 连接'}',
           );
-        } else if (vpnRes.ok) {
-          unawaited(
-            KansoPlatformBridge.showIosNotification(
-              title: 'Kanso 已连接',
-              body: '当前出站：${started.nodeName}',
-            ),
-          );
+          return;
         }
+        unawaited(
+          KansoPlatformBridge.showIosNotification(
+            title: 'Kanso VPN 已连接',
+            body: '当前出站：${started.nodeName}',
+          ),
+        );
       }
 
       _baseUpBytes = state.totalUpBytes;
@@ -654,6 +677,25 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         lastImportWarnings: res.warnings,
         clearBanner: true,
       );
+      if (!kIsWeb && Platform.isIOS) {
+        final modeIdx = switch (state.runMode) {
+          KansoRunMode.rule => 0,
+          KansoRunMode.global => 1,
+          KansoRunMode.direct => 2,
+        };
+        unawaited(
+          KansoPlatformBridge.startIosVpnTunnel(
+            sharedDir: state.storageInfo?.sharedExchangeDir ?? '',
+            nodeJson: node.sanitizedNodeJson(
+              enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+            ),
+            runMode: modeIdx,
+            enableIpv6:
+                state.settings.ipv6Policy != KansoIpv6Policy.ipv4OnlyBlockV6,
+            includeAllNetworks: state.settings.iosStrictAllNetworks,
+          ),
+        );
+      }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         final httpPort = state.settings.localMixedPort;
         unawaited(refreshIpInfo(proxyPortOverride: httpPort));

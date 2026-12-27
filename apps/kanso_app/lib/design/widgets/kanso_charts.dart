@@ -994,11 +994,14 @@ class _KansoEvilBarChartState extends State<KansoEvilBarChart> {
             height: widget.height - 24,
             width: double.infinity,
             child: TweenAnimationBuilder<double>(
+              key: ValueKey<String>(
+                '${count}_${count > 0 ? widget.points.first.label : ''}_${count > 0 ? widget.points.last.label : ''}',
+              ),
               tween: Tween<double>(begin: disableAnim ? 1.0 : 0.0, end: 1.0),
               duration: disableAnim
                   ? Duration.zero
-                  : const Duration(milliseconds: 520),
-              curve: KansoMotion.curveEaseOut,
+                  : const Duration(milliseconds: 620),
+              curve: const Cubic(0.16, 1.0, 0.3, 1.0),
               builder: (context, progress, _) {
                 final hoveredPt = (_hoveredIndex != null &&
                         _hoveredIndex! >= 0 &&
@@ -1291,6 +1294,11 @@ class _EvilDualBarPainter extends CustomPainter {
       // Draw Download bar (left of pair) & Upload bar (right of pair)
       final downLeft = slotCenter - pairGap / 2 - barW;
       final upLeft = slotCenter + pairGap / 2;
+      final barProgress = n <= 1
+          ? progress
+          : ((progress * 1.48) - (i / (n - 1)) * 0.48).clamp(0.0, 1.0);
+      final easedBarP = Curves.easeOutCubic.transform(barProgress);
+
       _drawBar(
         canvas,
         left: downLeft,
@@ -1301,6 +1309,7 @@ class _EvilDualBarPainter extends CustomPainter {
         color: downColor,
         alphaMul: alphaMul,
         isHovered: isHovered,
+        barProgress: easedBarP,
       );
       _drawBar(
         canvas,
@@ -1312,6 +1321,7 @@ class _EvilDualBarPainter extends CustomPainter {
         color: upColor,
         alphaMul: alphaMul,
         isHovered: isHovered,
+        barProgress: easedBarP,
       );
 
       // X-axis date / hour label
@@ -1345,6 +1355,7 @@ class _EvilDualBarPainter extends CustomPainter {
     required Color color,
     required double alphaMul,
     required bool isHovered,
+    required double barProgress,
   }) {
     if (value <= 0) {
       // Quiet 2px baseline stub so empty hours/days stay aligned cleanly
@@ -1359,7 +1370,7 @@ class _EvilDualBarPainter extends CustomPainter {
     }
 
     final norm = (value / maxValue).clamp(0.03, 1.0);
-    final h = (norm * plotH * progress).clamp(3.0, plotH);
+    final h = (norm * plotH * barProgress).clamp(2.5, plotH);
     final top = plotBottom - h;
     final rect = Rect.fromLTWH(left, top, width, h);
     final rrect = RRect.fromRectAndCorners(

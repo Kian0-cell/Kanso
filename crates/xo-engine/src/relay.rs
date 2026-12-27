@@ -67,8 +67,7 @@ where
     C: AsyncRead + AsyncWrite + Unpin,
     R: AsyncRead + AsyncWrite + Unpin,
 {
-    const HALF_CLOSE_GRACE: Duration = Duration::from_secs(15);
-    const TIMER_RESET_GRANULARITY: Duration = Duration::from_millis(250);
+    const HALF_CLOSE_GRACE: Duration = Duration::from_secs(30);
     // Start each direction with a fast initial buffer (64 KiB on desktop,
     // bounded by ENGINE_RELAY_BUF_BYTES under ios-low-mem), then promote to
     // full `ENGINE_RELAY_BUF_BYTES` (512 KiB desktop) once bulk transfer begins.
@@ -84,7 +83,6 @@ where
         64 * 1024
     };
     const PROMOTE_AFTER_BYTES: u64 = 64 * 1024;
-    const CLOCK_CHECK_MASK: u32 = 15;
 
     let start = Instant::now();
     let (mut c_rd, mut c_wr) = tokio::io::split(client);
@@ -92,18 +90,20 @@ where
     let pair_cancel = cancel.child_token();
     let client_eof = Arc::new(AtomicBool::new(false));
     let remote_eof = Arc::new(AtomicBool::new(false));
+    // Shared bidirectional activity timestamp (ms since `start`).
+    // Prevents long-lived streaming / gRPC / AI responses (where only downstream
+    // or only upstream is active for >90s) from being killed by the idle side.
+    let last_activity_ms = Arc::new(AtomicU64::new(0));
 
     let up_cancel = pair_cancel.clone();
     let up_client_eof = Arc::clone(&client_eof);
     let up_remote_eof = Arc::clone(&remote_eof);
+    let up_activity = Arc::clone(&last_activity_ms);
     let up_fut = async move {
         let mut buf = vec![0u8; INITIAL_BUF_BYTES];
         let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
-        let mut chunks: u32 = 0;
-        let mut last_reset = tokio::time::Instant::now();
-        let mut last_wait = idle_timeout;
-        let timer = tokio::time::sleep(last_wait);
+        let timer = tokio::time::sleep(idle_timeout);
         tokio::pin!(timer);
         loop {
             let remote_closed = up_remote_eof.load(Ordering::Relaxed);
@@ -112,22 +112,22 @@ where
             } else {
                 idle_timeout
             };
-            if wait != last_wait || (chunks & CLOCK_CHECK_MASK) == 0 {
-                let now = tokio::time::Instant::now();
-                if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
-                    timer.as_mut().reset(now + wait);
-                    last_reset = now;
-                    last_wait = wait;
-                }
-            }
             tokio::select! {
                 biased;
                 () = up_cancel.cancelled() => {
                     return (total, XoEndReason::Reset);
                 }
                 () = &mut timer => {
-                    up_cancel.cancel();
-                    return (total, XoEndReason::Timeout);
+                    let now_ms = start.elapsed().as_millis() as u64;
+                    let last_ms = up_activity.load(Ordering::Relaxed);
+                    let idle_ms = now_ms.saturating_sub(last_ms);
+                    let wait_ms = wait.as_millis() as u64;
+                    if idle_ms >= wait_ms {
+                        up_cancel.cancel();
+                        return (total, XoEndReason::Timeout);
+                    }
+                    let remain = Duration::from_millis((wait_ms - idle_ms).max(100));
+                    timer.as_mut().reset(tokio::time::Instant::now() + remain);
                 }
                 res = c_rd.read(&mut buf) => {
                     match res {
@@ -148,7 +148,7 @@ where
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);
-                                chunks = chunks.wrapping_add(1);
+                                up_activity.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
                                 if let Some(ref g) = global_up {
                                     g.fetch_add(add, Ordering::Relaxed);
                                 }
@@ -170,15 +170,13 @@ where
     let down_cancel = pair_cancel;
     let down_client_eof = client_eof;
     let down_remote_eof = remote_eof;
+    let down_activity = last_activity_ms;
     let down_fut = async move {
         let mut buf = vec![0u8; INITIAL_BUF_BYTES];
         let mut promoted = INITIAL_BUF_BYTES >= ENGINE_RELAY_BUF_BYTES;
         let mut total = 0u64;
-        let mut chunks: u32 = 0;
         let mut ttfb_us = 0u64;
-        let mut last_reset = tokio::time::Instant::now();
-        let mut last_wait = idle_timeout;
-        let timer = tokio::time::sleep(last_wait);
+        let timer = tokio::time::sleep(idle_timeout);
         tokio::pin!(timer);
         loop {
             let client_closed = down_client_eof.load(Ordering::Relaxed);
@@ -187,22 +185,22 @@ where
             } else {
                 idle_timeout
             };
-            if wait != last_wait || (chunks & CLOCK_CHECK_MASK) == 0 {
-                let now = tokio::time::Instant::now();
-                if wait != last_wait || now.duration_since(last_reset) >= TIMER_RESET_GRANULARITY {
-                    timer.as_mut().reset(now + wait);
-                    last_reset = now;
-                    last_wait = wait;
-                }
-            }
             tokio::select! {
                 biased;
                 () = down_cancel.cancelled() => {
                     return (total, ttfb_us, XoEndReason::Reset);
                 }
                 () = &mut timer => {
-                    down_cancel.cancel();
-                    return (total, ttfb_us, XoEndReason::Timeout);
+                    let now_ms = start.elapsed().as_millis() as u64;
+                    let last_ms = down_activity.load(Ordering::Relaxed);
+                    let idle_ms = now_ms.saturating_sub(last_ms);
+                    let wait_ms = wait.as_millis() as u64;
+                    if idle_ms >= wait_ms {
+                        down_cancel.cancel();
+                        return (total, ttfb_us, XoEndReason::Timeout);
+                    }
+                    let remain = Duration::from_millis((wait_ms - idle_ms).max(100));
+                    timer.as_mut().reset(tokio::time::Instant::now() + remain);
                 }
                 res = r_rd.read(&mut buf) => {
                     match res {
@@ -227,7 +225,7 @@ where
                                 }
                                 let add = n as u64;
                                 total = total.saturating_add(add);
-                                chunks = chunks.wrapping_add(1);
+                                down_activity.store(start.elapsed().as_millis() as u64, Ordering::Relaxed);
                                 if let Some(ref g) = global_down {
                                     g.fetch_add(add, Ordering::Relaxed);
                                 }

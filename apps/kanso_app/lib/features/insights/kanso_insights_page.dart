@@ -33,6 +33,7 @@ class KansoInsightsPage extends ConsumerStatefulWidget {
 
 class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
   late _InsightsTab _tab;
+  int _prevTabIdx = 0;
   _StreamKind _streamKind = _StreamKind.connections;
   _ActionFilter _actionFilter = _ActionFilter.all;
   bool _sortHostsByBytes = false;
@@ -59,11 +60,6 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
   Widget build(BuildContext context) {
     final t = context.kanso;
     final state = ref.watch(kansoAppProvider);
-    final animDur = KansoMotion.effectiveDuration(
-      context,
-      KansoMotion.durationTab,
-      tier: state.settings.motionTier,
-    );
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -99,7 +95,10 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
                             value: _InsightsTab.simulator, label: '规则模拟'),
                       ],
                       selected: _tab,
-                      onChanged: (v) => setState(() => _tab = v),
+                      onChanged: (v) => setState(() {
+                        _prevTabIdx = _tab.index;
+                        _tab = v;
+                      }),
                       motionTier: state.settings.motionTier,
                       height: 34,
                     ),
@@ -186,17 +185,15 @@ class _KansoInsightsPageState extends ConsumerState<KansoInsightsPage> {
           ),
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: animDur,
-            switchInCurve: KansoMotion.curveEaseOut,
-            child: KeyedSubtree(
-              key: ValueKey<_InsightsTab>(_tab),
-              child: switch (_tab) {
-                _InsightsTab.timeline => _buildTimeline(context, state),
-                _InsightsTab.ranking => _buildRanking(context, state),
-                _InsightsTab.simulator => _buildSimulator(context, state),
-              },
-            ),
+          child: KansoTabTransition(
+            childKey: ValueKey<_InsightsTab>(_tab),
+            direction: _tab.index >= _prevTabIdx ? 1 : -1,
+            motionTier: state.settings.motionTier,
+            child: switch (_tab) {
+              _InsightsTab.timeline => _buildTimeline(context, state),
+              _InsightsTab.ranking => _buildRanking(context, state),
+              _InsightsTab.simulator => _buildSimulator(context, state),
+            },
           ),
         ),
       ],
@@ -1431,9 +1428,28 @@ class _BreakdownCard extends StatelessWidget {
                       ),
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: FractionallySizedBox(
-                          widthFactor: ((row.bytesUp + row.bytesDown) / maxB)
-                              .clamp(0.05, 1.0),
+                        child: TweenAnimationBuilder<double>(
+                          key: ValueKey<String>(
+                            '${row.key}_${row.bytesUp + row.bytesDown}_$maxB',
+                          ),
+                          tween: Tween<double>(
+                            begin: MediaQuery.disableAnimationsOf(context)
+                                ? ((row.bytesUp + row.bytesDown) / maxB)
+                                    .clamp(0.05, 1.0)
+                                : 0.0,
+                            end: ((row.bytesUp + row.bytesDown) / maxB)
+                                .clamp(0.05, 1.0),
+                          ),
+                          duration: MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : const Duration(milliseconds: 520),
+                          curve: const Cubic(0.16, 1.0, 0.3, 1.0),
+                          builder: (context, factor, child) {
+                            return FractionallySizedBox(
+                              widthFactor: factor.clamp(0.02, 1.0),
+                              child: child,
+                            );
+                          },
                           child: Container(
                             decoration: BoxDecoration(
                               gradient: LinearGradient(

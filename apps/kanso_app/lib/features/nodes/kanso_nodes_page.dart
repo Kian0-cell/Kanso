@@ -338,8 +338,13 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
         ],
         const SizedBox(height: KansoSpacing.s12),
         Expanded(
-          child: filtered.isEmpty
-              ? Center(
+          child: KansoTabTransition(
+            childKey: ValueKey<String>(
+              '$_protoFilter|$_sortBy|${filtered.isEmpty}',
+            ),
+            motionTier: state.settings.motionTier,
+            child: filtered.isEmpty
+                ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(KansoSpacing.s24),
                     child: Column(
@@ -653,6 +658,7 @@ class _KansoNodesPageState extends ConsumerState<KansoNodesPage> {
                     );
                   },
                 ),
+          ),
         ),
       ],
     );
