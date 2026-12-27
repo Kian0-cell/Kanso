@@ -304,76 +304,104 @@ class KansoIpService {
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = timeout;
-      if (proxyPort != null && proxyPort > 0) {
+      final isProxied = proxyPort != null && proxyPort > 0;
+      if (isProxied) {
         client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
       }
 
-      // 1) Primary: ip-api.com (returns real hosting, mobile, proxy, country, city, isp, org, as).
-      try {
-        final req = await client
-            .getUrl(
-              Uri.parse(
-                'http://ip-api.com/json/?fields=status,country,countryCode,city,isp,org,as,asname,mobile,proxy,hosting,query',
-              ),
-            )
-            .timeout(timeout);
-        req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-        final res = await req.close().timeout(timeout);
-        if (res.statusCode == 200) {
-          final body = await res.transform(utf8.decoder).join().timeout(timeout);
+      Future<KansoIpSnapshot?> queryIpApiIsHttps() async {
+        try {
+          final req = await client!
+              .getUrl(Uri.parse('https://api.ipapi.is/'))
+              .timeout(timeout);
+          req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+          final res = await req.close().timeout(timeout);
+          if (res.statusCode != 200) return null;
+          final body =
+              await res.transform(utf8.decoder).join().timeout(timeout);
           final map = jsonDecode(body);
-          if (map is Map<String, dynamic>) {
-            final parsed = KansoIpSnapshot.parseIpApiCom(map, localIp: localIp);
-            if (parsed != null) return parsed;
-          }
+          if (map is! Map<String, dynamic>) return null;
+          return KansoIpSnapshot.parseIpApiIs(map, localIp: localIp);
+        } catch (_) {
+          return null;
         }
-      } catch (_) {
-        // Fall through cleanly to ipwho.is backup.
       }
 
-      // 2) Fallback: ipwho.is
-      final req = await client
-          .getUrl(Uri.parse('https://ipwho.is/'))
-          .timeout(timeout);
-      req.headers.set(HttpHeaders.acceptHeader, 'application/json');
-      final res = await req.close().timeout(timeout);
-      if (res.statusCode != 200) {
-        return KansoIpSnapshot(
-          localIp: localIp,
-          checkedAt: DateTime.now(),
-          error: 'HTTP ${res.statusCode}',
-        );
+      Future<KansoIpSnapshot?> queryIpWhoIsHttps() async {
+        try {
+          final req = await client!
+              .getUrl(Uri.parse('https://ipwho.is/'))
+              .timeout(timeout);
+          req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+          final res = await req.close().timeout(timeout);
+          if (res.statusCode != 200) return null;
+          final body =
+              await res.transform(utf8.decoder).join().timeout(timeout);
+          final map = jsonDecode(body);
+          if (map is! Map<String, dynamic>) return null;
+          final success = map['success'];
+          if (success is bool && !success) return null;
+          final conn = map['connection'];
+          final isp = conn is Map<String, dynamic>
+              ? (conn['isp'] as String?) ?? (conn['org'] as String?)
+              : null;
+          final asnVal = conn is Map<String, dynamic> ? conn['asn'] : null;
+          return KansoIpSnapshot(
+            publicIp: map['ip'] as String?,
+            country: map['country'] as String?,
+            city: map['city'] as String?,
+            isp: isp,
+            localIp: localIp,
+            asnCode: asnVal != null ? 'AS$asnVal' : null,
+            checkedAt: DateTime.now(),
+          );
+        } catch (_) {
+          return null;
+        }
       }
-      final body = await res.transform(utf8.decoder).join().timeout(timeout);
-      final map = jsonDecode(body);
-      if (map is! Map<String, dynamic>) {
-        return KansoIpSnapshot(
-          localIp: localIp,
-          checkedAt: DateTime.now(),
-          error: '响应格式异常',
-        );
+
+      Future<KansoIpSnapshot?> queryIpApiComHttp() async {
+        try {
+          final req = await client!
+              .getUrl(
+                Uri.parse(
+                  'http://ip-api.com/json/?fields=status,country,countryCode,city,isp,org,as,asname,mobile,proxy,hosting,query',
+                ),
+              )
+              .timeout(timeout);
+          req.headers.set(HttpHeaders.acceptHeader, 'application/json');
+          final res = await req.close().timeout(timeout);
+          if (res.statusCode != 200) return null;
+          final body =
+              await res.transform(utf8.decoder).join().timeout(timeout);
+          final map = jsonDecode(body);
+          if (map is! Map<String, dynamic>) return null;
+          return KansoIpSnapshot.parseIpApiCom(map, localIp: localIp);
+        } catch (_) {
+          return null;
+        }
       }
-      final success = map['success'];
-      if (success is bool && !success) {
-        return KansoIpSnapshot(
-          localIp: localIp,
-          checkedAt: DateTime.now(),
-          error: (map['message'] as String?) ?? '查询失败',
-        );
+
+      // 1) Primary (HTTPS): api.ipapi.is — encrypted TLS + datacenter/residential/mobile
+      //    and native/broadcast classification.
+      final primary = await queryIpApiIsHttps();
+      if (primary != null) return primary;
+
+      // 2) Secondary (HTTPS): ipwho.is — encrypted TLS fallback.
+      final secondary = await queryIpWhoIsHttps();
+      if (secondary != null) return secondary;
+
+      // 3) Tertiary fallback: only use cleartext ip-api.com when traffic is already
+      //    inside the encrypted proxy tunnel (never send cleartext HTTP over local ISP).
+      if (isProxied) {
+        final proxiedFallback = await queryIpApiComHttp();
+        if (proxiedFallback != null) return proxiedFallback;
       }
-      final conn = map['connection'];
-      final isp = conn is Map<String, dynamic>
-          ? (conn['isp'] as String?) ?? (conn['org'] as String?)
-          : null;
-      final asnVal = conn is Map<String, dynamic> ? conn['asn'] : null;
+
       return KansoIpSnapshot(
-        publicIp: map['ip'] as String?,
-        country: map['country'] as String?,
-        city: map['city'] as String?,
-        isp: isp,
         localIp: localIp,
-        asnCode: asnVal != null ? 'AS$asnVal' : null,
         checkedAt: DateTime.now(),
+        error: '无法获取出口 IP（HTTPS 探测失败）',
       );
     } on TimeoutException {
       return KansoIpSnapshot(

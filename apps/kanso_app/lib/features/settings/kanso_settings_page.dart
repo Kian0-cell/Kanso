@@ -120,7 +120,9 @@ class _KansoSettingsPageState extends ConsumerState<KansoSettingsPage> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    });
   }
 
   @override

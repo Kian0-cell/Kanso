@@ -45,9 +45,20 @@ class KansoShell extends ConsumerStatefulWidget {
 class _KansoShellState extends ConsumerState<KansoShell> {
   int _selectedIndex = 0;
   int _previousIndex = 0;
+  int _transitionTick = 0;
   int _insightsInitialTab = 0;
   bool _barMinimized = false;
   double _accumScrollDelta = 0;
+
+  static const List<({String title, String en})> _pageRouteMeta =
+      <({String title, String en})>[
+    (title: '总览', en: 'OVERVIEW'),
+    (title: '节点', en: 'NODES'),
+    (title: '策略组', en: 'GROUPS'),
+    (title: '洞察', en: 'INSIGHTS'),
+    (title: '扩展', en: 'EXTENSIONS'),
+    (title: '设置', en: 'SETTINGS'),
+  ];
 
   static const List<KansoBarDestination> _primaryDestinations =
       <KansoBarDestination>[
@@ -103,6 +114,7 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       setState(() {
         _previousIndex = _selectedIndex;
         _selectedIndex = idx;
+        _transitionTick++;
         _barMinimized = false;
       });
     }
@@ -154,14 +166,19 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       KansoOverviewPage(
         onOpenTrafficRanking: () => setState(() {
           _insightsInitialTab = 1;
+          _previousIndex = _selectedIndex;
           _selectedIndex = 3;
+          _transitionTick++;
         }),
         onOpenTimeline: () => setState(() {
           _insightsInitialTab = 0;
+          _previousIndex = _selectedIndex;
           _selectedIndex = 3;
+          _transitionTick++;
         }),
         onOpenNodes: () => _selectIndex(1),
         onOpenGroups: () => _selectIndex(2),
+        onOpenCommandPalette: _openQuickCommandPalette,
       ),
       const KansoNodesPage(),
       const KansoGroupsPage(),
@@ -173,11 +190,25 @@ class _KansoShellState extends ConsumerState<KansoShell> {
       const KansoSettingsPage(),
     ];
 
-    final contentStack = KansoPageTransition(
-      childKey: ValueKey<int>(_selectedIndex),
-      direction: _selectedIndex >= _previousIndex ? 1 : -1,
-      motionTier: state.settings.motionTier,
-      child: pages[_selectedIndex],
+    final routeMeta = _pageRouteMeta[_selectedIndex.clamp(0, 5)];
+    final contentStack = Stack(
+      fit: StackFit.expand,
+      children: <Widget>[
+        KansoPageTransition(
+          childKey: ValueKey<int>(_selectedIndex),
+          pageIndex: _selectedIndex,
+          direction: _selectedIndex >= _previousIndex ? 1 : -1,
+          motionTier: state.settings.motionTier,
+          child: pages[_selectedIndex],
+        ),
+        KansoRouteTransitionHud(
+          transitionTick: _transitionTick,
+          indexLabel: '0${_selectedIndex + 1}',
+          title: routeMeta.title,
+          subtitle: routeMeta.en,
+          motionTier: state.settings.motionTier,
+        ),
+      ],
     );
 
     final shortcuts = <ShortcutActivator, Intent>{

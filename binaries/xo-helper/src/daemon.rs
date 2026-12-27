@@ -10,7 +10,7 @@ use arc_swap::ArcSwap;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
-use xo_core::{XoBuiltinAction, XoError, XoPlatform, XoRunMode};
+use xo_core::{XoBuiltinAction, XoError, XoPlatform, XoProxyNodeIR, XoRunMode};
 use xo_dns::{XoDnsConfig, XoDnsResolver};
 use xo_engine::{
     XoReloadClosePolicy, XoRuntimeSnapshot, XoStatsAggregator, XoXRayRing, reload_snapshot,
@@ -20,7 +20,8 @@ use xo_ipc::{
     XoStatBatch, XoSystemCheckReport, XoTunLaunchParams, read_active_gen_ptr, read_crash_marker,
     write_atomic_file,
 };
-use xo_proto::outbound::{XoDirectOutbound, XoRejectOutbound};
+use xo_proto::XoOutbound;
+use xo_proto::outbound::{XoDirectOutbound, XoRejectOutbound, build_outbound};
 use xo_router::XoCompiledRules;
 
 use crate::config::XoHelperConfig;
@@ -197,24 +198,40 @@ impl XoHelperDaemon {
             return Ok(());
         }
 
-        // Update run mode on active snapshot if changed.
+        // Refresh real proxy outbound from `shared_dir/xo-active-node.json` so
+        // TUN traffic never silently falls back to `XoDirectOutbound("PROXY")`.
         let prev = self.snapshot.load_full();
-        if prev.run_mode != mode {
-            let next = XoRuntimeSnapshot::new(
-                prev.compile_gen,
-                mode,
-                Arc::clone(&prev.rules),
-                Arc::clone(&prev.dns),
-                Arc::clone(&prev.direct),
-                Arc::clone(&prev.default_proxy),
-                Arc::clone(&prev.reject),
-            );
-            let _ = reload_snapshot(
-                &self.snapshot,
-                Arc::new(next),
-                XoReloadClosePolicy::KeepExisting,
-            );
-        }
+        let (loaded_proxy, proxy_server_host, has_real_proxy) =
+            load_active_proxy_outbound(&self.config.shared_dir);
+        let default_proxy = if has_real_proxy {
+            loaded_proxy
+        } else {
+            Arc::clone(&prev.default_proxy)
+        };
+        let effective_mode = if prev.rules.segment_count() == 0
+            && mode == XoRunMode::Rule
+            && has_real_proxy
+        {
+            XoRunMode::Global
+        } else {
+            mode
+        };
+        let dns = build_tun_dns_resolver(proxy_server_host.as_deref())
+            .unwrap_or_else(|_| Arc::clone(&prev.dns));
+        let next = XoRuntimeSnapshot::new(
+            prev.compile_gen,
+            effective_mode,
+            Arc::clone(&prev.rules),
+            dns,
+            Arc::clone(&prev.direct),
+            default_proxy,
+            Arc::clone(&prev.reject),
+        );
+        let _ = reload_snapshot(
+            &self.snapshot,
+            Arc::new(next),
+            XoReloadClosePolicy::KeepExisting,
+        );
 
         let now_unix = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -589,13 +606,26 @@ impl XoHelperDaemon {
     ) -> Result<(), XoError> {
         let rules = Arc::new(XoCompiledRules::from_path(bin_path)?);
         let prev = self.snapshot.load_full();
+        let (loaded_proxy, proxy_server_host, has_real_proxy) =
+            load_active_proxy_outbound(&self.config.shared_dir);
+        let default_proxy = if has_real_proxy {
+            loaded_proxy
+        } else {
+            Arc::clone(&prev.default_proxy)
+        };
+        let dns = if proxy_server_host.is_some() {
+            build_tun_dns_resolver(proxy_server_host.as_deref())
+                .unwrap_or_else(|_| Arc::clone(&prev.dns))
+        } else {
+            Arc::clone(&prev.dns)
+        };
         let mut next = XoRuntimeSnapshot::new(
             target_gen,
             prev.run_mode,
             rules,
-            Arc::clone(&prev.dns),
+            dns,
             Arc::clone(&prev.direct),
-            Arc::clone(&prev.default_proxy),
+            default_proxy,
             Arc::clone(&prev.reject),
         );
         // Placed INSIDE XoRuntimeSnapshot strictly after `rules` field!
@@ -621,6 +651,64 @@ impl XoHelperDaemon {
     }
 }
 
+/// Build a TUN DNS resolver with the active proxy server added to `fake_ip_filter`
+/// so domain-based proxy endpoints are never hijacked by Fake-IP.
+fn build_tun_dns_resolver(proxy_server_host: Option<&str>) -> Result<Arc<XoDnsResolver>, XoError> {
+    let mut dns_cfg = XoDnsConfig::default();
+    if let Some(host) = proxy_server_host {
+        let trimmed = host.trim();
+        if !trimmed.is_empty() && trimmed.parse::<std::net::IpAddr>().is_err() {
+            dns_cfg.fake_ip_filter.push(trimmed.to_owned());
+        }
+    }
+    Ok(Arc::new(XoDnsResolver::new(dns_cfg)?))
+}
+
+/// Load the active proxy outbound from `shared_dir/xo-active-node.json`.
+///
+/// Returns `(outbound, proxy_server_host, has_real_proxy)`. Falls back to
+/// `XoDirectOutbound::new("PROXY")` only when no active node file exists yet.
+fn load_active_proxy_outbound(
+    shared_dir: &std::path::Path,
+) -> (Arc<dyn XoOutbound>, Option<String>, bool) {
+    let node_path = shared_dir.join("xo-active-node.json");
+    let raw = match std::fs::read_to_string(&node_path) {
+        Ok(s) if !s.trim().is_empty() => s,
+        _ => return (Arc::new(XoDirectOutbound::new("PROXY")), None, false),
+    };
+    match serde_json::from_str::<XoProxyNodeIR>(&raw) {
+        Ok(node) => {
+            let server = node.server.clone();
+            match build_outbound(&node) {
+                Ok(ob) => {
+                    info!(
+                        target: "xo::helper",
+                        node = %node.name,
+                        "loaded active proxy outbound for TUN data plane"
+                    );
+                    (ob, Some(server), true)
+                }
+                Err(e) => {
+                    warn!(
+                        target: "xo::helper",
+                        error = %e,
+                        "failed to build outbound from xo-active-node.json"
+                    );
+                    (Arc::new(XoDirectOutbound::new("PROXY")), None, false)
+                }
+            }
+        }
+        Err(e) => {
+            warn!(
+                target: "xo::helper",
+                error = %e,
+                "failed to parse xo-active-node.json"
+            );
+            (Arc::new(XoDirectOutbound::new("PROXY")), None, false)
+        }
+    }
+}
+
 /// Helper building a minimal boot snapshot for `--console` / `--service` startup.
 pub fn build_bootstrap_snapshot(empty_rules: XoCompiledRules) -> Result<Arc<XoRuntimeSnapshot>, XoError> {
     let dns = Arc::new(XoDnsResolver::new(XoDnsConfig::default())?);
@@ -635,6 +723,30 @@ pub fn build_bootstrap_snapshot(empty_rules: XoCompiledRules) -> Result<Arc<XoRu
     )))
 }
 
+/// Build an initial daemon snapshot loading any persisted `xo-active-node.json`
+/// from `shared_dir` so TUN PROXY traffic routes through the real outbound.
+pub fn build_bootstrap_snapshot_from_shared(
+    rules: XoCompiledRules,
+    shared_dir: &std::path::Path,
+) -> Result<Arc<XoRuntimeSnapshot>, XoError> {
+    let (default_proxy, proxy_server_host, has_real_proxy) = load_active_proxy_outbound(shared_dir);
+    let dns = build_tun_dns_resolver(proxy_server_host.as_deref())?;
+    let initial_mode = if rules.segment_count() == 0 && has_real_proxy {
+        XoRunMode::Global
+    } else {
+        XoRunMode::Rule
+    };
+    Ok(Arc::new(XoRuntimeSnapshot::new(
+        rules.compile_gen(),
+        initial_mode,
+        Arc::new(rules),
+        dns,
+        Arc::new(XoDirectOutbound::new("DIRECT")),
+        default_proxy,
+        Arc::new(XoRejectOutbound::new(XoBuiltinAction::Reject)),
+    )))
+}
+
 /// Run the full `XoHelperService` daemon loop (Named Pipe server + periodic deferred GC sweep).
 pub async fn run_daemon_loop(
     config: XoHelperConfig,
@@ -644,11 +756,13 @@ pub async fn run_daemon_loop(
     let rules = if bin_path.exists() {
         XoCompiledRules::from_path(&bin_path)?
     } else {
-        return Err(XoError::HelperService(
-            "initial xo-runtime-1.bin missing in shared_dir".into(),
-        ));
+        warn!(
+            target: "xo::helper",
+            "xo-runtime-1.bin missing in shared_dir; booting with empty fallback rules"
+        );
+        XoCompiledRules::empty_default(1)
     };
-    let snap = build_bootstrap_snapshot(rules)?;
+    let snap = build_bootstrap_snapshot_from_shared(rules, &config.shared_dir)?;
     let daemon = Arc::new(XoHelperDaemon::new(config.clone(), snap));
 
     let gc_daemon = Arc::clone(&daemon);

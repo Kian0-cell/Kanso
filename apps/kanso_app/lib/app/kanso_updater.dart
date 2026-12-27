@@ -17,6 +17,7 @@ class KansoReleaseInfo {
     required this.htmlUrl,
     this.assetName,
     this.downloadUrl,
+    this.sha256Url,
     this.assetSizeBytes,
   });
 
@@ -26,7 +27,88 @@ class KansoReleaseInfo {
   final String htmlUrl;
   final String? assetName;
   final String? downloadUrl;
+  final String? sha256Url;
   final int? assetSizeBytes;
+}
+
+/// Strictly validate that an updater download or redirect target stays on
+/// official GitHub HTTPS release hosts (prevents MITM/open-redirect RCE).
+bool isAllowedKansoUpdateUri(Uri uri) {
+  if (uri.scheme.toLowerCase() != 'https') return false;
+  if (uri.userInfo.isNotEmpty) return false;
+  final host = uri.host.toLowerCase();
+  if (host.isEmpty) return false;
+  return host == 'github.com' ||
+      host == 'api.github.com' ||
+      host == 'objects.githubusercontent.com' ||
+      host == 'release-assets.githubusercontent.com' ||
+      host.endsWith('.githubusercontent.com');
+}
+
+/// Perform an HTTPS GET with manual redirect validation so every hop is
+/// pinned to official GitHub release hosts.
+Future<HttpClientResponse> _getValidatedGithubResponse(
+  HttpClient client,
+  Uri initialUri, {
+  required Duration timeout,
+  String accept = '*/*',
+}) async {
+  var current = initialUri;
+  for (var hop = 0; hop <= 8; hop++) {
+    if (!isAllowedKansoUpdateUri(current)) {
+      throw StateError('已阻止非 GitHub 官方域名的更新下载请求：${current.host}');
+    }
+    final req = await client.getUrl(current).timeout(timeout);
+    req.followRedirects = false;
+    req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
+    req.headers.set(HttpHeaders.acceptHeader, accept);
+    final resp = await req.close().timeout(timeout);
+    if (resp.isRedirect ||
+        resp.statusCode == 301 ||
+        resp.statusCode == 302 ||
+        resp.statusCode == 303 ||
+        resp.statusCode == 307 ||
+        resp.statusCode == 308) {
+      final loc = resp.headers.value(HttpHeaders.locationHeader);
+      await resp.drain<void>();
+      if (loc == null || loc.isEmpty) {
+        throw const HttpException('更新下载重定向缺少 Location 头');
+      }
+      current = current.resolve(loc);
+      continue;
+    }
+    return resp;
+  }
+  throw const HttpException('更新下载重定向次数过多');
+}
+
+/// Parse a 64-character lowercase SHA-256 hex digest from a `.sha256` sidecar file.
+String? parseKansoSha256Text(String raw) {
+  final match = RegExp(r'\b([a-fA-F0-9]{64})\b').firstMatch(raw);
+  return match?.group(1)?.toLowerCase();
+}
+
+/// Compute actual file SHA-256 via Windows native CNG `Get-FileHash`, passing
+/// the file path through an environment variable to avoid shell interpolation.
+Future<String> _computeWindowsFileSha256(String filePath) async {
+  final res = await Process.run(
+    'powershell.exe',
+    const <String>[
+      '-NoProfile',
+      '-NonInteractive',
+      '-Command',
+      r'(Get-FileHash -LiteralPath $env:KANSO_HASH_TARGET -Algorithm SHA256).Hash',
+    ],
+    environment: <String, String>{'KANSO_HASH_TARGET': filePath},
+  ).timeout(const Duration(seconds: 45));
+  if (res.exitCode != 0) {
+    throw StateError('无法计算安装包 SHA-256 校验和：${res.stderr}');
+  }
+  final parsed = parseKansoSha256Text(res.stdout.toString());
+  if (parsed == null) {
+    throw StateError('安装包 SHA-256 校验结果格式异常');
+  }
+  return parsed;
 }
 
 /// Compare two dotted SemVer strings (`0.1.12` vs `0.1.13`). Returns `true` if
@@ -174,6 +256,7 @@ Future<KansoReleaseInfo> fetchLatestKansoRelease({
 
     String? assetName;
     String? downloadUrl;
+    String? sha256Url;
     int? assetSize;
     final assets = json['assets'];
     if (assets is List) {
@@ -193,6 +276,17 @@ Future<KansoReleaseInfo> fetchLatestKansoRelease({
         downloadUrl = picked['browser_download_url'] as String?;
         final sz = picked['size'];
         if (sz is int) assetSize = sz;
+        if (assetName != null && assetName.isNotEmpty) {
+          final expectedShaName = '${assetName.toLowerCase()}.sha256';
+          for (final raw in assets) {
+            if (raw is! Map) continue;
+            final n = (raw['name'] as String? ?? '').toLowerCase();
+            if (n == expectedShaName) {
+              sha256Url = raw['browser_download_url'] as String?;
+              break;
+            }
+          }
+        }
       }
     }
 
@@ -203,6 +297,7 @@ Future<KansoReleaseInfo> fetchLatestKansoRelease({
       htmlUrl: htmlUrl,
       assetName: assetName,
       downloadUrl: downloadUrl,
+      sha256Url: sha256Url,
       assetSizeBytes: assetSize,
     );
   } finally {
@@ -220,9 +315,21 @@ Future<void> downloadAndRestartWindowsUpdate({
     throw UnsupportedError('当前平台不支持在线覆盖更新，请前往 Release 页面手动下载');
   }
   final url = release.downloadUrl;
+  final sha256Url = release.sha256Url;
   final name = release.assetName ?? 'kanso_update.zip';
   if (url == null || url.isEmpty) {
     throw StateError('该版本未找到 Windows 构建产物');
+  }
+  final downloadUri = Uri.tryParse(url);
+  if (downloadUri == null || !isAllowedKansoUpdateUri(downloadUri)) {
+    throw StateError('更新下载地址未通过 GitHub 官方域名白名单校验');
+  }
+  if (sha256Url == null || sha256Url.isEmpty) {
+    throw StateError('该版本缺少 .sha256 校验文件，为防止供应链篡改已拒绝自动安装');
+  }
+  final sha256Uri = Uri.tryParse(sha256Url);
+  if (sha256Uri == null || !isAllowedKansoUpdateUri(sha256Uri)) {
+    throw StateError('校验文件地址未通过 GitHub 官方域名白名单校验');
   }
 
   final updateDir = Directory(
@@ -234,12 +341,29 @@ Future<void> downloadAndRestartWindowsUpdate({
   final client = await _createUpdaterHttpClient(
     connectionTimeout: const Duration(seconds: 25),
   );
+  var verified = false;
   try {
-    final req = await client.getUrl(Uri.parse(url));
-    req.followRedirects = true;
-    req.maxRedirects = 8;
-    req.headers.set(HttpHeaders.userAgentHeader, 'Kanso-Updater');
-    final resp = await req.close().timeout(const Duration(seconds: 120));
+    // 1) Fetch authoritative `.sha256` checksum sidecar from GitHub Release.
+    final shaResp = await _getValidatedGithubResponse(
+      client,
+      sha256Uri,
+      timeout: const Duration(seconds: 30),
+    );
+    if (shaResp.statusCode != 200) {
+      throw HttpException('下载 SHA-256 校验文件失败：HTTP ${shaResp.statusCode}');
+    }
+    final shaText = await shaResp.transform(utf8.decoder).join();
+    final expectedSha256 = parseKansoSha256Text(shaText);
+    if (expectedSha256 == null) {
+      throw StateError('无法解析 Release 的 SHA-256 校验值，已中止更新');
+    }
+
+    // 2) Download installer/archive while validating every redirect host.
+    final resp = await _getValidatedGithubResponse(
+      client,
+      downloadUri,
+      timeout: const Duration(seconds: 120),
+    );
     if (resp.statusCode != 200) {
       throw HttpException('下载失败：HTTP ${resp.statusCode}');
     }
@@ -260,8 +384,22 @@ Future<void> downloadAndRestartWindowsUpdate({
       await sink.flush();
       await sink.close();
     }
+
+    // 3) Verify SHA-256 digest before executing any downloaded binary/archive.
+    final actualSha256 = await _computeWindowsFileSha256(outFile.path);
+    if (actualSha256 != expectedSha256) {
+      throw StateError(
+        '安装包 SHA-256 校验不匹配（可能被篡改或下载损坏），已自动删除并中止更新',
+      );
+    }
+    verified = true;
   } finally {
     client.close(force: true);
+    if (!verified) {
+      try {
+        await updateDir.delete(recursive: true);
+      } catch (_) {}
+    }
   }
 
   final isSetupExe =

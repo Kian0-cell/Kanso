@@ -142,7 +142,9 @@ where
                         }
                         Ok(n) => {
                             if let Some(slice) = buf.get(..n) {
-                                if r_wr.write_all(slice).await.is_err() {
+                                if r_wr.write_all(slice).await.is_err()
+                                    || r_wr.flush().await.is_err()
+                                {
                                     up_cancel.cancel();
                                     return (total, XoEndReason::Reset);
                                 }
@@ -219,7 +221,9 @@ where
                                 ttfb_us = start.elapsed().as_micros() as u64;
                             }
                             if let Some(slice) = buf.get(..n) {
-                                if c_wr.write_all(slice).await.is_err() {
+                                if c_wr.write_all(slice).await.is_err()
+                                    || c_wr.flush().await.is_err()
+                                {
                                     down_cancel.cancel();
                                     return (total, ttfb_us, XoEndReason::Reset);
                                 }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arc_swap::ArcSwap;
-use tokio::io::{AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::Semaphore;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +26,7 @@ use xo_router::{XoDnsOracle, XoNoopTraceSink, XoPacketContext, XoRuleTargetResol
 use crate::pool::XoWarmConnPool;
 use crate::relay::relay_bidirectional_tracked;
 use crate::reload::{XoReloadClosePolicy, reload_snapshot};
+use crate::sniff::{XoPrefixedStream, sniff_prefix};
 use crate::snapshot::XoRuntimeSnapshot;
 use crate::stats::XoStatsAggregator;
 use crate::xray::{XoActiveConnSnapshot, XoActiveConnTable, XoDnsEventRing, XoEndReason, XoXRayEvent, XoXRayRing};
@@ -542,6 +543,43 @@ fn select_outbound(
     }
 }
 
+/// Return `true` when `target` is a non-private/non-loopback raw IP literal
+/// eligible for TLS SNI / HTTP Host sniffing in `Rule` mode.
+fn is_public_sniffable_ip(target: &XoTargetAddr) -> bool {
+    match target {
+        XoTargetAddr::Ipv4(ip, _) => {
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_unspecified()
+                || ip.is_broadcast()
+                || ip.is_multicast())
+        }
+        XoTargetAddr::Ipv6(ip, _) => {
+            !(ip.is_loopback()
+                || ip.is_unspecified()
+                || ip.is_multicast()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80)
+        }
+        XoTargetAddr::Domain(_, _) => false,
+    }
+}
+
+/// Peek up to 2 KiB of initial client payload (TLS ClientHello / HTTP Host)
+/// within a bounded 120 ms window so raw-IP `CONNECT`/SOCKS5 connections can
+/// recover their real domain for rule evaluation without hanging server-first protocols.
+async fn peek_sniff_prefix(client: &mut TcpStream) -> Vec<u8> {
+    let mut buf = vec![0u8; 2048];
+    match tokio::time::timeout(Duration::from_millis(120), client.read(&mut buf)).await {
+        Ok(Ok(n)) if n > 0 => {
+            buf.truncate(n);
+            buf
+        }
+        _ => Vec::new(),
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn handle_socks5_conn(
     mut client: TcpStream,
@@ -566,8 +604,30 @@ async fn handle_socks5_conn(
     let t_accept_us = start.elapsed().as_micros() as u64;
 
     match req {
-        XoSocks5InboundRequest::Connect { target } => {
+        XoSocks5InboundRequest::Connect { mut target } => {
             let process_name = crate::proc_lookup::resolve_local_tcp_process(peer);
+            let mut already_replied = false;
+            let mut sniff_buf = Vec::new();
+            let mut sniffed_domain: Option<String> = None;
+
+            // When in Rule mode and the client connects by raw IP, peek the initial
+            // TLS ClientHello / HTTP Host so domain-based split-tunnel rules apply.
+            if snap.run_mode == XoRunMode::Rule && is_public_sniffable_ip(&target) {
+                if send_socks5_reply(&mut client, 0x00, SocketAddr::from(([0, 0, 0, 0], 0)))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+                already_replied = true;
+                sniff_buf = peek_sniff_prefix(&mut client).await;
+                if let Some(sr) = sniff_prefix(&sniff_buf, &[]) {
+                    target = XoTargetAddr::Domain(sr.domain.clone(), target.port());
+                    sniffed_domain = Some(sr.domain);
+                }
+            }
+            let sniffed = sniffed_domain.is_some();
+
             let choice = select_outbound(
                 &snap,
                 &dns_ring,
@@ -581,12 +641,14 @@ async fn handle_socks5_conn(
             let domain = target.host_string();
 
             if choice.is_reject {
-                let _ = send_socks5_reply(
-                    &mut client,
-                    0x02,
-                    SocketAddr::from(([0, 0, 0, 0], 0)),
-                )
-                .await;
+                if !already_replied {
+                    let _ = send_socks5_reply(
+                        &mut client,
+                        0x02,
+                        SocketAddr::from(([0, 0, 0, 0], 0)),
+                    )
+                    .await;
+                }
                 stats.record(
                     "tcp",
                     &domain,
@@ -606,7 +668,7 @@ async fn handle_socks5_conn(
                     process_name,
                     outbound_label: choice.outbound.label().into(),
                     action: choice.action,
-                    sniffed: false,
+                    sniffed,
                     dns_triggered: choice.dns_queries > 0,
                     dns_failed: choice.dns_failed,
                     t_accept_us,
@@ -629,7 +691,7 @@ async fn handle_socks5_conn(
                 target: target.clone(),
                 inbound_source: peer,
                 network: XoNetwork::Tcp,
-                sniffed_domain: None,
+                sniffed_domain,
                 cancel: snap.generation_cancel.clone(),
                 timing: XoStageTiming::default(),
             };
@@ -644,12 +706,14 @@ async fn handle_socks5_conn(
                         error = %e,
                         "SOCKS5 dial failed"
                     );
-                    let _ = send_socks5_reply(
-                        &mut client,
-                        0x05,
-                        SocketAddr::from(([0, 0, 0, 0], 0)),
-                    )
-                    .await;
+                    if !already_replied {
+                        let _ = send_socks5_reply(
+                            &mut client,
+                            0x05,
+                            SocketAddr::from(([0, 0, 0, 0], 0)),
+                        )
+                        .await;
+                    }
                     let end_reason = if matches!(e, XoError::RealityFallbackDetected { .. }) {
                         XoEndReason::RealityFallback
                     } else {
@@ -674,7 +738,7 @@ async fn handle_socks5_conn(
                         process_name,
                         outbound_label: choice.outbound.label().into(),
                         action: choice.action,
-                        sniffed: false,
+                        sniffed,
                         dns_triggered: choice.dns_queries > 0,
                         dns_failed: choice.dns_failed,
                         t_accept_us,
@@ -692,9 +756,10 @@ async fn handle_socks5_conn(
             };
             let t_handshake_us = t_hs.elapsed().as_micros() as u64;
 
-            if send_socks5_reply(&mut client, 0x00, SocketAddr::from(([0, 0, 0, 0], 0)))
-                .await
-                .is_err()
+            if !already_replied
+                && send_socks5_reply(&mut client, 0x00, SocketAddr::from(([0, 0, 0, 0], 0)))
+                    .await
+                    .is_err()
             {
                 return;
             }
@@ -711,17 +776,31 @@ async fn handle_socks5_conn(
                 t_handshake_us,
                 0,
             );
-            let relay = relay_bidirectional_tracked(
-                client,
-                remote,
-                snap.generation_cancel.clone(),
-                cfg.idle_timeout,
-                Some(live_up),
-                Some(live_down),
-                Some(Arc::clone(&conn_guard.bytes_up)),
-                Some(Arc::clone(&conn_guard.bytes_down)),
-            )
-            .await;
+            let relay = if sniff_buf.is_empty() {
+                relay_bidirectional_tracked(
+                    client,
+                    remote,
+                    snap.generation_cancel.clone(),
+                    cfg.idle_timeout,
+                    Some(live_up),
+                    Some(live_down),
+                    Some(Arc::clone(&conn_guard.bytes_up)),
+                    Some(Arc::clone(&conn_guard.bytes_down)),
+                )
+                .await
+            } else {
+                relay_bidirectional_tracked(
+                    XoPrefixedStream::new(client, sniff_buf),
+                    remote,
+                    snap.generation_cancel.clone(),
+                    cfg.idle_timeout,
+                    Some(live_up),
+                    Some(live_down),
+                    Some(Arc::clone(&conn_guard.bytes_up)),
+                    Some(Arc::clone(&conn_guard.bytes_down)),
+                )
+                .await
+            };
             drop(conn_guard);
 
             stats.record(
@@ -743,7 +822,7 @@ async fn handle_socks5_conn(
                 process_name,
                 outbound_label: choice.outbound.label().into(),
                 action: choice.action,
-                sniffed: false,
+                sniffed,
                 dns_triggered: choice.dns_queries > 0,
                 dns_failed: choice.dns_failed,
                 t_accept_us,
@@ -884,7 +963,7 @@ async fn handle_http_conn(
     };
     let t_accept_us = start.elapsed().as_micros() as u64;
 
-    let (target, is_connect, initial_bytes) = match req {
+    let (mut target, is_connect, mut initial_bytes) = match req {
         XoHttpInboundResult::Connect { target, leftover } => (target, true, leftover),
         XoHttpInboundResult::PlainHttp {
             target,
@@ -893,6 +972,33 @@ async fn handle_http_conn(
     };
 
     let process_name = crate::proc_lookup::resolve_local_tcp_process(peer);
+    let mut already_replied = false;
+    let mut sniff_buf = Vec::new();
+    let mut sniffed_domain: Option<String> = None;
+
+    // On-demand TLS SNI / HTTP Host sniffing for raw-IP targets in Rule mode.
+    if snap.run_mode == XoRunMode::Rule && is_public_sniffable_ip(&target) {
+        if is_connect {
+            if send_http_connect_ok(&mut client).await.is_err() {
+                return;
+            }
+            already_replied = true;
+            if initial_bytes.is_empty() {
+                sniff_buf = peek_sniff_prefix(&mut client).await;
+            } else {
+                sniff_buf = std::mem::take(&mut initial_bytes);
+            }
+            if let Some(sr) = sniff_prefix(&sniff_buf, &[]) {
+                target = XoTargetAddr::Domain(sr.domain.clone(), target.port());
+                sniffed_domain = Some(sr.domain);
+            }
+        } else if let Some(sr) = sniff_prefix(&initial_bytes, &[]) {
+            target = XoTargetAddr::Domain(sr.domain.clone(), target.port());
+            sniffed_domain = Some(sr.domain);
+        }
+    }
+    let sniffed = sniffed_domain.is_some();
+
     let choice = select_outbound(
         &snap,
         &dns_ring,
@@ -907,9 +1013,11 @@ async fn handle_http_conn(
     let inbound_proto = if is_connect { "http-connect" } else { "http" };
 
     if choice.is_reject {
-        let _ = client
-            .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-            .await;
+        if !already_replied {
+            let _ = client
+                .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .await;
+        }
         stats.record(
             "tcp",
             &domain,
@@ -929,7 +1037,7 @@ async fn handle_http_conn(
             process_name,
             outbound_label: choice.outbound.label().into(),
             action: choice.action,
-            sniffed: false,
+            sniffed,
             dns_triggered: choice.dns_queries > 0,
             dns_failed: choice.dns_failed,
             t_accept_us,
@@ -950,7 +1058,7 @@ async fn handle_http_conn(
         target: target.clone(),
         inbound_source: peer,
         network: XoNetwork::Tcp,
-        sniffed_domain: None,
+        sniffed_domain,
         cancel: snap.generation_cancel.clone(),
         timing: XoStageTiming::default(),
     };
@@ -965,9 +1073,11 @@ async fn handle_http_conn(
                 error = %e,
                 "HTTP proxy dial failed"
             );
-            let _ = client
-                .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .await;
+            if !already_replied {
+                let _ = client
+                    .write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
             let end_reason = if matches!(e, XoError::RealityFallbackDetected { .. }) {
                 XoEndReason::RealityFallback
             } else {
@@ -992,7 +1102,7 @@ async fn handle_http_conn(
                 process_name,
                 outbound_label: choice.outbound.label().into(),
                 action: choice.action,
-                sniffed: false,
+                sniffed,
                 dns_triggered: choice.dns_queries > 0,
                 dns_failed: choice.dns_failed,
                 t_accept_us,
@@ -1010,7 +1120,7 @@ async fn handle_http_conn(
     };
     let t_handshake_us = t_hs.elapsed().as_micros() as u64;
 
-    if is_connect && send_http_connect_ok(&mut client).await.is_err() {
+    if is_connect && !already_replied && send_http_connect_ok(&mut client).await.is_err() {
         return;
     }
     let init_len = initial_bytes.len() as u64;
@@ -1033,17 +1143,31 @@ async fn handle_http_conn(
         t_handshake_us,
         init_len,
     );
-    let relay = relay_bidirectional_tracked(
-        client,
-        remote,
-        snap.generation_cancel.clone(),
-        cfg.idle_timeout,
-        Some(live_up),
-        Some(live_down),
-        Some(Arc::clone(&conn_guard.bytes_up)),
-        Some(Arc::clone(&conn_guard.bytes_down)),
-    )
-    .await;
+    let relay = if sniff_buf.is_empty() {
+        relay_bidirectional_tracked(
+            client,
+            remote,
+            snap.generation_cancel.clone(),
+            cfg.idle_timeout,
+            Some(live_up),
+            Some(live_down),
+            Some(Arc::clone(&conn_guard.bytes_up)),
+            Some(Arc::clone(&conn_guard.bytes_down)),
+        )
+        .await
+    } else {
+        relay_bidirectional_tracked(
+            XoPrefixedStream::new(client, sniff_buf),
+            remote,
+            snap.generation_cancel.clone(),
+            cfg.idle_timeout,
+            Some(live_up),
+            Some(live_down),
+            Some(Arc::clone(&conn_guard.bytes_up)),
+            Some(Arc::clone(&conn_guard.bytes_down)),
+        )
+        .await
+    };
     drop(conn_guard);
 
     let total_up = relay.bytes_up.saturating_add(init_len);
@@ -1066,7 +1190,7 @@ async fn handle_http_conn(
         process_name,
         outbound_label: choice.outbound.label().into(),
         action: choice.action,
-        sniffed: false,
+        sniffed,
         dns_triggered: choice.dns_queries > 0,
         dns_failed: choice.dns_failed,
         t_accept_us,

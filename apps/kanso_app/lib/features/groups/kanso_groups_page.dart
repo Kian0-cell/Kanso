@@ -224,7 +224,9 @@ class _KansoGroupsPageState extends ConsumerState<KansoGroupsPage> {
           );
         },
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => nameCtrl.dispose());
+    });
   }
 
   @override

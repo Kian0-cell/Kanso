@@ -271,7 +271,12 @@ import UserNotifications
             if let nodeJson = args["nodeJson"] as? String, !nodeJson.isEmpty {
                 providerCfg["node_json"] = nodeJson
                 let nodePath = (effectiveSharedDir as NSString).appendingPathComponent("xo-active-node.json")
-                try? nodeJson.write(toFile: nodePath, atomically: true, encoding: .utf8)
+                if let nodeData = nodeJson.data(using: .utf8) {
+                    try? nodeData.write(
+                        to: URL(fileURLWithPath: nodePath),
+                        options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+                    )
+                }
             }
             if let manifestPath = args["manifestPath"] as? String {
                 providerCfg["manifest_path"] = manifestPath

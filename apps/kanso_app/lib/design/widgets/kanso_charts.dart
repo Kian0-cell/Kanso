@@ -1260,8 +1260,8 @@ class _EvilDualBarPainter extends CustomPainter {
     if (points.isEmpty) return;
     final n = points.length;
     final slotW = plotW / n;
-    final pairGap = n > 16 ? 1.5 : 3.0;
-    final barW = ((slotW * 0.74 - pairGap) / 2).clamp(3.0, 14.0);
+    final pairGap = n > 16 ? 2.0 : 4.0;
+    final barW = ((slotW * 0.78 - pairGap) / 2).clamp(4.0, 26.0);
 
     // Determine clean X-axis label stride so labels never collide
     final maxLabels = (plotW / 48).floor().clamp(2, 8);

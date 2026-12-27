@@ -15,7 +15,9 @@ use xo_proto::{XoDialContext, XoNetwork, XoOutbound, XoStageTiming, XoTargetAddr
 use xo_router::{XoNoopTraceSink, XoPacketContext, XoRuleTargetResolved, evaluate};
 
 use crate::tcp_stream::XoTunTcpStream;
-use crate::udp_nat::{build_dns_response_packet, parse_dns_query_packet};
+use crate::udp_nat::{
+    build_dns_response_packet, build_empty_noerror_dns_response, parse_dns_query_packet,
+};
 
 /// Routing decision resolved for one TUN flow.
 pub struct XoTunRouteDecision {
@@ -385,23 +387,57 @@ impl XoTunRouterBridge {
         Ok(Arc::from(relay))
     }
 
+    /// Resolve a Fake-IP destination back to its real `XoTargetAddr::Domain` for UDP NAT.
+    #[must_use]
+    pub fn resolve_fake_ip_target(&self, dst: SocketAddr) -> Option<XoTargetAddr> {
+        let snap = self.snapshot.load();
+        snap.dns
+            .fake_ip()
+            .lookup_domain(dst.ip())
+            .map(|dom| XoTargetAddr::Domain(dom, dst.port()))
+    }
+
     /// Fast-path intercept for UDP port 53 DNS packets.
     ///
     /// Returns `Ok(Some(response_dns_bytes))` when answered directly via `xo-dns`
-    /// (Fake-IP allocation or cached/live resolution).
+    /// (Fake-IP allocation, instant empty `NOERROR` for `AAAA` without Fake-IPv6
+    /// and for iOS `HTTPS`/type-65 / `SVCB` queries, or live resolution).
     pub async fn try_handle_dns_query(&self, payload: &[u8]) -> Result<Option<Vec<u8>>, XoError> {
         let Some((tx_id, domain, qtype)) = parse_dns_query_packet(payload) else {
-            return Ok(None);
+            return Ok(build_empty_noerror_dns_response(payload));
         };
         let snap = self.snapshot.load_full();
         if self.enable_fake_ip_dns {
-            let fake_ip = match qtype {
-                xo_dns::XoQueryType::A => snap.dns.fake_ip().allocate_v4(&domain)?.map(std::net::IpAddr::V4),
-                xo_dns::XoQueryType::Aaaa => snap.dns.fake_ip().allocate_v6(&domain)?.map(std::net::IpAddr::V6),
-            };
-            if let Some(ip) = fake_ip {
-                let pkt = build_dns_response_packet(tx_id, &domain, qtype, &[ip], 1)?;
-                return Ok(Some(pkt));
+            match qtype {
+                xo_dns::XoQueryType::A => {
+                    if let Some(ip) = snap.dns.fake_ip().allocate_v4(&domain)? {
+                        let pkt = build_dns_response_packet(
+                            tx_id,
+                            &domain,
+                            qtype,
+                            &[std::net::IpAddr::V4(ip)],
+                            1,
+                        )?;
+                        return Ok(Some(pkt));
+                    }
+                }
+                xo_dns::XoQueryType::Aaaa => {
+                    if let Some(ip) = snap.dns.fake_ip().allocate_v6(&domain)? {
+                        let pkt = build_dns_response_packet(
+                            tx_id,
+                            &domain,
+                            qtype,
+                            &[std::net::IpAddr::V6(ip)],
+                            1,
+                        )?;
+                        return Ok(Some(pkt));
+                    }
+                    // No Fake-IPv6 pool configured: return immediate empty NOERROR so iOS
+                    // Happy Eyeballs instantly uses the Fake-IPv4 A record without leaking
+                    // AAAA queries to local ISP DNS or stalling YouTube/Safari!
+                    let pkt = build_dns_response_packet(tx_id, &domain, qtype, &[], 1)?;
+                    return Ok(Some(pkt));
+                }
             }
         }
         let answer = snap.dns.resolve(&domain, qtype).await?;

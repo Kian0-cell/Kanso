@@ -164,16 +164,13 @@ impl XoUdpNatTable {
         self.recently_evicted.peek(key).is_some()
     }
 
-    /// Forward an outbound UDP packet through the Full-Cone table.
-    ///
-    /// - If `dst` matches another active mapping and `udp_hairpinning` is enabled,
-    ///   returns `Ok(Some(hairpinned_ip_pkt))` immediately without hitting any relay.
-    /// - Otherwise reuses the existing `(src_ip, src_port)` relay (EIM) or invokes
-    ///   `create_relay` once to establish a new session.
-    pub async fn send_packet<F, Fut>(
+    /// Forward an outbound UDP packet through the Full-Cone table with an optional
+    /// resolved `target_override` (e.g., real domain reverse-mapped from Fake-IP).
+    pub async fn send_packet_with_target<F, Fut>(
         &mut self,
         src: SocketAddr,
         dst: SocketAddr,
+        target_override: Option<XoTargetAddr>,
         payload: &[u8],
         create_relay: F,
     ) -> Result<Option<XoPacketBuf>, XoError>
@@ -207,13 +204,15 @@ impl XoUdpNatTable {
             }
         }
 
+        let is_fake_target = target_override.is_some();
+        let target = target_override.unwrap_or_else(|| XoTargetAddr::from_socket_addr(dst));
+
         // Reuse existing EIM mapping if present.
         if let Some(sess) = self.sessions.get_mut(&src_key) {
             let relay = Arc::clone(&sess.relay);
             sess.last_active = now;
             sess.packets_sent = sess.packets_sent.saturating_add(1);
             sess.bytes_up = sess.bytes_up.saturating_add(payload.len() as u64);
-            let target = XoTargetAddr::from_socket_addr(dst);
             relay.send_to(payload, &target).await?;
             return Ok(None);
         }
@@ -231,8 +230,14 @@ impl XoUdpNatTable {
             loop {
                 match reader_relay.recv_from(&mut buf).await {
                     Ok((n, remote_target)) => {
-                        let Some(remote_src) = remote_target.as_socket_addr() else {
-                            continue;
+                        // When the client addressed a Fake-IP, rewrite the return packet's
+                        // source IP back to that Fake-IP so the OS UDP socket accepts it.
+                        let remote_src = if is_fake_target {
+                            dst
+                        } else if let Some(sa) = remote_target.as_socket_addr() {
+                            sa
+                        } else {
+                            dst
                         };
                         let Some(slice) = buf.get(..n) else {
                             continue;
@@ -255,7 +260,6 @@ impl XoUdpNatTable {
         });
 
         let is_dns_short = dst.port() == 53;
-        let target = XoTargetAddr::from_socket_addr(dst);
         relay.send_to(payload, &target).await?;
 
         self.sessions.put(
@@ -274,6 +278,22 @@ impl XoUdpNatTable {
         );
         self.stats.created_total = self.stats.created_total.saturating_add(1);
         Ok(None)
+    }
+
+    /// Forward an outbound UDP packet through the Full-Cone table.
+    pub async fn send_packet<F, Fut>(
+        &mut self,
+        src: SocketAddr,
+        dst: SocketAddr,
+        payload: &[u8],
+        create_relay: F,
+    ) -> Result<Option<XoPacketBuf>, XoError>
+    where
+        F: FnOnce(XoUdpNatKey, SocketAddr) -> Fut,
+        Fut: std::future::Future<Output = Result<Arc<dyn XoUdpRelay>, XoError>>,
+    {
+        self.send_packet_with_target(src, dst, None, payload, create_relay)
+            .await
     }
 
     /// Record a DNS-53 fast-path interception metric.
@@ -463,6 +483,54 @@ pub fn parse_dns_query_packet(raw: &[u8]) -> Option<(u16, String, XoQueryType)> 
         _ => return None,
     };
     Some((tx_id, labels.join(".").to_ascii_lowercase(), qtype))
+}
+
+/// Build a valid RFC 1035 empty `NOERROR` DNS reply echoing the first question
+/// verbatim — used for iOS 17+ `HTTPS` (type 65), `SVCB` (type 64), and other
+/// non-A/AAAA queries so Apple's `CFNetwork` / YouTube never stalls waiting for
+/// Fake-IP DNS timeouts.
+pub fn build_empty_noerror_dns_response(raw: &[u8]) -> Option<Vec<u8>> {
+    if raw.len() < 17 {
+        return None;
+    }
+    let flags = u16::from_be_bytes([*raw.get(2)?, *raw.get(3)?]);
+    if (flags & 0xf800) != 0 {
+        return None;
+    }
+    let qdcount = u16::from_be_bytes([*raw.get(4)?, *raw.get(5)?]);
+    if qdcount == 0 {
+        return None;
+    }
+    let mut offset = 12usize;
+    loop {
+        let len_byte = *raw.get(offset)?;
+        offset = offset.checked_add(1)?;
+        if len_byte == 0 {
+            break;
+        }
+        if (len_byte & 0xc0) != 0 {
+            return None;
+        }
+        offset = offset.checked_add(usize::from(len_byte))?;
+        if offset > raw.len() {
+            return None;
+        }
+    }
+    let question_end = offset.checked_add(4)?;
+    let question_bytes = raw.get(12..question_end)?;
+
+    let mut resp = Vec::with_capacity(12 + question_bytes.len());
+    resp.extend_from_slice(raw.get(0..2)?); // tx_id
+    // QR=1, OPCODE=0, AA=0, TC=0, RD=preserve, RA=1, RCODE=0 (NOERROR)
+    let rd = flags & 0x0100;
+    let resp_flags: u16 = 0x8080 | rd;
+    resp.extend_from_slice(&resp_flags.to_be_bytes());
+    resp.extend_from_slice(&1u16.to_be_bytes()); // QDCOUNT = 1
+    resp.extend_from_slice(&0u16.to_be_bytes()); // ANCOUNT = 0
+    resp.extend_from_slice(&0u16.to_be_bytes()); // NSCOUNT = 0
+    resp.extend_from_slice(&0u16.to_be_bytes()); // ARCOUNT = 0
+    resp.extend_from_slice(question_bytes);
+    Some(resp)
 }
 
 /// Encode an RFC 1035 response packet containing resolved IPs (or Fake-IP).

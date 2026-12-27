@@ -1,0 +1,244 @@
+@import "tailwindcss";
+
+:root,
+html[data-theme="dark"] {
+  --canvas: #07080c;
+  --canvas-2: #0d0f16;
+  --surface: rgba(16, 18, 26, 0.78);
+  --surface-solid: #11131b;
+  --surface-hover: rgba(24, 27, 38, 0.9);
+  --surface-soft: rgba(255, 255, 255, 0.042);
+  --hairline: rgba(255, 255, 255, 0.082);
+  --hairline-strong: rgba(255, 255, 255, 0.17);
+  --grid-line: rgba(255, 255, 255, 0.028);
+  --text: #f4f6fb;
+  --text-2: #9ea6ba;
+  --text-3: #687086;
+  --accent: #7480ff;
+  --accent-2: #34d399;
+  --accent-3: #38bdf8;
+  --accent-4: #c084fc;
+  --accent-bg: rgba(116, 128, 255, 0.14);
+  --accent-glow: rgba(116, 128, 255, 0.34);
+  --good: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+  --edge-light: rgba(138, 150, 255, 0.52);
+  --card-shadow: 0 26px 70px -20px rgba(0, 0, 0, 0.65), inset 0 1px 0 rgba(255, 255, 255, 0.065);
+  color-scheme: dark;
+}
+
+html[data-theme="light"] {
+  --canvas: #f4f5f9;
+  --canvas-2: #eaedf5;
+  --surface: rgba(255, 255, 255, 0.86);
+  --surface-solid: #ffffff;
+  --surface-hover: rgba(255, 255, 255, 0.97);
+  --surface-soft: rgba(15, 23, 42, 0.042);
+  --hairline: rgba(15, 23, 42, 0.09);
+  --hairline-strong: rgba(15, 23, 42, 0.18);
+  --grid-line: rgba(15, 23, 42, 0.038);
+  --text: #0f121a;
+  --text-2: #4c5366;
+  --text-3: #7f879b;
+  --accent: #4f5bd5;
+  --accent-2: #059669;
+  --accent-3: #0284c7;
+  --accent-4: #9333ea;
+  --accent-bg: rgba(79, 91, 213, 0.1);
+  --accent-glow: rgba(79, 91, 213, 0.22);
+  --good: #059669;
+  --warn: #d97706;
+  --danger: #dc2626;
+  --edge-light: rgba(79, 91, 213, 0.48);
+  --card-shadow: 0 22px 58px -22px rgba(15, 23, 42, 0.13), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+  background-color: var(--canvas);
+}
+
+body {
+  margin: 0;
+  background-color: var(--canvas);
+  color: var(--text);
+  font-family: "SF Pro Display", "SF Pro Text", "Inter", "Segoe UI Variable Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  transition: background-color 0.38s cubic-bezier(0.22, 1, 0.36, 1), color 0.32s ease;
+}
+
+.mono,
+code {
+  font-family: "SF Mono", "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+code {
+  font-size: 0.84em;
+  padding: 2px 7px;
+  border-radius: 7px;
+  background: var(--surface-soft);
+  border: 1px solid var(--hairline);
+}
+
+/* Precision architectural grid + radial vignette */
+.kanso-grid-overlay {
+  background-image:
+    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
+  background-size: 52px 52px;
+  mask-image: radial-gradient(ellipse 88% 68% at 50% 8%, #000 32%, transparent 94%);
+  -webkit-mask-image: radial-gradient(ellipse 88% 68% at 50% 8%, #000 32%, transparent 94%);
+}
+
+/* Studio Matte Glass Panel */
+.kanso-glass {
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--card-shadow);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+}
+
+/* Hover.dev 1px Precision Edge-Light Mask (illuminates hairline border ONLY, zero muddy blob wash) */
+.kanso-edge-border {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.25px;
+  pointer-events: none;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+}
+
+/* OriginKit Orbiting Border Beam */
+@keyframes border-beam-spin {
+  from {
+    transform: translate(-50%, -50%) rotate(0deg);
+  }
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+.border-beam-wrap {
+  position: relative;
+  overflow: hidden;
+}
+
+.border-beam-ring {
+  position: absolute;
+  inset: -1px;
+  border-radius: inherit;
+  padding: 1.5px;
+  pointer-events: none;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  -webkit-mask-composite: xor;
+  opacity: 0.9;
+}
+
+.border-beam-spinner {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 240%;
+  aspect-ratio: 1;
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 262deg,
+    var(--accent) 304deg,
+    var(--accent-2) 338deg,
+    transparent 360deg
+  );
+  animation: border-beam-spin 6.5s linear infinite;
+}
+
+/* OriginKit Shimmer Sweep */
+@keyframes shimmer-sweep {
+  0% {
+    transform: translateX(-150%) skewX(-22deg);
+  }
+  100% {
+    transform: translateX(270%) skewX(-22deg);
+  }
+}
+
+.shimmer-sweep::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 42%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.22),
+    transparent
+  );
+  animation: shimmer-sweep 4.4s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+  pointer-events: none;
+}
+
+/* Awesmos Infinite Velocity Marquee */
+@keyframes kanso-marquee {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.kanso-marquee-track {
+  display: flex;
+  width: max-content;
+  animation: kanso-marquee 34s linear infinite;
+}
+
+.kanso-marquee-wrap:hover .kanso-marquee-track {
+  animation-play-state: paused;
+}
+
+.kanso-marquee-mask {
+  mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 8%, #000 92%, transparent);
+}
+
+/* Custom subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--hairline-strong);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .border-beam-spinner,
+  .shimmer-sweep::after,
+  .kanso-marquee-track {
+    animation: none !important;
+  }
+}

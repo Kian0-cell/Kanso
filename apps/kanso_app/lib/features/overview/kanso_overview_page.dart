@@ -12,6 +12,7 @@ import '../../state/kanso_models.dart';
 import '../../state/kanso_providers.dart';
 import '../../state/kanso_service_probe.dart';
 import 'widgets/kanso_traffic_ring_card.dart';
+import 'widgets/kanso_workbench_trend_card.dart';
 
 enum _LiveTableTab { active, recent, dns }
 
@@ -29,12 +30,14 @@ class KansoOverviewPage extends ConsumerStatefulWidget {
     required this.onOpenTimeline,
     required this.onOpenNodes,
     this.onOpenGroups,
+    this.onOpenCommandPalette,
   });
 
   final VoidCallback onOpenTrafficRanking;
   final VoidCallback onOpenTimeline;
   final VoidCallback onOpenNodes;
   final VoidCallback? onOpenGroups;
+  final VoidCallback? onOpenCommandPalette;
 
   @override
   ConsumerState<KansoOverviewPage> createState() => _KansoOverviewPageState();
@@ -282,6 +285,10 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
       state: state,
       onOpenRanking: widget.onOpenTrafficRanking,
     );
+    final trendCard = KansoWorkbenchTrendCard(
+      state: state,
+      onOpenInsights: widget.onOpenTrafficRanking,
+    );
     final quickActionsCard = _QuickActionsCard(
       testing: state.testingNodeHashes.isNotEmpty,
       reloading: state.isHotReloading,
@@ -328,7 +335,7 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
         96,
       ),
       children: <Widget>[
-        // Clean spacious page header (zero debug clutter, zero search box)
+        // BoardUI Studio Header with live Xo Kernel heartbeat pill + ⌘K trigger
         Row(
           children: <Widget>[
             Text(
@@ -336,14 +343,87 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
               style: KansoTypography.titlePage(t.textPrimary)
                   .copyWith(fontSize: 22, fontWeight: FontWeight.w700),
             ),
+            if (isWide) ...<Widget>[
+              const SizedBox(width: 10),
+              KansoShimmerBadge(
+                label: state.connectionState ==
+                        KansoConnectionVisualState.connected
+                    ? 'XO LIVE · gen ${state.activeGen}'
+                    : (state.connectionState ==
+                            KansoConnectionVisualState.connecting
+                        ? 'XO CONNECTING'
+                        : 'XO STANDBY'),
+                color: state.connectionState ==
+                        KansoConnectionVisualState.connected
+                    ? t.statusGood
+                    : (state.connectionState ==
+                            KansoConnectionVisualState.connecting
+                        ? t.statusWarn
+                        : t.textTertiary),
+                active: state.connectionState ==
+                    KansoConnectionVisualState.connected,
+                motionTier: state.settings.motionTier,
+                leading: KansoPulseDot(
+                  size: 5.5,
+                  active: state.connectionState ==
+                          KansoConnectionVisualState.connected ||
+                      state.connectionState ==
+                          KansoConnectionVisualState.connecting,
+                  color: state.connectionState ==
+                          KansoConnectionVisualState.connected
+                      ? t.statusGood
+                      : (state.connectionState ==
+                              KansoConnectionVisualState.connecting
+                          ? t.statusWarn
+                          : t.textTertiary),
+                  motionTier: state.settings.motionTier,
+                ),
+              ),
+            ],
             if (showMemCapsule) ...<Widget>[
-              const SizedBox(width: KansoSpacing.s12),
+              const SizedBox(width: KansoSpacing.s8),
               KansoRuleChip(
                 label: '内存 ${formatKansoBytes(state.memBytes)}',
                 tone: KansoStatusKind.warn,
               ),
             ],
             const Spacer(),
+            if (isWide && widget.onOpenCommandPalette != null) ...<Widget>[
+              KansoAnimatedPress(
+                onTap: widget.onOpenCommandPalette,
+                child: Container(
+                  height: 32,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: t.surface,
+                    borderRadius: BorderRadius.circular(KansoRadii.pill),
+                    border: Border.all(
+                      color: t.borderHairline,
+                      width: KansoRadii.hairlineWidth(context),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Icon(Icons.search_rounded, size: 14, color: t.accent),
+                      const SizedBox(width: 5),
+                      Text(
+                        '指令',
+                        style: KansoTypography.bodySecondary(t.textSecondary)
+                            .copyWith(fontSize: 11.5),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Ctrl+K',
+                        style: KansoTypography.codeMono(t.textTertiary)
+                            .copyWith(fontSize: 10),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+            ],
             _DockIconButton(
               icon: state.testingNodeHashes.isNotEmpty
                   ? Icons.hourglass_top_rounded
@@ -495,6 +575,14 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
               ),
             ),
           ),
+          const SizedBox(height: 14),
+
+          // Band 5: Website Workbench EvilCharts Hatched Bar / Live Spline Trend Card
+          KansoEntranceTransition(
+            index: 4,
+            motionTier: state.settings.motionTier,
+            child: trendCard,
+          ),
         ] else ...<Widget>[
           KansoEntranceTransition(
             index: 0,
@@ -541,6 +629,8 @@ class _KansoOverviewPageState extends ConsumerState<KansoOverviewPage> {
           memoryCard,
           const SizedBox(height: KansoSpacing.s12),
           trafficRingCard,
+          const SizedBox(height: KansoSpacing.s12),
+          trendCard,
           const SizedBox(height: KansoSpacing.s12),
           tableCard,
           const SizedBox(height: KansoSpacing.s12),
@@ -726,7 +816,24 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                     ],
                   ],
                 ),
-                const SizedBox(height: KansoSpacing.s16),
+                const SizedBox(height: KansoSpacing.s12),
+                // OriginKit live luminous data conduit beam
+                KansoDataBeam(
+                  active: isConnected || isConnecting,
+                  inboundLabel: state.settings.useTunMode
+                      ? 'Wintun TUN'
+                      : 'Mix ${state.settings.localMixedPort}',
+                  engineLabel: state.runMode == KansoRunMode.global
+                      ? 'GLOBAL'
+                      : (state.runMode == KansoRunMode.direct
+                          ? 'DIRECT'
+                          : 'XORULE'),
+                  outboundLabel: state.runMode == KansoRunMode.direct
+                      ? 'DIRECT'
+                      : (state.activeNodeName ?? '未选节点'),
+                  motionTier: state.settings.motionTier,
+                ),
+                const SizedBox(height: KansoSpacing.s12),
                 Row(
                   children: <Widget>[
                     SizedBox(
@@ -843,7 +950,24 @@ class _HeroIpCardState extends State<_HeroIpCard> {
                     ),
                   ],
                 ),
-                const SizedBox(height: KansoSpacing.s16),
+                const SizedBox(height: KansoSpacing.s12),
+                // OriginKit live luminous data conduit beam
+                KansoDataBeam(
+                  active: isConnected || isConnecting,
+                  inboundLabel: state.settings.useTunMode
+                      ? 'Wintun TUN'
+                      : 'Mix ${state.settings.localMixedPort}',
+                  engineLabel: state.runMode == KansoRunMode.global
+                      ? 'GLOBAL'
+                      : (state.runMode == KansoRunMode.direct
+                          ? 'DIRECT'
+                          : 'XORULE'),
+                  outboundLabel: state.runMode == KansoRunMode.direct
+                      ? 'DIRECT'
+                      : (state.activeNodeName ?? '未选节点'),
+                  motionTier: state.settings.motionTier,
+                ),
+                const SizedBox(height: KansoSpacing.s12),
                 Row(
                   children: <Widget>[
                     Expanded(
@@ -1712,7 +1836,7 @@ class _MemoryCard extends StatelessWidget {
   }
 }
 
-class _LiveConnectionTableCard extends StatelessWidget {
+class _LiveConnectionTableCard extends StatefulWidget {
   const _LiveConnectionTableCard({
     required this.tab,
     required this.onTabChanged,
@@ -1730,6 +1854,20 @@ class _LiveConnectionTableCard extends StatelessWidget {
   final List<KansoTimelineRow> recentEvents;
   final List<KansoDnsEvent> dnsQueries;
   final VoidCallback onOpenAll;
+
+  @override
+  State<_LiveConnectionTableCard> createState() =>
+      _LiveConnectionTableCardState();
+}
+
+class _LiveConnectionTableCardState extends State<_LiveConnectionTableCard> {
+  int? _expandedEventId;
+
+  String _fmtStageUs(int us) {
+    if (us <= 0) return '0 ms';
+    if (us < 1000) return '$us µs';
+    return '${(us / 1000).toStringAsFixed(1)} ms';
+  }
 
   void _openEventDetail(BuildContext context, KansoTimelineRow row) {
     final t = context.kanso;
@@ -1779,9 +1917,11 @@ class _LiveConnectionTableCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.kanso;
-    final activeRows = activeConnList.take(8).toList(growable: false);
-    final recentRows = recentEvents.take(8).toList(growable: false);
-    final dnsRows = dnsQueries.take(8).toList(growable: false);
+    final tab = widget.tab;
+    final activeConns = widget.activeConns;
+    final activeRows = widget.activeConnList.take(8).toList(growable: false);
+    final recentRows = widget.recentEvents.take(8).toList(growable: false);
+    final dnsRows = widget.dnsQueries.take(8).toList(growable: false);
     final isEmpty = switch (tab) {
       _LiveTableTab.active => activeRows.isEmpty,
       _LiveTableTab.recent => recentRows.isEmpty,
@@ -1799,28 +1939,28 @@ class _LiveConnectionTableCard extends StatelessWidget {
                 label: '实时连接',
                 count: activeConns,
                 selected: tab == _LiveTableTab.active,
-                onTap: () => onTabChanged(_LiveTableTab.active),
+                onTap: () => widget.onTabChanged(_LiveTableTab.active),
               ),
               const SizedBox(width: 6),
               KansoFilterPill(
                 label: '最近请求',
-                count: recentEvents.length,
+                count: widget.recentEvents.length,
                 selected: tab == _LiveTableTab.recent,
-                onTap: () => onTabChanged(_LiveTableTab.recent),
+                onTap: () => widget.onTabChanged(_LiveTableTab.recent),
               ),
               const SizedBox(width: 6),
               KansoFilterPill(
                 label: 'DNS 查询',
-                count: dnsQueries.length,
+                count: widget.dnsQueries.length,
                 selected: tab == _LiveTableTab.dns,
-                onTap: () => onTabChanged(_LiveTableTab.dns),
+                onTap: () => widget.onTabChanged(_LiveTableTab.dns),
               ),
               const Spacer(),
               KansoActionButton(
                 label: '洞察',
                 icon: Icons.north_east_rounded,
                 height: 28,
-                onPressed: onOpenAll,
+                onPressed: widget.onOpenAll,
               ),
             ],
           ),
@@ -2028,68 +2168,164 @@ class _LiveConnectionTableCard extends StatelessWidget {
             ]
           else
             for (var i = 0; i < recentRows.length; i++) ...<Widget>[
-              InkWell(
-                onTap: () => _openEventDetail(context, recentRows[i]),
-                borderRadius: BorderRadius.circular(8),
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-                  child: Row(
+              Builder(
+                builder: (context) {
+                  final row = recentRows[i];
+                  final isExpanded = _expandedEventId == row.eventId;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      Expanded(
-                        flex: 3,
-                        child: Text(
-                          recentRows[i].targetDisplay,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.codeMono(t.textPrimary)
-                              .copyWith(fontSize: 12),
+                      KansoInteractiveRow(
+                        selected: isExpanded,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 9,
+                        ),
+                        onTap: () => setState(() {
+                          _expandedEventId = isExpanded ? null : row.eventId;
+                        }),
+                        child: Row(
+                          children: <Widget>[
+                            Expanded(
+                              flex: 3,
+                              child: Row(
+                                children: <Widget>[
+                                  AnimatedRotation(
+                                    turns: isExpanded ? 0.25 : 0.0,
+                                    duration: const Duration(milliseconds: 180),
+                                    curve: KansoMotion.curveEaseOut,
+                                    child: Icon(
+                                      Icons.chevron_right_rounded,
+                                      size: 14,
+                                      color: isExpanded
+                                          ? t.accent
+                                          : t.textTertiary,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      row.targetDisplay,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: KansoTypography.codeMono(
+                                        t.textPrimary,
+                                      ).copyWith(fontSize: 12),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SizedBox(
+                              width: 82,
+                              child: Text(
+                                row.inboundProto,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KansoTypography.codeMono(t.textSecondary)
+                                    .copyWith(fontSize: 11),
+                              ),
+                            ),
+                            Expanded(
+                              flex: 2,
+                              child: Text(
+                                row.outboundLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: KansoTypography.bodySecondary(
+                                  row.endReason == 'normal'
+                                      ? t.accent
+                                      : t.statusWarn,
+                                ).copyWith(fontSize: 12),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 72,
+                              child: Text(
+                                formatKansoBytes(row.bytesDown),
+                                textAlign: TextAlign.right,
+                                style: KansoTypography.codeMono(t.textSecondary)
+                                    .copyWith(fontSize: 11.5),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 72,
+                              child: Text(
+                                formatKansoBytes(row.bytesUp),
+                                textAlign: TextAlign.right,
+                                style: KansoTypography.codeMono(t.textSecondary)
+                                    .copyWith(fontSize: 11.5),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      SizedBox(
-                        width: 82,
-                        child: Text(
-                          recentRows[i].inboundProto,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.codeMono(t.textSecondary)
-                              .copyWith(fontSize: 11),
-                        ),
-                      ),
-                      Expanded(
-                        flex: 2,
-                        child: Text(
-                          recentRows[i].outboundLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: KansoTypography.bodySecondary(
-                            recentRows[i].endReason == 'normal'
-                                ? t.accent
-                                : t.statusWarn,
-                          ).copyWith(fontSize: 12),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 72,
-                        child: Text(
-                          formatKansoBytes(recentRows[i].bytesDown),
-                          textAlign: TextAlign.right,
-                          style: KansoTypography.codeMono(t.textSecondary)
-                              .copyWith(fontSize: 11.5),
-                        ),
-                      ),
-                      SizedBox(
-                        width: 72,
-                        child: Text(
-                          formatKansoBytes(recentRows[i].bytesUp),
-                          textAlign: TextAlign.right,
-                          style: KansoTypography.codeMono(t.textSecondary)
-                              .copyWith(fontSize: 11.5),
+                      // Inline X-Ray 4-stage timing inspector (`WorkbenchView` parity)
+                      AnimatedCrossFade(
+                        duration: const Duration(milliseconds: 220),
+                        sizeCurve: KansoMotion.curveEaseOut,
+                        crossFadeState: isExpanded
+                            ? CrossFadeState.showSecond
+                            : CrossFadeState.showFirst,
+                        firstChild: const SizedBox.shrink(),
+                        secondChild: Container(
+                          margin: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: t.surfaceSubtle,
+                            borderRadius:
+                                BorderRadius.circular(KansoRadii.inner),
+                            border: Border.all(
+                              color: t.borderHairline,
+                              width: KansoRadii.hairlineWidth(context),
+                            ),
+                          ),
+                          child: Row(
+                            children: <Widget>[
+                              Expanded(
+                                child: Wrap(
+                                  spacing: 12,
+                                  runSpacing: 6,
+                                  children: <Widget>[
+                                    for (final st in row.stages.take(4))
+                                      Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: <Widget>[
+                                          Text(
+                                            st.label,
+                                            style: KansoTypography.badgeMicro(
+                                              t.textTertiary,
+                                            ).copyWith(fontSize: 9.5),
+                                          ),
+                                          Text(
+                                            _fmtStageUs(st.durationMicros),
+                                            style: KansoTypography.codeMono(
+                                              t.accent,
+                                            ).copyWith(
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              KansoActionButton(
+                                label: '瀑布图',
+                                icon: Icons.waterfall_chart_rounded,
+                                height: 26,
+                                onPressed: () => _openEventDetail(context, row),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ],
-                  ),
-                ),
+                  );
+                },
               ),
               if (i < recentRows.length - 1)
                 Divider(height: 1, color: t.borderHairline),

@@ -257,7 +257,21 @@ class _StatusOrbPainter extends CustomPainter {
     );
     canvas.restore();
 
-    // 3. Rotating outer energy filament arcs
+    // 3. Rotating outer energy filament arcs + DotOrbit micro-satellites (`orbui.dev` + `shaders.paper.design`)
+    if (isLive) {
+      final orbitR = r * 0.95;
+      for (var i = 0; i < 3; i++) {
+        final theta = angle * (i == 1 ? -1.4 : 1.0) + (i * math.pi * 2 / 3);
+        final sat = center +
+            Offset(orbitR * math.cos(theta), orbitR * math.sin(theta));
+        final satColor = i == 0 ? primary : (i == 1 ? secondary : tertiary);
+        canvas.drawCircle(
+          sat,
+          i == 0 ? 2.1 : 1.5,
+          Paint()..color = satColor.withValues(alpha: 0.9),
+        );
+      }
+    }
     final arcRadius = coreR + 3.0;
     final arcRect = Rect.fromCircle(center: center, radius: arcRadius);
     if (state == KansoConnectionVisualState.connecting) {
@@ -776,22 +790,29 @@ class _KansoShimmerBadgeState extends State<KansoShimmerBadge>
   }
 }
 
-/// Directional shared-axis + depth-scale page transition (`transitions.dev` inspired).
+/// Per-page signature transitions (`transitions.dev` inspired).
 ///
-/// Renders outgoing and incoming pages simultaneously in a stack:
-/// - Incoming page emerges from depth (`scale 0.972 -> 1.0`, directional glide, fade-in).
-/// - Outgoing page recedes cleanly (`scale 1.0 -> 0.978`, opposite glide, fade-out).
+/// Each page index gets its own distinct spatial entrance choreography so
+/// switching destinations feels tangible and intentional:
+/// - `0` (总览): Aperture focus zoom (`scale 0.962 -> 1.0`, upward glide)
+/// - `1` (节点): Horizontal shared-axis deck slide
+/// - `2` (策略组): Blueprint 3D perspective unfold (`rotateX` axial settle)
+/// - `3` (洞察): Tactical telemetry diagonal sweep
+/// - `4` (扩展): Radial portal bloom (`scale 0.935 -> 1.0`)
+/// - `5` (设置): Precision vault drop-in
 class KansoPageTransition extends StatelessWidget {
   const KansoPageTransition({
     super.key,
     required this.childKey,
     required this.child,
+    this.pageIndex = 0,
     this.direction = 1,
     this.motionTier = KansoMotionTier.standard,
   });
 
   final Key childKey;
   final Widget child;
+  final int pageIndex;
   /// `1` for forward navigation (e.g. tab 0 -> 2), `-1` for backward (tab 2 -> 0).
   final int direction;
   final KansoMotionTier motionTier;
@@ -800,7 +821,7 @@ class KansoPageTransition extends StatelessWidget {
   Widget build(BuildContext context) {
     final dur = KansoMotion.effectiveDuration(
       context,
-      const Duration(milliseconds: 340),
+      const Duration(milliseconds: 360),
       tier: motionTier,
     );
     if (dur == Duration.zero) {
@@ -809,7 +830,8 @@ class KansoPageTransition extends StatelessWidget {
     final dir = direction >= 0 ? 1.0 : -1.0;
     return AnimatedSwitcher(
       duration: dur,
-      reverseDuration: Duration(milliseconds: (dur.inMilliseconds * 0.72).round()),
+      reverseDuration:
+          Duration(milliseconds: (dur.inMilliseconds * 0.68).round()),
       switchInCurve: const Cubic(0.16, 1.0, 0.3, 1.0),
       switchOutCurve: Curves.easeInCubic,
       layoutBuilder: (currentChild, previousChildren) {
@@ -823,31 +845,460 @@ class KansoPageTransition extends StatelessWidget {
       },
       transitionBuilder: (widget, animation) {
         final isIncoming = widget.key == childKey;
-        final slideTween = isIncoming
-            ? Tween<Offset>(
-                begin: Offset(0, 0.048 * dir),
-                end: Offset.zero,
-              )
-            : Tween<Offset>(
-                begin: Offset(0, -0.026 * dir),
-                end: Offset.zero,
-              );
-        final scaleTween = isIncoming
-            ? Tween<double>(begin: 0.968, end: 1.0)
-            : Tween<double>(begin: 0.978, end: 1.0);
-        return FadeTransition(
-          opacity: animation,
-          child: SlideTransition(
-            position: slideTween.animate(animation),
-            child: ScaleTransition(
-              scale: scaleTween.animate(animation),
-              child: widget,
-            ),
-          ),
+        final idx = pageIndex.clamp(0, 5);
+        return AnimatedBuilder(
+          animation: animation,
+          child: widget,
+          builder: (context, child) {
+            final v = animation.value;
+            final inv = 1.0 - v;
+            double dx = 0;
+            double dy = 0;
+            double scale = 1.0;
+            double tiltX = 0.0;
+
+            if (isIncoming) {
+              switch (idx) {
+                case 0: // Overview: Aperture focus zoom
+                  dy = 14.0 * inv;
+                  scale = 0.962 + 0.038 * v;
+                case 1: // Nodes: Horizontal shared-axis deck slide
+                  dx = 26.0 * dir * inv;
+                  scale = 0.982 + 0.018 * v;
+                case 2: // Groups: 3D Blueprint unfold
+                  dy = 18.0 * inv;
+                  scale = 0.974 + 0.026 * v;
+                  tiltX = 0.065 * inv;
+                case 3: // Insights: Tactical telemetry diagonal sweep
+                  dx = 18.0 * dir * inv;
+                  dy = 12.0 * inv;
+                  scale = 0.976 + 0.024 * v;
+                case 4: // Extensions: Radial portal bloom
+                  scale = 0.935 + 0.065 * v;
+                default: // Settings: Precision vault drop-in
+                  dy = -14.0 * inv;
+                  scale = 0.98 + 0.02 * v;
+              }
+            } else {
+              dy = -10.0 * dir * inv;
+              scale = 0.98 + 0.02 * v;
+            }
+
+            final m = Matrix4.identity()
+              ..setEntry(3, 2, 0.0009)
+              ..translateByDouble(dx, dy, 0.0, 1.0)
+              ..rotateX(tiltX)
+              ..scaleByDouble(scale, scale, 1.0, 1.0);
+
+            return Opacity(
+              opacity: v.clamp(0.0, 1.0),
+              child: Transform(
+                alignment: Alignment.topCenter,
+                transform: m,
+                child: child,
+              ),
+            );
+          },
         );
       },
       child: KeyedSubtree(key: childKey, child: child),
     );
+  }
+}
+
+/// Floating route-change HUD capsule + top luminous sweep bar (`transitions.dev`).
+/// Briefly shows the destination index & title on page switch, then fades away.
+class KansoRouteTransitionHud extends StatefulWidget {
+  const KansoRouteTransitionHud({
+    super.key,
+    required this.transitionTick,
+    required this.indexLabel,
+    required this.title,
+    required this.subtitle,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final int transitionTick;
+  final String indexLabel;
+  final String title;
+  final String subtitle;
+  final KansoMotionTier motionTier;
+
+  @override
+  State<KansoRouteTransitionHud> createState() =>
+      _KansoRouteTransitionHudState();
+}
+
+class _KansoRouteTransitionHudState extends State<KansoRouteTransitionHud>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 820),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant KansoRouteTransitionHud oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.transitionTick != widget.transitionTick &&
+        widget.transitionTick > 0) {
+      final disabled = widget.motionTier == KansoMotionTier.none ||
+          MediaQuery.disableAnimationsOf(context);
+      if (!disabled) {
+        _ctrl.forward(from: 0.0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (context, _) {
+          final v = _ctrl.value;
+          if (v <= 0.001 || v >= 0.999) return const SizedBox.shrink();
+          // Smooth in (0..0.22), hold (0.22..0.72), fade out (0.72..1.0)
+          final opacity = v < 0.22
+              ? (v / 0.22)
+              : (v < 0.72 ? 1.0 : ((1.0 - v) / 0.28));
+          final yOffset = v < 0.22
+              ? -10.0 * (1.0 - v / 0.22)
+              : (v >= 0.72 ? -8.0 * ((v - 0.72) / 0.28) : 0.0);
+          final sweepFrac = (v / 0.78).clamp(0.0, 1.0);
+          final sweepAlpha = v < 0.78 ? (1.0 - sweepFrac * 0.85) : 0.0;
+
+          return Stack(
+            children: <Widget>[
+              // Top 2px luminous sweep pulse
+              if (sweepAlpha > 0.01)
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: sweepFrac,
+                    child: Container(
+                      height: 2,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: <Color>[
+                            t.accent.withValues(alpha: sweepAlpha),
+                            t.statusGood.withValues(alpha: sweepAlpha),
+                            t.chartDownload.withValues(alpha: sweepAlpha),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              // Floating compact destination HUD badge
+              Positioned(
+                top: 10,
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: Opacity(
+                    opacity: opacity.clamp(0.0, 1.0),
+                    child: Transform.translate(
+                      offset: Offset(0, yOffset),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: t.surfaceElevated.withValues(alpha: 0.94),
+                          borderRadius: BorderRadius.circular(KansoRadii.pill),
+                          border: Border.all(
+                            color: t.borderHairline,
+                            width: 1,
+                          ),
+                          boxShadow: <BoxShadow>[
+                            BoxShadow(
+                              color: KansoColors.clearGlassScrim.withValues(
+                                alpha: t.isDark ? 0.36 : 0.1,
+                              ),
+                              blurRadius: 18,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 1.5,
+                              ),
+                              decoration: BoxDecoration(
+                                color: t.accent,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                widget.indexLabel,
+                                style: KansoTypography.badgeMicro(t.onAccent)
+                                    .copyWith(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              widget.title,
+                              style: KansoTypography.bodyPrimary(t.textPrimary)
+                                  .copyWith(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              widget.subtitle,
+                              style: KansoTypography.codeMono(t.textTertiary)
+                                  .copyWith(fontSize: 10),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// Animated luminous data conduit beam (`originkit.dev` inspired) visualizing
+/// live packet traversal from inbound -> XORULE mmap -> encrypted outbound.
+class KansoDataBeam extends StatefulWidget {
+  const KansoDataBeam({
+    super.key,
+    required this.active,
+    required this.inboundLabel,
+    required this.engineLabel,
+    required this.outboundLabel,
+    this.motionTier = KansoMotionTier.standard,
+  });
+
+  final bool active;
+  final String inboundLabel;
+  final String engineLabel;
+  final String outboundLabel;
+  final KansoMotionTier motionTier;
+
+  @override
+  State<KansoDataBeam> createState() => _KansoDataBeamState();
+}
+
+class _KansoDataBeamState extends State<KansoDataBeam>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(covariant KansoDataBeam oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active ||
+        oldWidget.motionTier != widget.motionTier) {
+      _sync();
+    }
+  }
+
+  void _sync() {
+    final disabled = widget.motionTier == KansoMotionTier.none ||
+        MediaQuery.disableAnimationsOf(context);
+    if (widget.active && !disabled) {
+      if (!_ctrl.isAnimating) _ctrl.repeat();
+    } else {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.kanso;
+    return SizedBox(
+      height: 28,
+      child: Stack(
+        alignment: Alignment.center,
+        children: <Widget>[
+          Positioned.fill(
+            left: 24,
+            right: 24,
+            child: AnimatedBuilder(
+              animation: _ctrl,
+              builder: (context, _) {
+                return CustomPaint(
+                  painter: _DataBeamPainter(
+                    phase: _ctrl.value,
+                    active: widget.active,
+                    primary: t.accent,
+                    secondary: t.statusGood,
+                    trackColor: t.borderHairline,
+                  ),
+                );
+              },
+            ),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: <Widget>[
+              Flexible(
+                child: _beamPill(context, widget.inboundLabel, t.textSecondary),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: _beamPill(
+                  context,
+                  widget.engineLabel,
+                  widget.active ? t.accent : t.textTertiary,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: _beamPill(
+                  context,
+                  widget.outboundLabel,
+                  widget.active ? t.statusGood : t.textTertiary,
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _beamPill(BuildContext context, String text, Color dotColor) {
+    final t = context.kanso;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
+      decoration: BoxDecoration(
+        color: t.surface,
+        borderRadius: BorderRadius.circular(KansoRadii.inner),
+        border: Border.all(color: t.borderHairline, width: 0.9),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          Container(
+            width: 5.5,
+            height: 5.5,
+            decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 4),
+          Flexible(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: KansoTypography.codeMono(t.textPrimary)
+                  .copyWith(fontSize: 10, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DataBeamPainter extends CustomPainter {
+  const _DataBeamPainter({
+    required this.phase,
+    required this.active,
+    required this.primary,
+    required this.secondary,
+    required this.trackColor,
+  });
+
+  final double phase;
+  final bool active;
+  final Color primary;
+  final Color secondary;
+  final Color trackColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final trackPaint = Paint()
+      ..color = trackColor
+      ..strokeWidth = 1.2
+      ..style = PaintingStyle.stroke;
+
+    // Dashed base rail
+    for (var x = 0.0; x < size.width; x += 8.0) {
+      canvas.drawLine(
+        Offset(x, y),
+        Offset((x + 4.0).clamp(0.0, size.width), y),
+        trackPaint,
+      );
+    }
+
+    if (!active || size.width <= 12) return;
+    final headX = -size.width * 0.25 + phase * (size.width * 1.5);
+    final beamW = size.width * 0.28;
+    final beamRect = Rect.fromLTWH(headX - beamW, y - 2, beamW, 4);
+    final beamPaint = Paint()
+      ..strokeWidth = 2.2
+      ..strokeCap = StrokeCap.round
+      ..shader = LinearGradient(
+        colors: <Color>[
+          primary.withValues(alpha: 0.0),
+          primary.withValues(alpha: 0.95),
+          secondary.withValues(alpha: 0.95),
+        ],
+      ).createShader(beamRect);
+    canvas.drawLine(
+      Offset((headX - beamW).clamp(0.0, size.width), y),
+      Offset(headX.clamp(0.0, size.width), y),
+      beamPaint,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DataBeamPainter oldDelegate) {
+    return oldDelegate.phase != phase || oldDelegate.active != active;
   }
 }
 

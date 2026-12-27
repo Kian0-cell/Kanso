@@ -41,6 +41,7 @@ class _KansoSolidCardState extends State<KansoSolidCard>
     with SingleTickerProviderStateMixin {
   bool _hovered = false;
   bool _pressed = false;
+  Offset? _hoverPos;
   AnimationController? _beamCtrl;
 
   @override
@@ -141,9 +142,12 @@ class _KansoSolidCardState extends State<KansoSolidCard>
         widget.selected || (_hovered && widget.onTap != null);
 
     final innerContent = Padding(padding: widget.padding, child: widget.child);
-    final cardContent = (widget.enableBorderBeam && _beamCtrl != null && !disableAnim) ||
+    final hasEdgeOverlay =
+        (widget.enableBorderBeam && _beamCtrl != null && !disableAnim) ||
+            (!disableAnim && _hoverPos != null) ||
             widget.onTap != null ||
-            widget.selected
+            widget.selected;
+    final cardContent = hasEdgeOverlay
         ? ClipRRect(
             borderRadius: BorderRadius.circular(widget.borderRadius),
             child: Stack(
@@ -169,6 +173,20 @@ class _KansoSolidCardState extends State<KansoSolidCard>
                     ),
                   ),
                 innerContent,
+                // Hover.dev 1.35px precision edge-light perimeter tracking (zero interior wash)
+                if (!disableAnim && _hoverPos != null)
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _EdgeLightBorderPainter(
+                          cursor: _hoverPos!,
+                          color: accentTint,
+                          borderRadius: widget.borderRadius,
+                          isDark: t.isDark,
+                        ),
+                      ),
+                    ),
+                  ),
                 // Hover.dev / BoardUI crisp top luminous accent hairline (zero cloudy blob)
                 Positioned(
                   top: 0,
@@ -204,18 +222,32 @@ class _KansoSolidCardState extends State<KansoSolidCard>
         : innerContent;
 
     if (widget.onTap == null) {
-      return Container(
-        decoration: decoration,
-        child: cardContent,
+      return MouseRegion(
+        onHover: disableAnim
+            ? null
+            : (e) => setState(() => _hoverPos = e.localPosition),
+        onExit: disableAnim
+            ? null
+            : (_) {
+                if (_hoverPos != null) setState(() => _hoverPos = null);
+              },
+        child: Container(
+          decoration: decoration,
+          child: cardContent,
+        ),
       );
     }
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
+      onHover: disableAnim
+          ? null
+          : (e) => setState(() => _hoverPos = e.localPosition),
       onExit: (_) => setState(() {
         _hovered = false;
         _pressed = false;
+        _hoverPos = null;
       }),
       child: GestureDetector(
         onTapDown: (_) => setState(() => _pressed = true),
@@ -244,6 +276,51 @@ class _KansoSolidCardState extends State<KansoSolidCard>
         ),
       ),
     );
+  }
+}
+
+class _EdgeLightBorderPainter extends CustomPainter {
+  const _EdgeLightBorderPainter({
+    required this.cursor,
+    required this.color,
+    required this.borderRadius,
+    required this.isDark,
+  });
+
+  final Offset cursor;
+  final Color color;
+  final double borderRadius;
+  final bool isDark;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 4 || size.height <= 4) return;
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(
+      rect.deflate(0.75),
+      Radius.circular((borderRadius - 0.75).clamp(2.0, borderRadius)),
+    );
+    const radius = 190.0;
+    final shaderRect = Rect.fromCircle(center: cursor, radius: radius);
+    final paint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.35
+      ..shader = RadialGradient(
+        colors: <Color>[
+          color.withValues(alpha: isDark ? 0.68 : 0.52),
+          color.withValues(alpha: isDark ? 0.22 : 0.14),
+          color.withValues(alpha: 0.0),
+        ],
+        stops: const <double>[0.0, 0.45, 1.0],
+      ).createShader(shaderRect);
+    canvas.drawRRect(rrect, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _EdgeLightBorderPainter oldDelegate) {
+    return oldDelegate.cursor != cursor ||
+        oldDelegate.color != color ||
+        oldDelegate.isDark != isDark;
   }
 }
 

@@ -117,7 +117,8 @@ abstract class KansoCoreBridge {
   Future<void> applySystemProxy({
     required bool enable,
     required String server,
-    String bypassList = 'localhost;127.*;10.*;172.16.*;192.168.*;<local>',
+    String bypassList =
+        '<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*',
   });
   Future<KansoSimResult> simulateRule({
     required String runtimeBinPath,
@@ -222,7 +223,8 @@ class KansoUnboundBridge implements KansoCoreBridge {
   Future<void> applySystemProxy({
     required bool enable,
     required String server,
-    String bypassList = 'localhost;127.*;10.*;172.16.*;192.168.*;<local>',
+    String bypassList =
+        '<local>;localhost;127.*;10.*;172.16.*;172.17.*;172.18.*;172.19.*;172.20.*;172.21.*;172.22.*;172.23.*;172.24.*;172.25.*;172.26.*;172.27.*;172.28.*;172.29.*;172.30.*;172.31.*;192.168.*',
   }) async {}
 
   @override
@@ -476,8 +478,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         final port = mode == KansoRunMode.direct ? 0 : state.settings.localMixedPort;
-        unawaited(refreshIpInfo(proxyPortOverride: port));
-        unawaited(probeServices(proxyPortOverride: port));
+        unawaited(_refreshIpThenServices(proxyPortOverride: port));
       }
     }
   }
@@ -539,11 +540,12 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
     final httpPort = state.settings.localMixedPort;
     final socksPort = httpPort + 1;
+    final sanitizedJson = node.sanitizedNodeJson(
+      enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+    );
     try {
       final started = await bridge.startProxy(
-        nodeJson: node.sanitizedNodeJson(
-          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
-        ),
+        nodeJson: sanitizedJson,
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
@@ -554,6 +556,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
 
       var sysProxyOn = state.systemProxyEnabled;
       if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+        unawaited(_syncActiveNodeToSharedDir(sanitizedJson));
         await bridge.applySystemProxy(
           enable: true,
           server: '127.0.0.1:${started.httpPort}',
@@ -565,9 +568,6 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
           KansoRunMode.global => 1,
           KansoRunMode.direct => 2,
         };
-        final sanitizedJson = node.sanitizedNodeJson(
-          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
-        );
         final vpnRes = await KansoPlatformBridge.startIosVpnTunnel(
           sharedDir: state.storageInfo?.sharedExchangeDir ?? '',
           nodeJson: sanitizedJson,
@@ -622,8 +622,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         clearBanner: true,
       );
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
-        unawaited(refreshIpInfo(proxyPortOverride: started.httpPort));
-        unawaited(probeServices(proxyPortOverride: started.httpPort));
+        unawaited(_refreshIpThenServices(proxyPortOverride: started.httpPort));
         if (node.nodeJson.isNotEmpty) {
           unawaited(probeNode(node, measureSpeed: false));
         }
@@ -660,15 +659,19 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       return null;
     }
     state = state.copyWith(isHotReloading: true);
+    final sanitizedJson = node.sanitizedNodeJson(
+      enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+    );
     try {
       final res = await bridge.hotReloadProxy(
-        nodeJson: node.sanitizedNodeJson(
-          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
-        ),
+        nodeJson: sanitizedJson,
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
       );
+      if (!kIsWeb && Platform.isWindows) {
+        unawaited(_syncActiveNodeToSharedDir(sanitizedJson));
+      }
       state = state.copyWith(
         isHotReloading: false,
         activeGen: res.compileGen,
@@ -698,8 +701,7 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
       }
       if (!kIsWeb && !Platform.environment.containsKey('FLUTTER_TEST')) {
         final httpPort = state.settings.localMixedPort;
-        unawaited(refreshIpInfo(proxyPortOverride: httpPort));
-        unawaited(probeServices(proxyPortOverride: httpPort));
+        unawaited(_refreshIpThenServices(proxyPortOverride: httpPort));
       }
       return null;
     } catch (_) {
@@ -714,11 +716,12 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     if (node == null || node.nodeJson.isEmpty) return;
     final bridge = ref.read(kansoBridgeProvider);
     final httpPort = state.settings.localMixedPort;
+    final sanitizedJson = node.sanitizedNodeJson(
+      enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+    );
     try {
       final started = await bridge.startProxy(
-        nodeJson: node.sanitizedNodeJson(
-          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
-        ),
+        nodeJson: sanitizedJson,
         runMode: _modeWire(state.runMode),
         rulePreset: _presetWire(state.rulePreset),
         overrideRules: _overrideLines(),
@@ -726,6 +729,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
         socksPort: httpPort + 1,
         allowLan: state.settings.allowLan,
       );
+      if (!kIsWeb && Platform.isWindows) {
+        unawaited(_syncActiveNodeToSharedDir(sanitizedJson));
+      }
       state = state.copyWith(
         activeGen: started.compileGen,
         ruleCount: started.ruleCount,
@@ -744,12 +750,39 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  Future<void> _syncActiveNodeToSharedDir(String? sanitizedNodeJson) async {
+    if (kIsWeb || !Platform.isWindows) return;
+    final dirPath = state.storageInfo?.sharedExchangeDir;
+    if (dirPath == null || dirPath.isEmpty) return;
+    try {
+      final dir = Directory(dirPath);
+      final target = File('$dirPath${Platform.pathSeparator}xo-active-node.json');
+      if (sanitizedNodeJson == null || sanitizedNodeJson.isEmpty) {
+        if (await target.exists()) {
+          await target.delete();
+        }
+        return;
+      }
+      if (!await dir.exists()) {
+        await dir.create(recursive: true);
+      }
+      final tmp = File(
+        '$dirPath${Platform.pathSeparator}xo-active-node.json.tmp',
+      );
+      await tmp.writeAsString(sanitizedNodeJson, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      // Non-fatal: system proxy remains active even if shared exchange dir is read-only.
+    }
+  }
+
   Future<void> stopProxyAndRestore() async {
     _telemetryTimer?.cancel();
     _telemetryTimer = null;
     final bridge = ref.read(kansoBridgeProvider);
     await bridge.stopProxy();
     if (!kIsWeb && Platform.isWindows && bridge.isReady) {
+      unawaited(_syncActiveNodeToSharedDir(null));
       try {
         await bridge.applySystemProxy(enable: false, server: '');
       } catch (_) {}
@@ -1158,7 +1191,15 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final lower = trimmed.toLowerCase();
     if (singleLine &&
         (lower.startsWith('http://') || lower.startsWith('https://'))) {
-      final fetched = await _fetchSubscriptionUrl(trimmed);
+      final activeProxyPort =
+          state.connectionState == KansoConnectionVisualState.connected &&
+                  state.runMode != KansoRunMode.direct
+              ? state.settings.localMixedPort
+              : null;
+      final fetched = await _fetchSubscriptionUrl(
+        trimmed,
+        proxyPort: activeProxyPort,
+      );
       if (fetched.error != null) {
         state = state.copyWith(lastBannerMessage: fetched.error);
         return (
@@ -1220,30 +1261,81 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  static bool _isLoopbackHost(String host) {
+    final h = host.toLowerCase();
+    return h == 'localhost' || h == '127.0.0.1' || h == '::1';
+  }
+
   static Future<({String? body, String? error})> _fetchSubscriptionUrl(
-    String rawUrl,
-  ) async {
+    String rawUrl, {
+    int? proxyPort,
+  }) async {
     if (kIsWeb) {
       return (body: null, error: '当前环境不支持直接拉取订阅链接');
     }
-    final uri = Uri.tryParse(rawUrl);
-    if (uri == null || !uri.hasAuthority) {
+    final initialUri = Uri.tryParse(rawUrl);
+    if (initialUri == null || !initialUri.hasAuthority) {
       return (body: null, error: '订阅链接格式无效');
+    }
+    final initialScheme = initialUri.scheme.toLowerCase();
+    if (initialScheme == 'http' && !_isLoopbackHost(initialUri.host)) {
+      return (
+        body: null,
+        error: '出于安全防护，已拒绝明文 HTTP 订阅链接（防止 Token 泄露或中间人篡改），请改用 HTTPS 链接',
+      );
+    }
+    if (initialScheme != 'https' && initialScheme != 'http') {
+      return (body: null, error: '仅支持 HTTPS 订阅链接');
     }
     const maxBytes = 16 * 1024 * 1024;
     const timeout = Duration(seconds: 15);
     HttpClient? client;
     try {
       client = HttpClient()..connectionTimeout = timeout;
-      final req = await client.getUrl(uri).timeout(timeout);
-      req.followRedirects = true;
-      req.maxRedirects = 5;
-      req.headers.set(
-        HttpHeaders.userAgentHeader,
-        'clash.meta/1.19 Kanso/0.1',
-      );
-      req.headers.set(HttpHeaders.acceptHeader, '*/*');
-      final res = await req.close().timeout(timeout);
+      if (proxyPort != null && proxyPort > 0) {
+        // Route subscription fetches through the active local proxy to avoid
+        // leaking the user's real local IP and subscription token on ISP links.
+        client.findProxy = (_) => 'PROXY 127.0.0.1:$proxyPort';
+      }
+      var current = initialUri;
+      HttpClientResponse? res;
+      for (var hop = 0; hop <= 5; hop++) {
+        final req = await client.getUrl(current).timeout(timeout);
+        req.followRedirects = false;
+        req.headers.set(
+          HttpHeaders.userAgentHeader,
+          'clash.meta/1.19 Kanso/0.1',
+        );
+        req.headers.set(HttpHeaders.acceptHeader, '*/*');
+        final candidate = await req.close().timeout(timeout);
+        if (candidate.isRedirect ||
+            candidate.statusCode == 301 ||
+            candidate.statusCode == 302 ||
+            candidate.statusCode == 303 ||
+            candidate.statusCode == 307 ||
+            candidate.statusCode == 308) {
+          final loc = candidate.headers.value(HttpHeaders.locationHeader);
+          await candidate.drain<void>();
+          if (loc == null || loc.isEmpty) {
+            return (body: null, error: '订阅链接重定向缺少目标地址');
+          }
+          final next = current.resolve(loc);
+          if (next.scheme.toLowerCase() != 'https' &&
+              !_isLoopbackHost(next.host)) {
+            return (
+              body: null,
+              error: '已阻止订阅链接降级重定向至明文 HTTP：${next.host}',
+            );
+          }
+          current = next;
+          continue;
+        }
+        res = candidate;
+        break;
+      }
+      if (res == null) {
+        return (body: null, error: '订阅链接重定向次数过多');
+      }
       if (res.statusCode < 200 || res.statusCode >= 300) {
         return (body: null, error: '订阅链接下载失败（HTTP ${res.statusCode}）');
       }
@@ -1335,6 +1427,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     }
   }
 
+  Future<void> _refreshIpThenServices({int? proxyPortOverride}) async {
+    await refreshIpInfo(proxyPortOverride: proxyPortOverride);
+    await probeServices(proxyPortOverride: proxyPortOverride);
+  }
+
   Future<void> probeServices({int? proxyPortOverride}) async {
     final effectivePort = proxyPortOverride ??
         (state.connectionState == KansoConnectionVisualState.connected
@@ -1343,8 +1440,11 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     final viaProxy = effectivePort != null &&
         effectivePort > 0 &&
         state.runMode != KansoRunMode.direct;
-    final useDomestic =
-        !viaProxy || KansoTelemetryService.isChinaIp(state.ipInfo);
+    // In Global mode, ALWAYS probe overseas targets through the proxy — never
+    // fall back to direct domestic probes based on a stale pre-connect China IP.
+    final useDomestic = !viaProxy ||
+        (state.runMode != KansoRunMode.global &&
+            KansoTelemetryService.isChinaIp(state.ipInfo));
     final targets = useDomestic
         ? KansoTelemetryService.domesticTargets
         : KansoTelemetryService.defaultTargets;
@@ -1515,7 +1615,9 @@ class KansoAppNotifier extends Notifier<KansoAppState> {
     try {
       final bridge = ref.read(kansoBridgeProvider);
       final res = await bridge.probeNode(
-        nodeJson: node.nodeJson,
+        nodeJson: node.sanitizedNodeJson(
+          enforceTlsCertVerify: state.settings.enforceTlsCertVerify,
+        ),
         measureSpeed: measureSpeed,
         timeoutMs: measureSpeed ? 18000 : 10000,
       );

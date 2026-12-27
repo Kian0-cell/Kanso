@@ -116,8 +116,8 @@ fn apply_wininet_per_conn_proxy(
 ) -> bool {
     use windows_sys::Win32::Networking::WinInet::{
         INTERNET_OPTION_PER_CONNECTION_OPTION, INTERNET_PER_CONN_AUTOCONFIG_URL,
-        INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_OPTION_LISTW, INTERNET_PER_CONN_OPTIONW,
-        INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_PROXY_BYPASS,
+        INTERNET_PER_CONN_FLAGS, INTERNET_PER_CONN_FLAGS_UI, INTERNET_PER_CONN_OPTION_LISTW,
+        INTERNET_PER_CONN_OPTIONW, INTERNET_PER_CONN_OPTIONW_0, INTERNET_PER_CONN_PROXY_BYPASS,
         INTERNET_PER_CONN_PROXY_SERVER, InternetSetOptionW, PROXY_TYPE_AUTO_PROXY_URL,
         PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
     };
@@ -135,6 +135,10 @@ fn apply_wininet_per_conn_proxy(
     let mut pac_w: Vec<u16> = pac_url.unwrap_or("").encode_utf16().chain(Some(0)).collect();
 
     let mut opts = [
+        INTERNET_PER_CONN_OPTIONW {
+            dwOption: INTERNET_PER_CONN_FLAGS_UI,
+            Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: flags },
+        },
         INTERNET_PER_CONN_OPTIONW {
             dwOption: INTERNET_PER_CONN_FLAGS,
             Value: INTERNET_PER_CONN_OPTIONW_0 { dwValue: flags },
@@ -184,11 +188,26 @@ fn notify_wininet_changed() {
     use windows_sys::Win32::Networking::WinInet::{
         INTERNET_OPTION_REFRESH, INTERNET_OPTION_SETTINGS_CHANGED, InternetSetOptionW,
     };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        HWND_BROADCAST, SMTO_ABORTIFHUNG, SendMessageTimeoutW, WM_SETTINGCHANGE,
+    };
+    let area: Vec<u16> = "Internet Settings".encode_utf16().chain(Some(0)).collect();
+    let mut result: usize = 0;
     // SAFETY: Passing NULL handle and 0-length buffer is the documented WinINET
-    // broadcast notifying running browsers/apps to reload proxy settings.
+    // broadcast, followed by WM_SETTINGCHANGE so running Chromium/Electron/WinRT apps
+    // immediately pick up the new proxy without waiting or restarting.
     unsafe {
         let _ = InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_SETTINGS_CHANGED, std::ptr::null(), 0);
         let _ = InternetSetOptionW(std::ptr::null_mut(), INTERNET_OPTION_REFRESH, std::ptr::null(), 0);
+        let _ = SendMessageTimeoutW(
+            HWND_BROADCAST,
+            WM_SETTINGCHANGE,
+            0,
+            area.as_ptr() as isize,
+            SMTO_ABORTIFHUNG,
+            1000,
+            &mut result,
+        );
     }
 }
 

@@ -140,10 +140,16 @@ impl XoFfiRuntime {
         // Build real proxy outbound from `shared_dir/xo-active-node.json` written by
         // the host app / PacketTunnelProvider (falls back to DIRECT only if absent).
         let node_json_path = cfg.shared_dir.join("xo-active-node.json");
-        let proxy_outbound: Arc<dyn xo_proto::XoOutbound> = std::fs::read_to_string(&node_json_path)
+        let parsed_node = std::fs::read_to_string(&node_json_path)
             .ok()
-            .and_then(|raw| serde_json::from_str::<xo_core::XoProxyNodeIR>(&raw).ok())
-            .and_then(|node| build_outbound(&node).ok())
+            .and_then(|raw| serde_json::from_str::<xo_core::XoProxyNodeIR>(&raw).ok());
+        let proxy_server_host = parsed_node
+            .as_ref()
+            .map(|n| n.server.trim().to_owned())
+            .filter(|s| !s.is_empty());
+        let proxy_outbound: Arc<dyn xo_proto::XoOutbound> = parsed_node
+            .as_ref()
+            .and_then(|node| build_outbound(node).ok())
             .unwrap_or_else(|| Arc::new(XoDirectOutbound::new("PROXY")));
 
         let effective_run_mode = if !has_compiled_rules && cfg.run_mode == XoRunMode::Rule {
@@ -152,7 +158,11 @@ impl XoFfiRuntime {
             cfg.run_mode
         };
 
-        let dns = match XoDnsResolver::new(XoDnsConfig::default()) {
+        let mut dns_cfg = XoDnsConfig::default();
+        if let Some(ref srv) = proxy_server_host {
+            dns_cfg.fake_ip_filter.push(srv.clone());
+        }
+        let dns = match XoDnsResolver::new(dns_cfg) {
             Ok(d) => Arc::new(d),
             Err(_) => {
                 if let Ok(mut st) = self.state.lock() {
@@ -215,7 +225,7 @@ impl XoFfiRuntime {
             xray,
             Arc::clone(&stats),
             XoPlatform::Ios,
-            Duration::from_secs(60),
+            Duration::from_secs(180),
             true,
         ));
         let mut runner = match XoTunRunner::new(tun_cfg, device, stack, bridge, shutdown.clone()) {

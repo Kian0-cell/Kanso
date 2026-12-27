@@ -42,6 +42,11 @@ xo.sock
 .env.*
 secrets/
 
+# Website (Vite / Node) build artifacts
+website/node_modules/
+website/dist/
+website/*.tsbuildinfo
+
 # OS files
 .DS_Store
 Thumbs.db

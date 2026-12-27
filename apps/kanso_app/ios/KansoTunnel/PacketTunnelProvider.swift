@@ -9,6 +9,7 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
     private var packetBridge: PacketBridge?
     private var watchdog: MemoryWatchdog?
     private var pathObserver: NetworkPathObserver?
+    private var activeNodePath: String?
 
     public override func startTunnel(
         options: [String: NSObject]?,
@@ -31,10 +32,16 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         }
 
         // Persist the active proxy node JSON passed via providerConfiguration so
-        // `xo_ffi_start` constructs the real encrypted outbound (works even without App Group).
-        if let nodeJson = cfgDict["node_json"] as? String, !nodeJson.isEmpty {
-            let nodePath = (sharedDir as NSString).appendingPathComponent("xo-active-node.json")
-            try? nodeJson.write(toFile: nodePath, atomically: true, encoding: .utf8)
+        // `xo_ffi_start` constructs the real encrypted outbound (works even without App Group),
+        // protected at rest with iOS Data Protection.
+        let nodePath = (sharedDir as NSString).appendingPathComponent("xo-active-node.json")
+        if let nodeJson = cfgDict["node_json"] as? String, !nodeJson.isEmpty,
+           let nodeData = nodeJson.data(using: .utf8) {
+            try? nodeData.write(
+                to: URL(fileURLWithPath: nodePath),
+                options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            )
+            self.activeNodePath = nodePath
         }
 
         let manifestPath = (cfgDict["manifest_path"] as? String) ?? ""
@@ -121,6 +128,10 @@ public final class PacketTunnelProvider: NEPacketTunnelProvider, @unchecked Send
         watchdog?.stop()
         packetBridge?.stop()
         core?.stopAndDestroy(reasonCode: UInt32(reason.rawValue), timeoutMs: 2500)
+        if let path = activeNodePath {
+            try? FileManager.default.removeItem(atPath: path)
+            activeNodePath = nil
+        }
         core = nil
         packetBridge = nil
         watchdog = nil

@@ -183,13 +183,22 @@ impl<D: XoPacketDevice, T: XoTcpStack> XoTunRunner<D, T> {
                 }
 
                 // Direct Full-Cone UDP NAT (never enters smoltcp).
+                // Reverse-map Fake-IP destinations back to their real domain name so
+                // QUIC / UDP/443 traffic never dials raw 198.18.x.x on the remote VPS.
+                let fake_target = self.bridge.resolve_fake_ip_target(dst);
                 let bridge = Arc::clone(&self.bridge);
                 match self
                     .udp_nat
-                    .send_packet(src, dst, payload, |key: XoUdpNatKey, target: SocketAddr| {
-                        let b = Arc::clone(&bridge);
-                        async move { b.dial_udp_relay(key.to_socket_addr(), target).await }
-                    })
+                    .send_packet_with_target(
+                        src,
+                        dst,
+                        fake_target,
+                        payload,
+                        |key: XoUdpNatKey, target: SocketAddr| {
+                            let b = Arc::clone(&bridge);
+                            async move { b.dial_udp_relay(key.to_socket_addr(), target).await }
+                        },
+                    )
                     .await
                 {
                     Ok(Some(hairpinned)) => {
@@ -198,7 +207,9 @@ impl<D: XoPacketDevice, T: XoTcpStack> XoTunRunner<D, T> {
                     Ok(None) => {}
                     Err(e) => {
                         debug!(target: "xo::tun", src = %src, dst = %dst, "udp nat send failed: {e}");
-                        if self.config.udp_send_icmp_unreach
+                        // Always emit ICMP Port Unreachable on UDP/443 (QUIC) failure so
+                        // YouTube/Chrome/Safari immediately fall back to HTTPS/TCP instead of stalling.
+                        if (self.config.udp_send_icmp_unreach || dst.port() == 443)
                             && self.allow_icmp_reply()
                             && let (std::net::IpAddr::V4(d_ip), std::net::IpAddr::V4(s_ip)) =
                                 (dst.ip(), src.ip())
@@ -262,11 +273,15 @@ impl<D: XoPacketDevice, T: XoTcpStack> XoTunRunner<D, T> {
             self.pending_tx.extend(egress_batch.drain(..));
             self.spawn_accepted_tcp();
 
-            if !self.pending_tx.is_empty()
-                && let Err(e) = self.flush_pending_tx().await
-            {
-                warn!(target: "xo::tun", "device send_batch failed: {e}");
-                break;
+            while !self.pending_tx.is_empty() {
+                let before = self.pending_tx.len();
+                if let Err(e) = self.flush_pending_tx().await {
+                    warn!(target: "xo::tun", "device send_batch failed: {e}");
+                    return Ok(self.stats);
+                }
+                if self.pending_tx.len() >= before {
+                    break;
+                }
             }
 
             if last_sweep.elapsed() >= Duration::from_secs(5) {

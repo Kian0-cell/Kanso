@@ -253,7 +253,9 @@ class _KansoExtensionsPageState extends ConsumerState<KansoExtensionsPage> {
           ),
         ],
       ),
-    );
+    ).whenComplete(() {
+      WidgetsBinding.instance.addPostFrameCallback((_) => ctrl.dispose());
+    });
   }
 
   Widget _buildDiagnostics(BuildContext context, KansoAppState state) {
